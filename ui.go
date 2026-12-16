@@ -57,6 +57,8 @@ type ui struct {
 
 	foldersPane *FolderGraph
 	foldersBtn  *widget.Button
+
+	pages *projectPages // projects page and project page (projectspage.go)
 }
 
 const (
@@ -76,9 +78,15 @@ func newUI(a fyne.App, b *Board) *ui {
 	u.win.SetContent(u.build())
 	u.win.SetOnDropped(u.onDropped)
 	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyN, Modifier: fyne.KeyModifierShortcutDefault},
-		func(fyne.Shortcut) { u.newComponentDialog() })
+		func(fyne.Shortcut) {
+			if u.view == viewProjects {
+				u.projectDialog(nil) // Ctrl+N on the projects page makes a project
+				return
+			}
+			u.newComponentDialog()
+		})
 	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyP, Modifier: fyne.KeyModifierShortcutDefault},
-		func(fyne.Shortcut) { u.projectDialog(nil) })
+		func(fyne.Shortcut) { u.setView(viewProjects) })
 	u.setView(a.Preferences().StringWithFallback("view", viewCards))
 	u.refresh()
 	return u
@@ -131,7 +139,8 @@ func (u *ui) build() fyne.CanvasObject {
 	u.foldersPane.OnChanged = func(p string) { u.app.Preferences().SetString(foldersDirPref, p) }
 	u.foldersPane.OnAction = u.folderActions
 
-	main := container.NewStack(u.cardsPane, u.graphPane, u.foldersPane, u.empty)
+	u.pages = u.buildProjectPages()
+	main := container.NewStack(u.cardsPane, u.graphPane, u.foldersPane, u.empty, u.pages.listPane, u.pages.pagePane)
 
 	u.sidebar = u.buildSidebar()
 	sideHeader := widget.NewLabelWithStyle("Projects", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
@@ -241,7 +250,10 @@ func (u *ui) visible() (projs []*Project, comps []*Component) {
 }
 
 func (u *ui) setView(v string) {
-	if v != viewGraph && v != viewFolders {
+	if v == viewProject && u.board.Project(u.pages.projectID) == nil {
+		v = viewProjects // no project chosen (e.g. at startup)
+	}
+	if v != viewGraph && v != viewFolders && v != viewProjects && v != viewProject {
 		v = viewCards
 	}
 	u.view = v
@@ -254,16 +266,21 @@ func (u *ui) setView(v string) {
 		{viewCards, u.cardsPane, u.cardsBtn},
 		{viewGraph, u.graphPane, u.graphBtn},
 		{viewFolders, u.foldersPane, u.foldersBtn},
+		{viewProjects, u.pages.listPane, nil},
+		{viewProject, u.pages.pagePane, nil},
 	}
 	for _, p := range panes {
+		imp := widget.MediumImportance
 		if p.view == v {
 			p.pane.Show()
-			p.btn.Importance = widget.HighImportance
+			imp = widget.HighImportance
 		} else {
 			p.pane.Hide()
-			p.btn.Importance = widget.MediumImportance
 		}
-		p.btn.Refresh()
+		if p.btn != nil {
+			p.btn.Importance = imp
+			p.btn.Refresh()
+		}
 	}
 	if v == viewGraph {
 		u.graph.Start()
@@ -293,6 +310,11 @@ func (u *ui) selectProject(id string) {
 func (u *ui) refreshGrid() {
 	if u.view == viewFolders {
 		u.empty.Hide()
+		return
+	}
+	if u.view == viewProjects || u.view == viewProject {
+		u.empty.Hide()
+		u.refreshProjectPages()
 		return
 	}
 	projs, comps := u.visible()
@@ -676,12 +698,19 @@ func (u *ui) settingsDialog() {
 	reset.Importance = widget.LowImportance
 	zoomRow := container.NewBorder(nil, nil, nil, container.NewHBox(zoomLbl, reset), slider)
 
+	colourSel := widget.NewSelect(projectColourOptions, nil)
+	colourSel.SetSelectedIndex(0)
+	if projectColourMode(u.app) == projectColourPage {
+		colourSel.SetSelectedIndex(1)
+	}
+
 	help := widget.NewLabel("Defaults used by every component that doesn't override them.\nRun with sh -c in the component directory; $COMP_PATH and $PWD are set to its path.\nFile: " + u.board.path)
 	help.Importance = widget.LowImportance
 	help.Wrapping = fyne.TextWrapWord
 
 	d = dialog.NewForm("Settings", "Save", "Cancel", []*widget.FormItem{
 		widget.NewFormItem("Text size", zoomRow),
+		widget.NewFormItem("Project colour on", colourSel),
 		widget.NewFormItem("Files command", filesE),
 		widget.NewFormItem("Terminal command", termE),
 		widget.NewFormItem("Custom label", labelE),
@@ -696,6 +725,11 @@ func (u *ui) settingsDialog() {
 			return
 		}
 		u.app.Preferences().SetFloat(textZoomPref, zoom)
+		mode := projectColourHeader
+		if colourSel.SelectedIndex() == 1 {
+			mode = projectColourPage
+		}
+		u.app.Preferences().SetString(projectColourPref, mode)
 		s.FilesCmd = strings.TrimSpace(filesE.Text)
 		s.TerminalCmd = strings.TrimSpace(termE.Text)
 		s.CustomLabel = strings.TrimSpace(labelE.Text)

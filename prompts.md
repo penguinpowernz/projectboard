@@ -14,10 +14,10 @@ When you push control K, it should open a modal window with list with the projec
 # task 2
 We should be able to use drag and drop on the cards to move them around and reorder them. 
 
-# task 3
-Pushing control and P, it should switch you to the projects page, where you can see all the project cards and thire colours.  Clicking on a project card takes you into the project page which shows all of the components on cards.
+# --task 3--
+--Pushing control and P, it should switch you to the projects page, where you can see all the project cards and thire colours.  Clicking on a project card takes you into the project page which shows all of the components on cards.
 when push ctrl N on projects page it will creata anew project.
-when on the project page the whole page should be the color of the project. or just the header, allow this to an editable setting.
+when on the project page the whole page should be the color of the project. or just the header, allow this to an editable setting.--
 
 # task 4
 There should be a normal menu bar at the top of the window with a normal file menu with quit inside it and a top level) projects menu that has new and list. Clicking on the list takes you to the project page, clicking on the new button opens a modal that allows you to enter the name of a project and select a color for it. 

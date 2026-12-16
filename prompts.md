@@ -8,8 +8,8 @@ If you are told to take a task from here it is important to:
 - make a relevant commit to the repo
 - when the task is done mark the task heading and body with `--` at the start and end
 
-# task 1
-When you push control K, it should open a modal window with list with the projects in it, and you can select with the enter key and then push it into it makes you switch to that project. you could also filter by typing while you are selecting. then it  goes to a project page and it shows all the components for that project. 
+# --task 1--
+--When you push control K, it should open a modal window with list with the projects in it, and you can select with the enter key and then push it into it makes you switch to that project. you could also filter by typing while you are selecting. then it  goes to a project page and it shows all the components for that project.--
 
 # task 2
 We should be able to use drag and drop on the cards to move them around and reorder them. 

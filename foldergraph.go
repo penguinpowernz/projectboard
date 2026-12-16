@@ -22,16 +22,21 @@ import (
 )
 
 const (
-	// folderGraphMax caps the nodes drawn: the layout is O(n²) per frame,
-	// so a folder with tens of thousands of sub-folders would freeze it.
+	// folderGraphMax caps the nodes drawn, so a folder with tens of
+	// thousands of sub-folders doesn't bury the UI in canvas objects.
 	folderGraphMax = 2000
 	// folderGraphMaxTicks stops the simulation of a huge graph that never
 	// quite settles, so it doesn't burn CPU forever.
 	folderGraphMaxTicks = 900
 
 	folderCentreR = 30
-	folderParentR = 20
 	folderChildR  = 14
+
+	// folderSlot is the arc length each sub-folder gets on the ring, room
+	// for its circle and most of a label; folderHomeK is how hard a node is
+	// pulled back to its place on the ring.
+	folderSlot  = folderChildR * 5
+	folderHomeK = 0.05
 )
 
 type dirChild struct {
@@ -39,13 +44,13 @@ type dirChild struct {
 	link bool // symlink to a directory
 }
 
-// FolderGraph browses the filesystem as a force-directed graph, a copy of
-// the board's graph view: the current folder is pinned in the middle with
-// every one of its sub-folders linked to it, and its parent off to one
-// side. Click a sub-folder to step into it; click the centre or the parent,
-// or press Backspace, to go up. Right-click a node (or press Enter for the
-// centre) to act on that folder. Background drag pans, scroll zooms, nodes
-// can be dragged.
+// FolderGraph browses the filesystem as a graph: the current folder is
+// pinned in the middle with every one of its sub-folders linked to it on a
+// single ring around it, in alphabetical order clockwise from the top.
+// Click a sub-folder to step into it; click the centre, or press Backspace,
+// to go up. Right-click a node (or press Enter for the centre) to act on
+// that folder. Background drag pans, scroll zooms, nodes can be dragged
+// and spring back to their place on the ring when let go.
 type FolderGraph struct {
 	widget.BaseWidget
 
@@ -289,7 +294,6 @@ type fnodeKind int
 const (
 	fnodeChild fnodeKind = iota
 	fnodeCentre
-	fnodeParent
 )
 
 type fnode struct {
@@ -298,6 +302,7 @@ type fnode struct {
 	name     string
 	x, y     float32
 	vx, vy   float32
+	hx, hy   float32 // home: its place on the ring
 	r        float32
 	dragging bool
 
@@ -325,6 +330,7 @@ type folderCanvas struct {
 	userView bool          // user has panned/zoomed: stop auto-fitting
 	settled  bool
 	ticks    int
+	maxV     float32 // speed limit, grows with the ring so big rings settle quickly
 
 	focused   bool
 	focusRing *canvas.Rectangle
@@ -349,9 +355,9 @@ func displayName(path string) string {
 }
 
 // rebuild recreates the nodes for the current folder. The centre sits at
-// the origin, the parent up and to the left, and the children start on a
-// sunflower spiral around the centre, which is close to where the forces
-// leave them so even big folders settle quickly.
+// the origin and the children each get an evenly spaced home on one ring
+// around it, alphabetical clockwise from 12 o'clock. They start part way
+// out and spring to their homes.
 func (c *folderCanvas) rebuild() {
 	g := c.g
 	c.nodes, c.edges = nil, nil
@@ -359,24 +365,19 @@ func (c *folderCanvas) rebuild() {
 	centre := &fnode{kind: fnodeCentre, path: g.dir, name: displayName(g.dir), r: folderCentreR}
 	c.addNode(centre, toNRGBA(theme.Color(theme.ColorNamePrimary)), false)
 
-	if p := filepath.Dir(g.dir); p != g.dir {
-		parent := &fnode{kind: fnodeParent, path: p, name: "↑ " + displayName(p), r: folderParentR,
-			x: -springRest * 1.2, y: -springRest * 1.2}
-		c.addNode(parent, unassignedColor, false)
-		c.addEdge(centre, parent, unassignedColor)
-	}
-
-	const golden = 2.39996323 // golden angle, radians
-	spacing := float32(folderChildR * 3.2)
+	n := len(g.children)
+	ring := max(float32(springRest*1.3), float32(n)*folderSlot/(2*math.Pi))
+	c.maxV = max(float32(maxVelocity), ring/15)
 	for i, ch := range g.children {
 		col := parseHex(palette[i%len(palette)])
-		rad := springRest*0.8 + spacing*sqrt(float32(i)+1)
-		a := float64(i) * golden
-		n := &fnode{kind: fnodeChild, path: filepath.Join(g.dir, ch.name), name: ch.name, r: folderChildR,
-			x: rad*float32(math.Cos(a)) + (rand.Float32()-0.5)*4,
-			y: rad*float32(math.Sin(a)) + (rand.Float32()-0.5)*4}
-		c.addNode(n, col, ch.link)
-		c.addEdge(centre, n, col)
+		a := -math.Pi/2 + 2*math.Pi*float64(i)/float64(n)
+		hx, hy := ring*float32(math.Cos(a)), ring*float32(math.Sin(a))
+		nd := &fnode{kind: fnodeChild, path: filepath.Join(g.dir, ch.name), name: ch.name, r: folderChildR,
+			hx: hx, hy: hy,
+			x: hx*0.4 + (rand.Float32()-0.5)*4,
+			y: hy*0.4 + (rand.Float32()-0.5)*4}
+		c.addNode(nd, col, ch.link)
+		c.addEdge(centre, nd, col)
 	}
 
 	// Draw order: focus ring, edges, then nodes, then labels on top.
@@ -483,34 +484,13 @@ func (c *folderCanvas) tick() {
 	c.layoutObjects()
 }
 
-// step advances the simulation one frame, using the same forces as the
-// board graph. The centre node stays where it is unless dragged.
+// step advances the simulation one frame: each sub-folder is pulled by a
+// spring towards its home on the ring, so the order around the ring always
+// comes back however the nodes are dragged. The centre stays where it is.
 func (c *folderCanvas) step() {
-	for i, a := range c.nodes {
-		for _, b := range c.nodes[i+1:] {
-			dx, dy := a.x-b.x, a.y-b.y
-			d2 := dx*dx + dy*dy
-			if d2 < 1 {
-				dx, dy, d2 = rand.Float32()-0.5, rand.Float32()-0.5, 1
-			}
-			d := sqrt(d2)
-			f := repulsion * (a.r + b.r) / (2 * componentRadius) / d2
-			fx, fy := f*dx/d, f*dy/d
-			a.vx += fx
-			a.vy += fy
-			b.vx -= fx
-			b.vy -= fy
-		}
-	}
-	for _, e := range c.edges {
-		dx, dy := e.b.x-e.a.x, e.b.y-e.a.y
-		d := sqrt(dx*dx+dy*dy) + 0.01
-		f := springK * (d - springRest)
-		fx, fy := f*dx/d, f*dy/d
-		e.a.vx += fx
-		e.a.vy += fy
-		e.b.vx -= fx
-		e.b.vy -= fy
+	for _, n := range c.nodes {
+		n.vx += folderHomeK * (n.hx - n.x)
+		n.vy += folderHomeK * (n.hy - n.y)
 	}
 
 	var total float32
@@ -521,8 +501,8 @@ func (c *folderCanvas) step() {
 			dragging = dragging || n.dragging
 			continue
 		}
-		n.vx = clamp((n.vx-n.x*gravity)*damping, -maxVelocity, maxVelocity)
-		n.vy = clamp((n.vy-n.y*gravity)*damping, -maxVelocity, maxVelocity)
+		n.vx = clamp(n.vx*damping, -c.maxV, c.maxV)
+		n.vy = clamp(n.vy*damping, -c.maxV, c.maxV)
 		n.x += n.vx
 		n.y += n.vy
 		total += abs(n.vx) + abs(n.vy)
@@ -560,7 +540,7 @@ func (c *folderCanvas) fit() {
 	}
 	w, h := maxX-minX, maxY-minY
 	s := min(c.size.Width/w, c.size.Height/h) * 0.92
-	c.scale = clamp(s, 0.05, 1.6)
+	c.scale = clamp(s, 0.01, 1.6)
 	cx, cy := (minX+maxX)/2, (minY+maxY)/2
 	c.offset = fyne.NewPos(-cx*c.scale, -cy*c.scale)
 }
@@ -638,7 +618,7 @@ func (c *folderCanvas) DragEnd() {}
 func (c *folderCanvas) Scrolled(ev *fyne.ScrollEvent) {
 	c.userView = true
 	factor := float32(math.Exp(float64(ev.Scrolled.DY) * 0.01))
-	ns := clamp(c.scale*factor, 0.05, 4)
+	ns := clamp(c.scale*factor, 0.01, 4)
 	// Keep the world point under the cursor fixed.
 	o := c.center()
 	wx, wy := (ev.Position.X-o.X)/c.scale, (ev.Position.Y-o.Y)/c.scale
@@ -711,7 +691,7 @@ func (w *fnodeWidget) DragEnd() {
 	w.c.Wake()
 }
 
-// Click: a sub-folder opens it; the centre or the parent goes up.
+// Click: a sub-folder opens it; the centre goes up.
 func (w *fnodeWidget) Tapped(*fyne.PointEvent) {
 	g := w.c.g
 	w.c.focus()
@@ -740,8 +720,6 @@ func (w *fnodeWidget) MouseIn(*desktop.MouseEvent) {
 		if p := filepath.Dir(w.n.path); p != w.n.path {
 			hint += "  ·  click to go up to " + tildePath(p)
 		}
-	case fnodeParent:
-		hint = "Up to " + tildePath(w.n.path)
 	}
 	w.c.g.setStatus(hint)
 }

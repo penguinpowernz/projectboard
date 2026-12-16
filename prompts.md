@@ -58,9 +58,9 @@ Clicking the centre (current) dir goes up, and so does backspace.--
 
 
 
-# task 12
+# --task 12--
 
-on the edit compentn modal we dont need to show a list of foledrs undernaeth the path entry.
+--on the edit compentn modal we dont need to show a list of foledrs undernaeth the path entry.--
 
 
 # task 13

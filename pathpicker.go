@@ -25,8 +25,7 @@ const pickerResults = 100
 type PathPicker struct {
 	widget.BaseWidget
 
-	OnSubmit  func(path string) // Enter pressed with a valid selection
-	OnChanged func(path string) // selection changed ("" when nothing matches)
+	OnSubmit func(path string) // Enter pressed with a valid selection
 
 	win     fyne.Window
 	entry   *pickerEntry
@@ -41,22 +40,18 @@ type PathPicker struct {
 
 	onValid  func(error)
 	lastErr  error
-	lastPath string
 	unsub    func()
 	debounce *time.Timer
 }
 
 var _ fyne.Validatable = (*PathPicker)(nil)
 
-func NewPathPicker(win fyne.Window, initial string) *PathPicker {
+func NewPathPicker(win fyne.Window) *PathPicker {
 	p := &PathPicker{win: win, sel: -1}
 	p.ExtendBaseWidget(p)
 
 	p.entry = newPickerEntry(p)
 	p.entry.SetPlaceHolder("type to search your home folder, or a path like ~/src/…")
-	if initial != "" {
-		p.entry.SetText(tildePath(initial))
-	}
 	p.entry.OnChanged = func(string) { p.search() }
 
 	p.list = widget.NewList(
@@ -159,12 +154,6 @@ func (p *PathPicker) validate() {
 	}
 	p.lastErr = err
 	p.updateStatus()
-	if path := p.Path(); path != p.lastPath {
-		p.lastPath = path
-		if p.OnChanged != nil {
-			p.OnChanged(path)
-		}
-	}
 }
 
 func (p *PathPicker) updateStatus() {

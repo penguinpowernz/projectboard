@@ -489,7 +489,7 @@ func (u *ui) projectNames() []string {
 // newComponentDialog asks only for a path; everything else can be edited
 // afterwards.
 func (u *ui) newComponentDialog() {
-	picker := NewPathPicker(u.win, "")
+	picker := NewPathPicker(u.win)
 	var d *dialog.FormDialog
 	d = dialog.NewForm("New component", "Add", "Cancel", []*widget.FormItem{
 		// The fuzzy finder gets extra-large text, like the other dialog inputs.
@@ -579,13 +579,44 @@ func (u *ui) addComponents(paths ...string) {
 
 // componentDialog edits an existing component.
 func (u *ui) componentDialog(c *Component) {
-	picker := NewPathPicker(u.win, c.Path)
+	// A plain path box (no fuzzy-find list): the path is usually already
+	// right, so just let it be edited or re-picked with the folder browser.
+	pathE := widget.NewEntry()
+	pathE.SetText(tildePath(c.Path))
+	pathE.SetPlaceHolder("~/src/…")
+	pathE.Validator = func(s string) error {
+		p := expandPath(s)
+		if p == "" {
+			return errors.New("choose a folder")
+		}
+		fi, err := os.Stat(p)
+		if err != nil {
+			return errors.New("path does not exist")
+		}
+		if !fi.IsDir() {
+			return errors.New("not a folder")
+		}
+		return nil
+	}
+	browse := widget.NewButtonWithIcon("", theme.FolderOpenIcon(), func() {
+		fd := dialog.NewFolderOpen(func(lu fyne.ListableURI, err error) {
+			if err != nil || lu == nil {
+				return
+			}
+			pathE.SetText(tildePath(lu.Path()))
+			u.win.Canvas().Focus(pathE)
+		}, u.win)
+		fd.Resize(fyne.NewSize(800, 560))
+		fd.Show()
+	})
+	browse.Importance = widget.LowImportance
+	pathE.ActionItem = browse // not wrapped, so the form still sees the validator
 
 	nameE := widget.NewEntry()
 	nameE.SetText(c.Name)
 	nameE.SetPlaceHolder(filepath.Base(c.Path))
-	picker.OnChanged = func(p string) {
-		if p != "" {
+	pathE.OnChanged = func(s string) {
+		if p := expandPath(s); p != "" {
 			nameE.SetPlaceHolder(filepath.Base(p))
 		}
 	}
@@ -614,7 +645,7 @@ func (u *ui) componentDialog(c *Component) {
 	help.Wrapping = fyne.TextWrapWord
 
 	items := []*widget.FormItem{
-		widget.NewFormItem("Path", picker),
+		widget.NewFormItem("Path", pathE),
 		widget.NewFormItem("Name", nameE),
 		widget.NewFormItem("Project", projSel),
 		widget.NewFormItem("Custom label", customLabelE),
@@ -629,7 +660,7 @@ func (u *ui) componentDialog(c *Component) {
 		if !confirm {
 			return
 		}
-		c.Path = picker.Path()
+		c.Path = expandPath(pathE.Text)
 		c.Name = strings.TrimSpace(nameE.Text)
 		if c.Name == "" {
 			c.Name = filepath.Base(c.Path)
@@ -645,8 +676,7 @@ func (u *ui) componentDialog(c *Component) {
 		u.save()
 		u.refresh()
 	}, u.win)
-	picker.OnSubmit = func(string) { d.Submit() }
-	d.SetOnClosed(picker.Close)
+	pathE.OnSubmitted = func(string) { d.Submit() }
 	d.Resize(fyne.NewSize(760, 0))
 	d.Show()
 }

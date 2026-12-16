@@ -55,7 +55,7 @@ type ui struct {
 	cardsBtn  *widget.Button
 	graphBtn  *widget.Button
 
-	foldersPane *DirGraph
+	foldersPane *FolderGraph
 	foldersBtn  *widget.Button
 }
 
@@ -127,7 +127,7 @@ func (u *ui) build() fyne.CanvasObject {
 	if st, err := os.Stat(startDir); err != nil || !st.IsDir() {
 		startDir = "" // gone since last time: start at home
 	}
-	u.foldersPane = NewDirGraph(u.win, startDir)
+	u.foldersPane = NewFolderGraph(u.win, startDir)
 	u.foldersPane.OnChanged = func(p string) { u.app.Preferences().SetString(foldersDirPref, p) }
 	u.foldersPane.OnAction = u.folderActions
 
@@ -269,6 +269,11 @@ func (u *ui) setView(v string) {
 		u.graph.Start()
 	} else {
 		u.graph.Stop()
+	}
+	if v == viewFolders {
+		u.foldersPane.Start()
+	} else {
+		u.foldersPane.Stop()
 	}
 	u.refreshGrid()
 	if v == viewFolders {

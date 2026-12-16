@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"image/color"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,7 +26,16 @@ const (
 	filterUnassigned = "-"
 )
 
-var cardSize = fyne.NewSize(360, 132)
+// cardBaseSize is a card's size at stock text size; cards grow with the zoom.
+var cardBaseSize = fyne.NewSize(360, 132)
+
+// cardSize is the grid cell for a card at the current text zoom. It grows at
+// half the rate of the text so more cards still fit; refreshGrid makes sure
+// it is never smaller than a card's minimum size.
+func cardSize() fyne.Size {
+	f := (1 + clamp(relTextScale(), 1, 2)) / 2
+	return fyne.NewSize(cardBaseSize.Width*f, cardBaseSize.Height*f)
+}
 
 type ui struct {
 	app   fyne.App
@@ -53,6 +63,7 @@ const (
 
 func newUI(a fyne.App, b *Board) *ui {
 	u := &ui{app: a, board: b}
+	applyTextZoom(a, textZoom(a))
 	homeIndex.Refresh() // warm the path picker's folder index
 	u.win = a.NewWindow("Project Board")
 	u.win.Resize(fyne.NewSize(1200, 760))
@@ -84,7 +95,7 @@ func (u *ui) build() fyne.CanvasObject {
 	u.graphBtn = widget.NewButtonWithIcon("Graph", theme.ListIcon(), func() { u.setView(viewGraph) })
 	top := container.NewHBox(addComp, addProj, layout.NewSpacer(), u.cardsBtn, u.graphBtn, widget.NewSeparator(), settings)
 
-	u.grid = container.NewGridWrap(cardSize)
+	u.grid = container.NewGridWrap(cardSize())
 	hint := widget.NewLabel("No components here yet.\nClick “New component” or drop a folder onto the window.")
 	hint.Alignment = fyne.TextAlignCenter
 	u.empty = container.NewCenter(hint)
@@ -254,6 +265,13 @@ func (u *ui) refreshGrid() {
 		for _, c := range comps {
 			objs = append(objs, u.card(c))
 		}
+		// Size the cells for the current zoom, and never smaller than a card
+		// needs, so nothing clips at the largest text size.
+		cell := cardSize()
+		if len(objs) > 0 {
+			cell = cell.Max(objs[0].MinSize())
+		}
+		u.grid.Layout = layout.NewGridWrapLayout(cell)
 		u.grid.Objects = objs
 		u.grid.Refresh()
 	}
@@ -361,7 +379,7 @@ func (u *ui) newComponentDialog() {
 	}, u.win)
 	chooser.OnSubmit = func(string) { d.Submit() }
 	d.SetOnClosed(chooser.Close)
-	d.Resize(fyne.NewSize(860, 620))
+	d.Resize(u.bigDialogSize(fyne.NewSize(860, 620)))
 	d.Show()
 	chooser.Focus()
 }
@@ -508,7 +526,7 @@ func (u *ui) projectDialog(p *Project) {
 		title, ok = "New project", "Create"
 	}
 	d := dialog.NewForm(title, ok, "Cancel", []*widget.FormItem{
-		widget.NewFormItem("Name", nameE),
+		widget.NewFormItem("Name", newLargeField(u.app, nameE)),
 		widget.NewFormItem("Colour", colorRow),
 	}, func(confirm bool) {
 		if !confirm {
@@ -523,6 +541,7 @@ func (u *ui) projectDialog(p *Project) {
 		u.save()
 		u.refresh()
 	}, u.win)
+	d.Resize(fyne.NewSize(520, 0))
 	d.Show()
 	u.win.Canvas().Focus(nameE)
 }
@@ -537,11 +556,38 @@ func (u *ui) settingsDialog() {
 	labelE.SetText(s.CustomLabel)
 	customE := widget.NewEntry()
 	customE.SetText(s.CustomCmd)
+	// Text size: applied live while sliding, saved on Save, undone on Cancel.
+	origZoom := textZoom(u.app)
+	zoom := origZoom
+	zoomLbl := widget.NewLabel(zoomText(zoom))
+	var d *dialog.FormDialog
+	setZoom := func(z float64) {
+		z = clampZoom(z)
+		if math.Abs(z-zoom) < 1e-9 {
+			return
+		}
+		zoom = z
+		zoomLbl.SetText(zoomText(z))
+		applyTextZoom(u.app, z)
+		u.refreshGrid()
+		if d != nil {
+			d.Resize(fyne.NewSize(640, 0)) // grow to fit the new text size
+		}
+	}
+	slider := widget.NewSlider(textZoomMin, textZoomMax)
+	slider.Step = textZoomStep
+	slider.SetValue(zoom)
+	slider.OnChanged = setZoom
+	reset := widget.NewButton("Reset", func() { slider.SetValue(textZoomDefault) })
+	reset.Importance = widget.LowImportance
+	zoomRow := container.NewBorder(nil, nil, nil, container.NewHBox(zoomLbl, reset), slider)
+
 	help := widget.NewLabel("Defaults used by every component that doesn't override them.\nRun with sh -c in the component directory; $COMP_PATH and $PWD are set to its path.\nFile: " + u.board.path)
 	help.Importance = widget.LowImportance
 	help.Wrapping = fyne.TextWrapWord
 
-	d := dialog.NewForm("Settings", "Save", "Cancel", []*widget.FormItem{
+	d = dialog.NewForm("Settings", "Save", "Cancel", []*widget.FormItem{
+		widget.NewFormItem("Text size", zoomRow),
 		widget.NewFormItem("Files command", filesE),
 		widget.NewFormItem("Terminal command", termE),
 		widget.NewFormItem("Custom label", labelE),
@@ -549,8 +595,13 @@ func (u *ui) settingsDialog() {
 		widget.NewFormItem("", help),
 	}, func(confirm bool) {
 		if !confirm {
+			if zoom != origZoom {
+				applyTextZoom(u.app, origZoom)
+				u.refreshGrid()
+			}
 			return
 		}
+		u.app.Preferences().SetFloat(textZoomPref, zoom)
 		s.FilesCmd = strings.TrimSpace(filesE.Text)
 		s.TerminalCmd = strings.TrimSpace(termE.Text)
 		s.CustomLabel = strings.TrimSpace(labelE.Text)
@@ -560,6 +611,20 @@ func (u *ui) settingsDialog() {
 	}, u.win)
 	d.Resize(fyne.NewSize(640, 0))
 	d.Show()
+}
+
+// zoomText shows a zoom as a percentage of Fyne's stock text size.
+func zoomText(z float64) string { return fmt.Sprintf("%3.0f%%", z*100) }
+
+// bigDialogSize scales a dialog size designed for the default zoom to the
+// current one, without outgrowing the window.
+func (u *ui) bigDialogSize(want fyne.Size) fyne.Size {
+	k := relTextScale() / textZoomDefault
+	want = fyne.NewSize(want.Width*k, want.Height*k)
+	if win := u.win.Canvas().Size(); win.Width > 0 && win.Height > 0 {
+		want = want.Min(fyne.NewSize(win.Width*0.95, win.Height*0.95))
+	}
+	return want
 }
 
 func (u *ui) deleteProject(p *Project) {

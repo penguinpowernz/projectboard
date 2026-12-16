@@ -448,10 +448,15 @@ func (c *dirCanvas) layout() {
 
 	const margin = 10
 	cx, cy := w/2, h/2
-	cr := clamp(min(w, h)*0.15, 34, 62)
+	// Nodes grow with the text zoom so their labels still fit, but never
+	// beyond what keeps the ring inside the canvas.
+	k := clamp(relTextScale(), 1, 2)
+	cr := clamp(min(w, h)*0.15, 34*k, 62*k)
 	n := len(c.kids)
 
-	r := float32(dirNodeMaxR)
+	rMax := clamp((min(w, h)/2-margin-cr-8)/2, dirNodeMinR, dirNodeMaxR*k)
+	rMin := min(dirNodeMinR*k, rMax)
+	r := rMax
 	pts := make([]fyne.Position, n)
 	place := func(r float32) {
 		rx := max(w/2-r-margin, cr+r+8)
@@ -472,7 +477,7 @@ func (c *dirCanvas) layout() {
 			dx, dy := pts[i].X-pts[j].X, pts[i].Y-pts[j].Y
 			d = min(d, sqrt(dx*dx+dy*dy))
 		}
-		r = clamp(d/2-6, dirNodeMinR, dirNodeMaxR)
+		r = clamp(d/2-6, rMin, rMax)
 	}
 	place(r)
 
@@ -494,7 +499,7 @@ func (c *dirCanvas) layout() {
 		l.Refresh()
 	}
 	if c.parent != nil {
-		pr := float32(dirParentR)
+		pr := dirParentR * k
 		px, py := pr+margin, pr+margin
 		c.parent.place(px, py, pr)
 		dx, dy := cx-px, cy-py
@@ -615,7 +620,7 @@ func (n *dirNode) place(x, y, r float32) {
 	if n.kind == dirNodeCentre {
 		size *= 1.2
 	}
-	if r < 34 {
+	if r < 34*clamp(relTextScale(), 1, 2) {
 		size = theme.CaptionTextSize()
 	}
 	width := 2 * r * 0.86
@@ -826,7 +831,8 @@ func newComponentChooser(a fyne.App, win fyne.Window) *componentChooser {
 	}
 
 	c.tabs = container.NewAppTabs(
-		container.NewTabItemWithIcon("Fuzzy find", theme.SearchIcon(), c.picker),
+		// The fuzzy finder gets extra-large text, like the other dialog inputs.
+		container.NewTabItemWithIcon("Fuzzy find", theme.SearchIcon(), container.NewThemeOverride(c.picker, largeTextTheme(a))),
 		container.NewTabItemWithIcon("Folder graph", theme.FolderIcon(), c.graph),
 	)
 	c.tabs.SetTabLocation(container.TabLocationBottom)

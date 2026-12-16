@@ -43,9 +43,9 @@ which project to put it in. default selection will be the current projcet if you
 on this project selectioon modal you should be able to change the default value (none if you not on a projcet page)
 also with fuzzy finding.
 
-# task 10
+# --task 10--
 
-increase the text size by 50% and then add a zoom slider in the settings that allows 
+--increase the text size by 50% and then add a zoom slider in the settings that allows 
 you to change text size. At our new size of 50% larger text, the puts us (default) in
 middle of the slider.
-The new project and new component text entry/fuzzy find menus should have larger text.
+The new project and new component text entry/fuzzy find menus should have larger text.--

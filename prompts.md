@@ -35,13 +35,11 @@ it should be able to be switched to by a tab in the bottom of the new compentent
 # --task 8--
 --Projects should also be able to be assigned to projects, so they become sub projects.--
 
-# task 9
-I should be able to push escape to quit out of the modals.
-CTRL+N should open create a new component window. when in a project it shoudl default to that project.
-wenh push enter on teh new copmoenent window to create it, the next window that pops pup will ask
-which project to put it in. default selection will be the current projcet if you are in the current project.
-on this project selectioon modal you should be able to change the default value (none if you not on a projcet page)
-also with fuzzy finding.
+# --task 9--
+--I should be able to push escape to quit out of any of the modals in the app.
+CTRL+N should open create a new component window.
+pushing tab opens the project list for fuzzy selection and pushing enters sets the project of the new compoentent.
+when in a project it shoudl default to that project.--
 
 # --task 10--
 
@@ -77,3 +75,14 @@ enter will open the component modal.--
 # --task 15--
 
 --Ctrl Shift P should open a fuzzy select menu with the different views (Projects, Cards, Graphs, Foledrs, Settings)--
+
+# --task 16--
+
+--add a Projects button to the top right view buttons--
+
+
+# --task 17--
+
+--the compoentnt modal should be better. it should be a grid with larger buttons on it. each button has a (muted, small) letter on
+it so pushing the key  will trigger that button.--
+

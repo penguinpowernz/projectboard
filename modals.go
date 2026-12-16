@@ -1,0 +1,235 @@
+package main
+
+import (
+	"unicode"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/layout"
+	"fyne.io/fyne/v2/theme"
+	"fyne.io/fyne/v2/widget"
+)
+
+// modalStack tracks the app's open dialogs, newest last, so that Escape can
+// close the topmost one and single-key shortcuts reach only the topmost.
+//
+// Fyne sends a key to the focused widget if there is one and to the canvas
+// otherwise, so Escape is caught in two places: the canvas handlers installed
+// by install (nothing focused), and the esc* widgets below (an entry or
+// select inside the dialog has focus). The app has a single window, so the
+// stack is package-level.
+type modalStack struct {
+	open []*modal
+}
+
+type modal struct {
+	d      dialog.Dialog
+	onRune func(r rune) bool // optional; true if the rune was used
+}
+
+var modals modalStack
+
+// install hooks the window's canvas key handlers, keeping any already set.
+func (m *modalStack) install(win fyne.Window) {
+	cv := win.Canvas()
+	prevKey := cv.OnTypedKey()
+	cv.SetOnTypedKey(func(k *fyne.KeyEvent) {
+		if k.Name == fyne.KeyEscape && m.closeTop() {
+			return
+		}
+		if prevKey != nil {
+			prevKey(k)
+		}
+	})
+	prevRune := cv.OnTypedRune()
+	cv.SetOnTypedRune(func(r rune) {
+		if top := m.top(); top != nil && top.onRune != nil && top.onRune(r) {
+			return
+		}
+		if prevRune != nil {
+			prevRune(r)
+		}
+	})
+}
+
+// show tracks d and shows it.
+func (m *modalStack) show(d dialog.Dialog) { m.showWithRunes(d, nil) }
+
+// showWithRunes tracks d, sends it the runes typed while it is on top and
+// nothing in it has focus, and shows it.
+func (m *modalStack) showWithRunes(d dialog.Dialog, onRune func(rune) bool) {
+	e := &modal{d: d, onRune: onRune}
+	m.open = append(m.open, e)
+	d.SetOnClosed(func() { m.remove(e) }) // chains with any existing callback
+	d.Show()
+}
+
+func (m *modalStack) remove(e *modal) {
+	for i, o := range m.open {
+		if o == e {
+			m.open = append(m.open[:i], m.open[i+1:]...)
+			return
+		}
+	}
+}
+
+func (m *modalStack) top() *modal {
+	if len(m.open) == 0 {
+		return nil
+	}
+	return m.open[len(m.open)-1]
+}
+
+// closeTop hides the topmost dialog, reporting whether there was one.
+func (m *modalStack) closeTop() bool {
+	top := m.top()
+	if top == nil {
+		return false
+	}
+	m.remove(top) // in case Hide doesn't call back (e.g. already hidden)
+	top.d.Hide()
+	return true
+}
+
+// showErr and showConfirm are dialog.ShowError and dialog.ShowConfirm,
+// tracked so Escape closes them.
+func showErr(err error, win fyne.Window) { modals.show(dialog.NewError(err, win)) }
+
+func showConfirm(title, msg string, cb func(bool), win fyne.Window) {
+	modals.show(dialog.NewConfirm(title, msg, cb, win))
+}
+
+// escEntry is a widget.Entry on which Escape closes the topmost dialog.
+type escEntry struct {
+	widget.Entry
+}
+
+func newEscEntry() *escEntry {
+	e := &escEntry{}
+	e.Wrapping = fyne.TextWrap(fyne.TextTruncateClip) // as widget.NewEntry
+	e.ExtendBaseWidget(e)
+	return e
+}
+
+func (e *escEntry) TypedKey(k *fyne.KeyEvent) {
+	if k.Name == fyne.KeyEscape && modals.closeTop() {
+		return
+	}
+	e.Entry.TypedKey(k)
+}
+
+// escSelect is a widget.Select on which Escape closes the topmost dialog.
+type escSelect struct {
+	widget.Select
+}
+
+func newEscSelect(options []string) *escSelect {
+	s := &escSelect{}
+	s.Options = options
+	s.PlaceHolder = "(Select one)"
+	s.ExtendBaseWidget(s)
+	return s
+}
+
+func (s *escSelect) TypedKey(k *fyne.KeyEvent) {
+	if k.Name == fyne.KeyEscape && modals.closeTop() {
+		return
+	}
+	s.Select.TypedKey(k)
+}
+
+// escSlider is a widget.Slider on which Escape closes the topmost dialog.
+// (A slider takes focus when tapped.)
+type escSlider struct {
+	widget.Slider
+}
+
+func newEscSlider(min, max float64) *escSlider {
+	s := &escSlider{}
+	s.Min, s.Max, s.Step = min, max, 1
+	s.Orientation = widget.Horizontal
+	s.ExtendBaseWidget(s)
+	return s
+}
+
+func (s *escSlider) TypedKey(k *fyne.KeyEvent) {
+	if k.Name == fyne.KeyEscape && modals.closeTop() {
+		return
+	}
+	s.Slider.TypedKey(k)
+}
+
+// ------------------------------------------------------------ action grid
+
+// keyAction is one button of an action grid, triggered by tapping it or by
+// typing its key.
+type keyAction struct {
+	key       rune
+	label     string
+	icon      fyne.Resource
+	run       func()
+	disabled  bool
+	important bool
+	text      string // replaces label when disabled, e.g. why; optional
+}
+
+// showActionGrid opens a dialog with a grid of large buttons. Each shows its
+// key in small muted text in its corner; typing the key (while nothing in
+// the dialog has focus) presses the button. Pressing one closes the dialog
+// before running its action. onClosed, if set, runs whenever it closes.
+func (u *ui) showActionGrid(title string, header fyne.CanvasObject, actions []keyAction, onClosed func()) {
+	var d *dialog.CustomDialog
+	byKey := map[rune]func(){}
+	cells := make([]fyne.CanvasObject, 0, len(actions))
+	k := relTextScale() / textZoomDefault
+	for _, a := range actions {
+		run := a.run
+		press := func() {
+			d.Hide()
+			run()
+		}
+		b := widget.NewButtonWithIcon(a.label, a.icon, press)
+		if a.important {
+			b.Importance = widget.HighImportance
+		}
+		if a.disabled {
+			if a.text != "" {
+				b.SetText(a.text)
+			}
+			b.Disable()
+		} else {
+			byKey[unicode.ToLower(a.key)] = press
+		}
+
+		letter := canvas.NewText(string(unicode.ToUpper(a.key)), theme.Color(theme.ColorNameDisabled))
+		letter.TextSize = theme.CaptionTextSize()
+		letter.TextStyle = fyne.TextStyle{Monospace: true}
+		corner := container.NewVBox(container.NewHBox(layout.NewSpacer(), container.NewPadded(letter)))
+
+		sizer := canvas.NewRectangle(nil)
+		sizer.SetMinSize(fyne.NewSize(180*k, 72*k))
+		// The letter is plain canvas text, so taps fall through to the button.
+		cells = append(cells, container.NewStack(sizer, b, corner))
+	}
+	cols := min(3, max(1, len(cells)))
+	grid := container.NewGridWithColumns(cols, cells...)
+
+	hint := widget.NewLabel("Press a button's letter to use it · Esc to close")
+	hint.Importance = widget.LowImportance
+	content := container.NewVBox(header, grid, hint)
+
+	d = dialog.NewCustom(title, "Close", content, u.win)
+	if onClosed != nil {
+		d.SetOnClosed(onClosed)
+	}
+	d.Resize(u.bigDialogSize(fyne.NewSize(640, 0)))
+	modals.showWithRunes(d, func(r rune) bool {
+		if f := byKey[unicode.ToLower(r)]; f != nil {
+			f()
+			return true
+		}
+		return false
+	})
+}

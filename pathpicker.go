@@ -26,6 +26,7 @@ type PathPicker struct {
 	widget.BaseWidget
 
 	OnSubmit func(path string) // Enter pressed with a valid selection
+	OnTab    func()            // optional; Tab in the text box calls it
 
 	win     fyne.Window
 	entry   *pickerEntry
@@ -250,7 +251,7 @@ func (p *PathPicker) browse() {
 		p.win.Canvas().Focus(p.entry)
 	}, p.win)
 	d.Resize(fyne.NewSize(800, 560))
-	d.Show()
+	modals.show(d)
 }
 
 // pickerEntry forwards navigation keys to the picker.
@@ -265,8 +266,22 @@ func newPickerEntry(p *PathPicker) *pickerEntry {
 	return e
 }
 
+// AcceptsTab makes Tab reach TypedKey rather than moving focus, when the
+// picker has a use for it.
+func (e *pickerEntry) AcceptsTab() bool { return e.p.OnTab != nil }
+
 func (e *pickerEntry) TypedKey(k *fyne.KeyEvent) {
 	switch k.Name {
+	case fyne.KeyTab:
+		if e.p.OnTab != nil {
+			e.p.OnTab()
+			return
+		}
+		e.Entry.TypedKey(k)
+	case fyne.KeyEscape:
+		if !modals.closeTop() {
+			e.Entry.TypedKey(k)
+		}
 	case fyne.KeyDown:
 		e.p.move(1)
 	case fyne.KeyUp:

@@ -99,7 +99,10 @@ var _ fyne.Validatable = (*largeField)(nil)
 func newLargeField(a fyne.App, w fyne.CanvasObject) *largeField {
 	f := &largeField{content: container.NewThemeOverride(w, largeTextTheme(a))}
 	f.v, _ = w.(fyne.Validatable)
-	if e, ok := w.(*widget.Entry); ok {
+	switch e := w.(type) {
+	case *widget.Entry:
+		f.Validator = e.Validator
+	case *escEntry:
 		f.Validator = e.Validator
 	}
 	f.ExtendBaseWidget(f)

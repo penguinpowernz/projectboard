@@ -83,6 +83,8 @@ type switcher struct {
 	items       []switcherItem
 	choose      func(i int) // called with an index into items, after the modal closes
 	onTab       func()      // optional; Tab closes the modal and calls it
+	start       int         // row selected at first (with an empty filter)
+	closed      func()      // optional; runs however the modal closes, before choose
 }
 
 // showSwitcher opens a modal list with a fuzzy filter. Typing filters,
@@ -177,8 +179,11 @@ func (u *ui) showSwitcher(s switcher) {
 		container.NewStack(sizer, list))
 
 	d = dialog.NewCustom(s.title, "Cancel", content, u.win)
-	d.Show()
-	selectRow(0)
+	if s.closed != nil {
+		d.SetOnClosed(s.closed)
+	}
+	modals.show(d)
+	selectRow(s.start)
 	u.win.Canvas().Focus(entry)
 }
 

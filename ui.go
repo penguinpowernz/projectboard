@@ -59,6 +59,7 @@ type ui struct {
 
 	foldersPane *FolderGraph
 	foldersBtn  *widget.Button
+	projectsBtn *widget.Button // lit on the projects page and project pages
 
 	pages *projectPages // projects page and project page (projectspage.go)
 }
@@ -78,6 +79,7 @@ func newUI(a fyne.App, b *Board) *ui {
 	u.win = a.NewWindow("Project Board")
 	u.win.Resize(fyne.NewSize(1200, 760))
 	u.win.SetContent(u.build())
+	modals.install(u.win) // Escape closes the topmost dialog
 	u.win.SetOnDropped(u.onDropped)
 	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyN, Modifier: fyne.KeyModifierShortcutDefault},
 		func(fyne.Shortcut) {
@@ -102,7 +104,7 @@ func newUI(a fyne.App, b *Board) *ui {
 
 func (u *ui) save() {
 	if err := u.board.Save(); err != nil {
-		dialog.ShowError(fmt.Errorf("saving board: %w", err), u.win)
+		showErr(fmt.Errorf("saving board: %w", err), u.win)
 	}
 }
 
@@ -113,10 +115,11 @@ func (u *ui) build() fyne.CanvasObject {
 	addComp.Importance = widget.HighImportance
 	addProj := widget.NewButtonWithIcon("New project", theme.FolderNewIcon(), func() { u.projectDialog(nil) })
 	settings := widget.NewButtonWithIcon("", theme.SettingsIcon(), u.settingsDialog)
+	u.projectsBtn = widget.NewButtonWithIcon("Projects", theme.FolderNewIcon(), func() { u.setView(viewProjects) })
 	u.cardsBtn = widget.NewButtonWithIcon("Cards", theme.GridIcon(), func() { u.setView(viewCards) })
 	u.graphBtn = widget.NewButtonWithIcon("Graph", theme.ListIcon(), func() { u.setView(viewGraph) })
 	u.foldersBtn = widget.NewButtonWithIcon("Folders", theme.FolderIcon(), func() { u.setView(viewFolders) })
-	top := container.NewHBox(addComp, addProj, layout.NewSpacer(), u.cardsBtn, u.graphBtn, u.foldersBtn, widget.NewSeparator(), settings)
+	top := container.NewHBox(addComp, addProj, layout.NewSpacer(), u.projectsBtn, u.cardsBtn, u.graphBtn, u.foldersBtn, widget.NewSeparator(), settings)
 
 	u.grid = NewReorderGrid(cardSize())
 	u.grid.OnReorder = u.reorderVisible
@@ -317,19 +320,21 @@ func (u *ui) setView(v string) {
 		{viewCards, u.cardsPane, u.cardsBtn},
 		{viewGraph, u.graphPane, u.graphBtn},
 		{viewFolders, u.foldersPane, u.foldersBtn},
-		{viewProjects, u.pages.listPane, nil},
+		{viewProjects, u.pages.listPane, u.projectsBtn},
 		{viewProject, u.pages.pagePane, nil},
 	}
 	for _, p := range panes {
-		imp := widget.MediumImportance
 		if p.view == v {
 			p.pane.Show()
-			imp = widget.HighImportance
 		} else {
 			p.pane.Hide()
 		}
 		if p.btn != nil {
-			p.btn.Importance = imp
+			lit := p.view == v || (p.btn == u.projectsBtn && v == viewProject)
+			p.btn.Importance = widget.MediumImportance
+			if lit {
+				p.btn.Importance = widget.HighImportance
+			}
 			p.btn.Refresh()
 		}
 	}
@@ -474,7 +479,7 @@ func (u *ui) runIn(cmdline, path string) {
 				return // killed by a signal (e.g. window closed) – not interesting
 			}
 		}
-		fyne.Do(func() { dialog.ShowError(err, u.win) })
+		fyne.Do(func() { showErr(err, u.win) })
 	})
 }
 
@@ -488,66 +493,130 @@ func (u *ui) projectNames() []string {
 	return names
 }
 
-// newComponentDialog asks only for a path; everything else can be edited
-// afterwards.
+// newComponentDialog (Ctrl+N) asks for a path and, optionally, a project;
+// everything else can be edited afterwards. The project starts as the one
+// being viewed (sidebar pick or project page); Tab in the path box, or the
+// project button, opens a fuzzy project picker to change it.
 func (u *ui) newComponentDialog() {
+	projID := u.currentProjectID()
+
+	swatch := canvas.NewRectangle(color.Transparent)
+	swatch.CornerRadius = 4
+	swatch.SetMinSize(fyne.NewSize(14, 14))
+	projBtn := widget.NewButton("", nil)
+	projBtn.Alignment = widget.ButtonAlignLeading
+	projBtn.Importance = widget.LowImportance
+	showProj := func() {
+		if p := u.board.Project(projID); p != nil {
+			projBtn.SetText(strings.Join(u.board.ProjectPath(p), " › ") + "   (Tab to change)")
+			swatch.FillColor = parseHex(p.Color)
+		} else {
+			projID = ""
+			projBtn.SetText("(none)   (Tab to choose)")
+			swatch.FillColor = color.Transparent
+		}
+		swatch.Refresh()
+	}
+	showProj()
+	projRow := container.NewBorder(nil, nil, container.NewCenter(swatch), nil, projBtn)
+
 	picker := NewPathPicker(u.win)
+	pickProject := func() {
+		u.projectPicker(projID, func(id string) {
+			projID = id
+			showProj()
+		}, func() { u.win.Canvas().Focus(picker.Entry()) })
+	}
+	projBtn.OnTapped = pickProject
+	picker.OnTab = pickProject
+
 	var d *dialog.FormDialog
 	d = dialog.NewForm("New component", "Add", "Cancel", []*widget.FormItem{
 		// The fuzzy finder gets extra-large text, like the other dialog inputs.
 		widget.NewFormItem("Folder", newLargeField(u.app, picker)),
+		widget.NewFormItem("Project", projRow),
 	}, func(confirm bool) {
 		if confirm {
 			if p := picker.Path(); p != "" {
-				u.addComponents(p)
+				if u.board.Project(projID) == nil {
+					projID = "" // deleted while the dialog was open
+				}
+				u.addComponentsTo(projID, p)
 			}
 		}
 	}, u.win)
 	picker.OnSubmit = func(string) { d.Submit() }
 	d.SetOnClosed(picker.Close)
-	d.Resize(u.bigDialogSize(fyne.NewSize(860, 620)))
-	d.Show()
+	d.Resize(u.bigDialogSize(fyne.NewSize(860, 660)))
+	modals.show(d)
 	u.win.Canvas().Focus(picker.Entry())
+}
+
+// currentProjectID is the project being viewed: the project page's, or the
+// one picked in the sidebar; "" if none.
+func (u *ui) currentProjectID() string {
+	if u.view == viewProject && u.board.Project(u.pages.projectID) != nil {
+		return u.pages.projectID
+	}
+	if u.board.Project(u.filter) != nil {
+		return u.filter
+	}
+	return ""
+}
+
+// projectPicker fuzzy-selects a project, or "(none)", and passes its ID to
+// choose. The current project starts selected. closed runs however the
+// picker closes, e.g. to give focus back.
+func (u *ui) projectPicker(currentID string, choose func(id string), closed func()) {
+	ids := []string{""}
+	items := []switcherItem{{label: "(none)", match: "none", color: color.Transparent}}
+	start := 0
+	for _, t := range u.board.ProjectTree() {
+		if t.ID == currentID {
+			start = len(ids)
+		}
+		ids = append(ids, t.ID)
+		items = append(items, switcherItem{
+			label: strings.Join(u.board.ProjectPath(t.Project), " › "),
+			match: t.Name,
+			color: parseHex(t.Color),
+		})
+	}
+	u.showSwitcher(switcher{
+		title:       "Choose project",
+		placeholder: "type to filter projects…",
+		hint:        "↑/↓ to select · Enter to choose · Esc to cancel",
+		items:       items,
+		start:       start,
+		choose:      func(i int) { choose(ids[i]) },
+		closed:      closed,
+	})
 }
 
 // folderActions offers what can be done with a folder from the folders page.
 func (u *ui) folderActions(path string) {
-	var d *dialog.CustomDialog
-	act := func(f func()) func() {
-		return func() {
-			d.Hide()
-			f()
-		}
-	}
-	create := widget.NewButtonWithIcon("Create component here", theme.ContentAddIcon(), act(func() {
-		u.addComponents(path)
-		u.setView(viewCards)
-	}))
-	create.Importance = widget.HighImportance
-	if u.hasComponentAt(path) {
-		create.SetText("Already on the board")
-		create.Disable()
-	}
 	settings := u.board.Settings
-	cmdButton := func(label string, icon fyne.Resource, cmd string) *widget.Button {
-		b := widget.NewButtonWithIcon(label, icon, act(func() { u.runIn(cmd, path) }))
-		if strings.TrimSpace(cmd) == "" {
-			b.Disable()
+	cmd := func(key rune, label string, icon fyne.Resource, cmdline string) keyAction {
+		return keyAction{
+			key: key, label: label, icon: icon,
+			run:      func() { u.runIn(cmdline, path) },
+			disabled: strings.TrimSpace(cmdline) == "",
 		}
-		return b
 	}
-	editorLabel := openInLabel(settings.CustomLabel)
-	buttons := container.NewVBox(
-		create,
-		cmdButton("Open terminal", theme.ComputerIcon(), settings.TerminalCmd),
-		cmdButton("Open folder", theme.FolderOpenIcon(), settings.FilesCmd),
-		cmdButton(editorLabel, theme.DocumentCreateIcon(), settings.CustomCmd),
-	)
-	pathLbl := NewPathLabel(tildePath(path))
-	d = dialog.NewCustom(filepath.Base(path), "Close", container.NewVBox(pathLbl, buttons), u.win)
-	d.SetOnClosed(func() { u.win.Canvas().Focus(u.foldersPane.Focusable()) })
-	d.Resize(u.bigDialogSize(fyne.NewSize(520, 0)))
-	d.Show()
+	actions := []keyAction{
+		{key: 'n', label: "Create component here", icon: theme.ContentAddIcon(), important: true,
+			disabled: u.hasComponentAt(path), text: "Already on the board",
+			run: func() {
+				u.addComponents(path)
+				u.setView(viewCards)
+			}},
+		cmd('t', "Open terminal", theme.ComputerIcon(), settings.TerminalCmd),
+		cmd('f', "Open folder", theme.FolderOpenIcon(), settings.FilesCmd),
+		cmd('o', openInLabel(settings.CustomLabel), theme.DocumentCreateIcon(), settings.CustomCmd),
+		{key: 'c', label: "Copy path", icon: theme.ContentCopyIcon(), run: func() { u.app.Clipboard().SetContent(path) }},
+	}
+	u.showActionGrid(filepath.Base(path), NewPathLabel(tildePath(path)), actions,
+		func() { u.win.Canvas().Focus(u.foldersPane.Focusable()) })
 }
 
 // hasComponentAt reports whether a component already points at path.
@@ -563,10 +632,12 @@ func (u *ui) hasComponentAt(path string) bool {
 // addComponents puts the given paths on the board with default settings,
 // in the currently selected project.
 func (u *ui) addComponents(paths ...string) {
-	proj := ""
-	if u.filter != filterAll && u.filter != filterUnassigned {
-		proj = u.filter
-	}
+	u.addComponentsTo(u.currentProjectID(), paths...)
+}
+
+// addComponentsTo puts the given paths on the board with default settings,
+// in project proj ("" for none).
+func (u *ui) addComponentsTo(proj string, paths ...string) {
 	for _, p := range paths {
 		u.board.Components = append(u.board.Components, &Component{
 			ID: newID(), Name: filepath.Base(p), Path: p, ProjectID: proj,
@@ -580,7 +651,7 @@ func (u *ui) addComponents(paths ...string) {
 func (u *ui) componentDialog(c *Component) {
 	// A plain path box (no fuzzy-find list): the path is usually already
 	// right, so just let it be edited or re-picked with the folder browser.
-	pathE := widget.NewEntry()
+	pathE := newEscEntry()
 	pathE.SetText(tildePath(c.Path))
 	pathE.SetPlaceHolder("~/src/…")
 	pathE.Validator = func(s string) error {
@@ -606,12 +677,12 @@ func (u *ui) componentDialog(c *Component) {
 			u.win.Canvas().Focus(pathE)
 		}, u.win)
 		fd.Resize(fyne.NewSize(800, 560))
-		fd.Show()
+		modals.show(fd)
 	})
 	browse.Importance = widget.LowImportance
 	pathE.ActionItem = browse // not wrapped, so the form still sees the validator
 
-	nameE := widget.NewEntry()
+	nameE := newEscEntry()
 	nameE.SetText(c.Name)
 	nameE.SetPlaceHolder(filepath.Base(c.Path))
 	pathE.OnChanged = func(s string) {
@@ -620,22 +691,22 @@ func (u *ui) componentDialog(c *Component) {
 		}
 	}
 
-	projSel := widget.NewSelect(u.projectNames(), nil)
+	projSel := newEscSelect(u.projectNames())
 	projSel.SetSelected("(none)")
 	if p := u.board.Project(c.ProjectID); p != nil {
 		projSel.SetSelected(p.Name)
 	}
 
-	customLabelE := widget.NewEntry()
+	customLabelE := newEscEntry()
 	customLabelE.SetText(c.CustomLabel)
 	customLabelE.SetPlaceHolder(u.board.Settings.CustomLabel)
-	customCmdE := widget.NewEntry()
+	customCmdE := newEscEntry()
 	customCmdE.SetText(c.CustomCmd)
 	customCmdE.SetPlaceHolder("default: " + u.board.Settings.CustomCmd)
-	filesE := widget.NewEntry()
+	filesE := newEscEntry()
 	filesE.SetText(c.FilesCmd)
 	filesE.SetPlaceHolder("default: " + u.board.Settings.FilesCmd)
-	termE := widget.NewEntry()
+	termE := newEscEntry()
 	termE.SetText(c.TerminalCmd)
 	termE.SetPlaceHolder("default: " + u.board.Settings.TerminalCmd)
 
@@ -677,7 +748,7 @@ func (u *ui) componentDialog(c *Component) {
 	}, u.win)
 	pathE.OnSubmitted = func(string) { d.Submit() }
 	d.Resize(fyne.NewSize(760, 0))
-	d.Show()
+	modals.show(d)
 }
 
 var palette = []string{"#e57373", "#64b5f6", "#81c784", "#ffb74d", "#ba68c8", "#4db6ac", "#f06292", "#a1887f", "#90a4ae", "#dce775"}
@@ -714,7 +785,7 @@ func (u *ui) projectDialogIn(p *Project, parentID string) {
 	if isNew {
 		p = &Project{Color: palette[len(u.board.Projects)%len(palette)], ParentID: parentID}
 	}
-	nameE := widget.NewEntry()
+	nameE := newEscEntry()
 	nameE.SetText(p.Name)
 	nameE.Validator = func(s string) error {
 		if strings.TrimSpace(s) == "" {
@@ -750,12 +821,12 @@ func (u *ui) projectDialogIn(p *Project, parentID string) {
 		}, u.win)
 		cp.Advanced = true
 		cp.SetColor(parseHex(chosen))
-		cp.Show()
+		modals.show(cp)
 	})
 	colorRow := container.NewVBox(container.NewHBox(swatch, more), quick)
 
 	parentLabels, parentIDs := u.parentChoices(p)
-	parentSel := widget.NewSelect(parentLabels, nil)
+	parentSel := newEscSelect(parentLabels)
 	parentSel.SetSelectedIndex(0)
 	for i, id := range parentIDs {
 		if id != "" && id == p.ParentID {
@@ -781,7 +852,7 @@ func (u *ui) projectDialogIn(p *Project, parentID string) {
 		}
 		// The board may have changed while the dialog was open.
 		if !u.board.CanSetParent(p.ID, newParent) {
-			dialog.ShowError(errors.New("that parent project is gone or would make a project its own sub-project"), u.win)
+			showErr(errors.New("that parent project is gone or would make a project its own sub-project"), u.win)
 			return
 		}
 		p.Name = strings.TrimSpace(nameE.Text)
@@ -795,19 +866,19 @@ func (u *ui) projectDialogIn(p *Project, parentID string) {
 		u.refresh()
 	}, u.win)
 	d.Resize(fyne.NewSize(520, 0))
-	d.Show()
+	modals.show(d)
 	u.win.Canvas().Focus(nameE)
 }
 
 func (u *ui) settingsDialog() {
 	s := &u.board.Settings
-	filesE := widget.NewEntry()
+	filesE := newEscEntry()
 	filesE.SetText(s.FilesCmd)
-	termE := widget.NewEntry()
+	termE := newEscEntry()
 	termE.SetText(s.TerminalCmd)
-	labelE := widget.NewEntry()
+	labelE := newEscEntry()
 	labelE.SetText(s.CustomLabel)
-	customE := widget.NewEntry()
+	customE := newEscEntry()
 	customE.SetText(s.CustomCmd)
 	// Text size: applied live while sliding, saved on Save, undone on Cancel.
 	origZoom := textZoom(u.app)
@@ -827,7 +898,7 @@ func (u *ui) settingsDialog() {
 			d.Resize(fyne.NewSize(640, 0)) // grow to fit the new text size
 		}
 	}
-	slider := widget.NewSlider(textZoomMin, textZoomMax)
+	slider := newEscSlider(textZoomMin, textZoomMax)
 	slider.Step = textZoomStep
 	slider.SetValue(zoom)
 	slider.OnChanged = setZoom
@@ -835,7 +906,7 @@ func (u *ui) settingsDialog() {
 	reset.Importance = widget.LowImportance
 	zoomRow := container.NewBorder(nil, nil, nil, container.NewHBox(zoomLbl, reset), slider)
 
-	colourSel := widget.NewSelect(projectColourOptions, nil)
+	colourSel := newEscSelect(projectColourOptions)
 	colourSel.SetSelectedIndex(0)
 	if projectColourMode(u.app) == projectColourPage {
 		colourSel.SetSelectedIndex(1)
@@ -875,7 +946,7 @@ func (u *ui) settingsDialog() {
 		u.refresh()
 	}, u.win)
 	d.Resize(fyne.NewSize(640, 0))
-	d.Show()
+	modals.show(d)
 }
 
 // zoomText shows a zoom as a percentage of Fyne's stock text size.
@@ -893,7 +964,7 @@ func (u *ui) bigDialogSize(want fyne.Size) fyne.Size {
 }
 
 func (u *ui) deleteProject(p *Project) {
-	dialog.ShowConfirm("Delete project",
+	showConfirm("Delete project",
 		fmt.Sprintf("Delete project %q?\nIts components stay on the board, unassigned.", p.Name),
 		func(ok bool) {
 			if !ok {
@@ -906,7 +977,7 @@ func (u *ui) deleteProject(p *Project) {
 }
 
 func (u *ui) deleteComponent(c *Component) {
-	dialog.ShowConfirm("Remove component",
+	showConfirm("Remove component",
 		fmt.Sprintf("Remove %q from the board?\n(Nothing on disk is touched.)", c.Name),
 		func(ok bool) {
 			if !ok {

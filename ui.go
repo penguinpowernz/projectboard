@@ -1,0 +1,643 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"image/color"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/driver/desktop"
+	"fyne.io/fyne/v2/layout"
+	"fyne.io/fyne/v2/theme"
+	"fyne.io/fyne/v2/widget"
+)
+
+const (
+	filterAll        = ""
+	filterUnassigned = "-"
+)
+
+var cardSize = fyne.NewSize(360, 132)
+
+type ui struct {
+	app   fyne.App
+	win   fyne.Window
+	board *Board
+
+	filter string // filterAll, filterUnassigned or a project ID
+
+	grid    *fyne.Container
+	empty   *fyne.Container
+	sidebar *widget.List
+
+	view      string // viewCards or viewGraph
+	cardsPane fyne.CanvasObject
+	graphPane fyne.CanvasObject
+	graph     *GraphView
+	cardsBtn  *widget.Button
+	graphBtn  *widget.Button
+}
+
+const (
+	viewCards = "cards"
+	viewGraph = "graph"
+)
+
+func newUI(a fyne.App, b *Board) *ui {
+	u := &ui{app: a, board: b}
+	homeIndex.Refresh() // warm the path picker's folder index
+	u.win = a.NewWindow("Project Board")
+	u.win.Resize(fyne.NewSize(1200, 760))
+	u.win.SetContent(u.build())
+	u.win.SetOnDropped(u.onDropped)
+	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyN, Modifier: fyne.KeyModifierShortcutDefault},
+		func(fyne.Shortcut) { u.newComponentDialog() })
+	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyP, Modifier: fyne.KeyModifierShortcutDefault},
+		func(fyne.Shortcut) { u.projectDialog(nil) })
+	u.setView(a.Preferences().StringWithFallback("view", viewCards))
+	u.refresh()
+	return u
+}
+
+func (u *ui) save() {
+	if err := u.board.Save(); err != nil {
+		dialog.ShowError(fmt.Errorf("saving board: %w", err), u.win)
+	}
+}
+
+// ---------------------------------------------------------------- layout
+
+func (u *ui) build() fyne.CanvasObject {
+	addComp := widget.NewButtonWithIcon("New component", theme.ContentAddIcon(), func() { u.newComponentDialog() })
+	addComp.Importance = widget.HighImportance
+	addProj := widget.NewButtonWithIcon("New project", theme.FolderNewIcon(), func() { u.projectDialog(nil) })
+	settings := widget.NewButtonWithIcon("", theme.SettingsIcon(), u.settingsDialog)
+	u.cardsBtn = widget.NewButtonWithIcon("Cards", theme.GridIcon(), func() { u.setView(viewCards) })
+	u.graphBtn = widget.NewButtonWithIcon("Graph", theme.ListIcon(), func() { u.setView(viewGraph) })
+	top := container.NewHBox(addComp, addProj, layout.NewSpacer(), u.cardsBtn, u.graphBtn, widget.NewSeparator(), settings)
+
+	u.grid = container.NewGridWrap(cardSize)
+	hint := widget.NewLabel("No components here yet.\nClick “New component” or drop a folder onto the window.")
+	hint.Alignment = fyne.TextAlignCenter
+	u.empty = container.NewCenter(hint)
+	u.cardsPane = container.NewVScroll(container.NewPadded(u.grid))
+
+	u.graph = NewGraphView(u)
+	status := widget.NewLabel("")
+	status.Truncation = fyne.TextTruncateEllipsis
+	status.Importance = widget.LowImportance
+	u.graph.OnHover = status.SetText
+	fit := widget.NewButtonWithIcon("Fit", theme.ZoomFitIcon(), u.graph.FitView)
+	fit.Importance = widget.LowImportance
+	shake := widget.NewButtonWithIcon("Re-layout", theme.ViewRefreshIcon(), u.graph.Relayout)
+	shake.Importance = widget.LowImportance
+	help := widget.NewLabel("drag nodes · drag background to pan · scroll to zoom · double-click to open · right-click for actions")
+	help.Importance = widget.LowImportance
+	help.Truncation = fyne.TextTruncateEllipsis
+	graphBar := container.NewBorder(nil, nil, nil, container.NewHBox(fit, shake), container.NewGridWithColumns(2, status, help))
+	u.graphPane = container.NewBorder(nil, graphBar, nil, nil, u.graph)
+
+	main := container.NewStack(u.cardsPane, u.graphPane, u.empty)
+
+	u.sidebar = u.buildSidebar()
+	sideHeader := widget.NewLabelWithStyle("Projects", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	side := container.NewBorder(sideHeader, nil, nil, nil, u.sidebar)
+
+	split := container.NewHSplit(side, main)
+	split.Offset = 0.2
+	return container.NewBorder(container.NewPadded(top), nil, nil, nil, split)
+}
+
+// Sidebar rows: 0 = All, 1 = Unassigned, then one row per project.
+func (u *ui) buildSidebar() *widget.List {
+	l := widget.NewList(
+		func() int { return 2 + len(u.board.Projects) },
+		func() fyne.CanvasObject {
+			sw := canvas.NewRectangle(color.Transparent)
+			sw.CornerRadius = 4
+			sw.SetMinSize(fyne.NewSize(14, 14))
+			lbl := widget.NewLabel("")
+			lbl.Truncation = fyne.TextTruncateEllipsis
+			edit := widget.NewButtonWithIcon("", theme.DocumentCreateIcon(), nil)
+			edit.Importance = widget.LowImportance
+			del := widget.NewButtonWithIcon("", theme.DeleteIcon(), nil)
+			del.Importance = widget.LowImportance
+			return container.NewBorder(nil, nil, container.NewCenter(sw), container.NewHBox(edit, del), lbl)
+		},
+		func(id widget.ListItemID, o fyne.CanvasObject) {
+			row := o.(*fyne.Container)
+			lbl := row.Objects[0].(*widget.Label)
+			sw := row.Objects[1].(*fyne.Container).Objects[0].(*canvas.Rectangle)
+			btns := row.Objects[2].(*fyne.Container)
+			edit, del := btns.Objects[0].(*widget.Button), btns.Objects[1].(*widget.Button)
+
+			switch id {
+			case 0:
+				lbl.SetText(fmt.Sprintf("All components (%d)", len(u.board.Components)))
+				sw.FillColor = color.Transparent
+				btns.Hide()
+			case 1:
+				lbl.SetText(fmt.Sprintf("Unassigned (%d)", u.countIn("")))
+				sw.FillColor = color.Transparent
+				btns.Hide()
+			default:
+				p := u.board.Projects[id-2]
+				lbl.SetText(fmt.Sprintf("%s (%d)", p.Name, u.countIn(p.ID)))
+				sw.FillColor = parseHex(p.Color)
+				btns.Show()
+				edit.OnTapped = func() { u.projectDialog(p) }
+				del.OnTapped = func() { u.deleteProject(p) }
+			}
+			sw.Refresh()
+		},
+	)
+	l.OnSelected = func(id widget.ListItemID) {
+		switch id {
+		case 0:
+			u.filter = filterAll
+		case 1:
+			u.filter = filterUnassigned
+		default:
+			u.filter = u.board.Projects[id-2].ID
+		}
+		u.refreshGrid()
+	}
+	l.Select(0)
+	return l
+}
+
+func (u *ui) countIn(projectID string) int {
+	n := 0
+	for _, c := range u.board.Components {
+		if c.ProjectID == projectID {
+			n++
+		}
+	}
+	return n
+}
+
+func (u *ui) refresh() {
+	// If the filtered project vanished, fall back to "All".
+	if u.filter != filterAll && u.filter != filterUnassigned && u.board.Project(u.filter) == nil {
+		u.filter = filterAll
+		u.sidebar.Select(0)
+	}
+	u.sidebar.Refresh()
+	u.refreshGrid()
+}
+
+// visible returns the projects and components the current filter shows.
+func (u *ui) visible() (projs []*Project, comps []*Component) {
+	for _, c := range u.board.Components {
+		switch {
+		case u.filter == filterAll:
+		case u.filter == filterUnassigned && c.ProjectID == "":
+		case u.filter == c.ProjectID:
+		default:
+			continue
+		}
+		comps = append(comps, c)
+	}
+	for _, p := range u.board.Projects {
+		if u.filter == filterAll || u.filter == p.ID {
+			projs = append(projs, p)
+		}
+	}
+	return projs, comps
+}
+
+func (u *ui) setView(v string) {
+	if v != viewGraph {
+		v = viewCards
+	}
+	u.view = v
+	u.app.Preferences().SetString("view", v)
+	if v == viewGraph {
+		u.cardsPane.Hide()
+		u.graphPane.Show()
+		u.graph.Start()
+		u.cardsBtn.Importance, u.graphBtn.Importance = widget.MediumImportance, widget.HighImportance
+	} else {
+		u.graph.Stop()
+		u.graphPane.Hide()
+		u.cardsPane.Show()
+		u.cardsBtn.Importance, u.graphBtn.Importance = widget.HighImportance, widget.MediumImportance
+	}
+	u.cardsBtn.Refresh()
+	u.graphBtn.Refresh()
+	u.refreshGrid()
+}
+
+func (u *ui) selectProject(id string) {
+	for i, p := range u.board.Projects {
+		if p.ID == id {
+			u.sidebar.Select(i + 2)
+			return
+		}
+	}
+}
+
+func (u *ui) refreshGrid() {
+	projs, comps := u.visible()
+	if u.view == viewGraph {
+		u.graph.Rebuild(projs, comps)
+	} else {
+		objs := make([]fyne.CanvasObject, 0, len(comps))
+		for _, c := range comps {
+			objs = append(objs, u.card(c))
+		}
+		u.grid.Objects = objs
+		u.grid.Refresh()
+	}
+	if len(comps) == 0 && (u.view != viewGraph || len(projs) == 0) {
+		u.empty.Show()
+	} else {
+		u.empty.Hide()
+	}
+}
+
+// ------------------------------------------------------------------ card
+
+func (u *ui) card(c *Component) fyne.CanvasObject {
+	bg := canvas.NewRectangle(theme.Color(theme.ColorNameInputBackground))
+	bg.CornerRadius = 10
+	bg.StrokeWidth = 1
+	bg.StrokeColor = theme.Color(theme.ColorNameSeparator)
+
+	projName := ""
+	if p := u.board.Project(c.ProjectID); p != nil {
+		col := parseHex(p.Color)
+		bg.FillColor = withAlpha(col, 0x55)
+		bg.StrokeColor = col
+		bg.StrokeWidth = 2
+		projName = p.Name
+	}
+
+	name := widget.NewLabelWithStyle(c.Name, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	name.Truncation = fyne.TextTruncateEllipsis
+
+	var menuBtn *widget.Button
+	menuBtn = widget.NewButtonWithIcon("", theme.MoreVerticalIcon(), func() {
+		menu := fyne.NewMenu("",
+			fyne.NewMenuItem("Edit…", func() { u.componentDialog(c) }),
+			fyne.NewMenuItem("Copy path", func() { u.app.Clipboard().SetContent(c.Path) }),
+			fyne.NewMenuItemSeparator(),
+			fyne.NewMenuItem("Remove", func() { u.deleteComponent(c) }),
+		)
+		pos := fyne.CurrentApp().Driver().AbsolutePositionForObject(menuBtn)
+		pos = pos.Add(fyne.NewPos(0, menuBtn.Size().Height))
+		widget.ShowPopUpMenuAtPosition(menu, u.win.Canvas(), pos)
+	})
+	menuBtn.Importance = widget.LowImportance
+
+	right := []fyne.CanvasObject{}
+	if projName != "" {
+		pl := canvas.NewText(projName, theme.Color(theme.ColorNameForeground))
+		pl.TextSize = theme.CaptionTextSize()
+		pl.TextStyle = fyne.TextStyle{Italic: true}
+		right = append(right, container.NewCenter(pl))
+	}
+	right = append(right, menuBtn)
+	top := container.NewBorder(nil, nil, nil, container.NewHBox(right...), name)
+
+	path := NewPathLabel(c.Path)
+
+	files := widget.NewButtonWithIcon("Files", theme.FolderOpenIcon(), func() { u.run(u.board.FilesCmd(c), c) })
+	term := widget.NewButtonWithIcon("Terminal", theme.ComputerIcon(), func() { u.run(u.board.TerminalCmd(c), c) })
+	custom := widget.NewButtonWithIcon(shorten(u.board.CustomLabel(c), 12), theme.MediaPlayIcon(), func() { u.run(u.board.CustomCmd(c), c) })
+	if strings.TrimSpace(u.board.CustomCmd(c)) == "" {
+		custom.Disable()
+	}
+	buttons := container.NewGridWithColumns(3, files, term, custom)
+
+	content := container.NewBorder(top, buttons, nil, nil, path)
+	return container.NewStack(bg, container.NewPadded(content))
+}
+
+func (u *ui) run(cmdline string, c *Component) {
+	runCommand(cmdline, c.Path, func(err error) {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+				return // killed by a signal (e.g. window closed) – not interesting
+			}
+		}
+		fyne.Do(func() { dialog.ShowError(err, u.win) })
+	})
+}
+
+// --------------------------------------------------------------- dialogs
+
+func (u *ui) projectNames() []string {
+	names := []string{"(none)"}
+	for _, p := range u.board.Projects {
+		names = append(names, p.Name)
+	}
+	return names
+}
+
+// newComponentDialog asks only for a path; everything else can be edited
+// afterwards.
+func (u *ui) newComponentDialog() {
+	picker := NewPathPicker(u.win, "")
+	var d *dialog.FormDialog
+	d = dialog.NewForm("New component", "Add", "Cancel", []*widget.FormItem{
+		widget.NewFormItem("Folder", picker),
+	}, func(confirm bool) {
+		if confirm {
+			u.addComponents(picker.Path())
+		}
+	}, u.win)
+	picker.OnSubmit = func(string) { d.Submit() }
+	d.SetOnClosed(picker.Close)
+	d.Resize(fyne.NewSize(720, 0))
+	d.Show()
+	u.win.Canvas().Focus(picker.Entry())
+}
+
+// addComponents puts the given paths on the board with default settings,
+// in the currently selected project.
+func (u *ui) addComponents(paths ...string) {
+	proj := ""
+	if u.filter != filterAll && u.filter != filterUnassigned {
+		proj = u.filter
+	}
+	for _, p := range paths {
+		u.board.Components = append(u.board.Components, &Component{
+			ID: newID(), Name: filepath.Base(p), Path: p, ProjectID: proj,
+		})
+	}
+	u.save()
+	u.refresh()
+}
+
+// componentDialog edits an existing component.
+func (u *ui) componentDialog(c *Component) {
+	picker := NewPathPicker(u.win, c.Path)
+
+	nameE := widget.NewEntry()
+	nameE.SetText(c.Name)
+	nameE.SetPlaceHolder(filepath.Base(c.Path))
+	picker.OnChanged = func(p string) {
+		if p != "" {
+			nameE.SetPlaceHolder(filepath.Base(p))
+		}
+	}
+
+	projSel := widget.NewSelect(u.projectNames(), nil)
+	projSel.SetSelected("(none)")
+	if p := u.board.Project(c.ProjectID); p != nil {
+		projSel.SetSelected(p.Name)
+	}
+
+	customLabelE := widget.NewEntry()
+	customLabelE.SetText(c.CustomLabel)
+	customLabelE.SetPlaceHolder(u.board.Settings.CustomLabel)
+	customCmdE := widget.NewEntry()
+	customCmdE.SetText(c.CustomCmd)
+	customCmdE.SetPlaceHolder("default: " + u.board.Settings.CustomCmd)
+	filesE := widget.NewEntry()
+	filesE.SetText(c.FilesCmd)
+	filesE.SetPlaceHolder("default: " + u.board.Settings.FilesCmd)
+	termE := widget.NewEntry()
+	termE.SetText(c.TerminalCmd)
+	termE.SetPlaceHolder("default: " + u.board.Settings.TerminalCmd)
+
+	help := widget.NewLabel("Commands run with sh -c; $COMP_PATH and $PWD are set to the path.\nLeave blank to use the defaults from Settings.")
+	help.Importance = widget.LowImportance
+	help.Wrapping = fyne.TextWrapWord
+
+	items := []*widget.FormItem{
+		widget.NewFormItem("Path", picker),
+		widget.NewFormItem("Name", nameE),
+		widget.NewFormItem("Project", projSel),
+		widget.NewFormItem("Custom label", customLabelE),
+		widget.NewFormItem("Custom command", customCmdE),
+		widget.NewFormItem("Files command", filesE),
+		widget.NewFormItem("Terminal command", termE),
+		widget.NewFormItem("", help),
+	}
+
+	var d *dialog.FormDialog
+	d = dialog.NewForm("Edit component", "Save", "Cancel", items, func(confirm bool) {
+		if !confirm {
+			return
+		}
+		c.Path = picker.Path()
+		c.Name = strings.TrimSpace(nameE.Text)
+		if c.Name == "" {
+			c.Name = filepath.Base(c.Path)
+		}
+		c.ProjectID = ""
+		if i := projSel.SelectedIndex(); i > 0 {
+			c.ProjectID = u.board.Projects[i-1].ID
+		}
+		c.CustomLabel = strings.TrimSpace(customLabelE.Text)
+		c.CustomCmd = strings.TrimSpace(customCmdE.Text)
+		c.FilesCmd = strings.TrimSpace(filesE.Text)
+		c.TerminalCmd = strings.TrimSpace(termE.Text)
+		u.save()
+		u.refresh()
+	}, u.win)
+	picker.OnSubmit = func(string) { d.Submit() }
+	d.SetOnClosed(picker.Close)
+	d.Resize(fyne.NewSize(760, 0))
+	d.Show()
+}
+
+var palette = []string{"#e57373", "#64b5f6", "#81c784", "#ffb74d", "#ba68c8", "#4db6ac", "#f06292", "#a1887f", "#90a4ae", "#dce775"}
+
+func (u *ui) projectDialog(p *Project) {
+	isNew := p == nil
+	if isNew {
+		p = &Project{Color: palette[len(u.board.Projects)%len(palette)]}
+	}
+	nameE := widget.NewEntry()
+	nameE.SetText(p.Name)
+	nameE.Validator = func(s string) error {
+		if strings.TrimSpace(s) == "" {
+			return errors.New("name required")
+		}
+		return nil
+	}
+
+	chosen := p.Color
+	swatch := canvas.NewRectangle(parseHex(chosen))
+	swatch.CornerRadius = 6
+	swatch.SetMinSize(fyne.NewSize(36, 28))
+
+	quick := container.NewHBox()
+	for _, hex := range palette {
+		hex := hex
+		r := canvas.NewRectangle(parseHex(hex))
+		r.CornerRadius = 4
+		r.SetMinSize(fyne.NewSize(22, 22))
+		b := widget.NewButton("", func() {
+			chosen = hex
+			swatch.FillColor = parseHex(hex)
+			swatch.Refresh()
+		})
+		b.Importance = widget.LowImportance
+		quick.Add(container.NewStack(b, container.NewPadded(r)))
+	}
+	more := widget.NewButton("More…", func() {
+		cp := dialog.NewColorPicker("Project colour", "", func(col color.Color) {
+			chosen = toHex(col)
+			swatch.FillColor = parseHex(chosen)
+			swatch.Refresh()
+		}, u.win)
+		cp.Advanced = true
+		cp.SetColor(parseHex(chosen))
+		cp.Show()
+	})
+	colorRow := container.NewVBox(container.NewHBox(swatch, more), quick)
+
+	title, ok := "Edit project", "Save"
+	if isNew {
+		title, ok = "New project", "Create"
+	}
+	d := dialog.NewForm(title, ok, "Cancel", []*widget.FormItem{
+		widget.NewFormItem("Name", nameE),
+		widget.NewFormItem("Colour", colorRow),
+	}, func(confirm bool) {
+		if !confirm {
+			return
+		}
+		p.Name = strings.TrimSpace(nameE.Text)
+		p.Color = chosen
+		if isNew {
+			p.ID = newID()
+			u.board.Projects = append(u.board.Projects, p)
+		}
+		u.save()
+		u.refresh()
+	}, u.win)
+	d.Show()
+	u.win.Canvas().Focus(nameE)
+}
+
+func (u *ui) settingsDialog() {
+	s := &u.board.Settings
+	filesE := widget.NewEntry()
+	filesE.SetText(s.FilesCmd)
+	termE := widget.NewEntry()
+	termE.SetText(s.TerminalCmd)
+	labelE := widget.NewEntry()
+	labelE.SetText(s.CustomLabel)
+	customE := widget.NewEntry()
+	customE.SetText(s.CustomCmd)
+	help := widget.NewLabel("Defaults used by every component that doesn't override them.\nRun with sh -c in the component directory; $COMP_PATH and $PWD are set to its path.\nFile: " + u.board.path)
+	help.Importance = widget.LowImportance
+	help.Wrapping = fyne.TextWrapWord
+
+	d := dialog.NewForm("Settings", "Save", "Cancel", []*widget.FormItem{
+		widget.NewFormItem("Files command", filesE),
+		widget.NewFormItem("Terminal command", termE),
+		widget.NewFormItem("Custom label", labelE),
+		widget.NewFormItem("Custom command", customE),
+		widget.NewFormItem("", help),
+	}, func(confirm bool) {
+		if !confirm {
+			return
+		}
+		s.FilesCmd = strings.TrimSpace(filesE.Text)
+		s.TerminalCmd = strings.TrimSpace(termE.Text)
+		s.CustomLabel = strings.TrimSpace(labelE.Text)
+		s.CustomCmd = strings.TrimSpace(customE.Text)
+		u.save()
+		u.refresh()
+	}, u.win)
+	d.Resize(fyne.NewSize(640, 0))
+	d.Show()
+}
+
+func (u *ui) deleteProject(p *Project) {
+	dialog.ShowConfirm("Delete project",
+		fmt.Sprintf("Delete project %q?\nIts components stay on the board, unassigned.", p.Name),
+		func(ok bool) {
+			if !ok {
+				return
+			}
+			u.board.RemoveProject(p.ID)
+			u.save()
+			u.refresh()
+		}, u.win)
+}
+
+func (u *ui) deleteComponent(c *Component) {
+	dialog.ShowConfirm("Remove component",
+		fmt.Sprintf("Remove %q from the board?\n(Nothing on disk is touched.)", c.Name),
+		func(ok bool) {
+			if !ok {
+				return
+			}
+			u.board.RemoveComponent(c.ID)
+			u.save()
+			u.refresh()
+		}, u.win)
+}
+
+// onDropped adds every dropped path straight to the board.
+func (u *ui) onDropped(_ fyne.Position, uris []fyne.URI) {
+	var paths []string
+	for _, uri := range uris {
+		if uri.Scheme() == "file" {
+			paths = append(paths, uri.Path())
+		}
+	}
+	if len(paths) > 0 {
+		u.addComponents(paths...)
+	}
+}
+
+// --------------------------------------------------------------- helpers
+
+func expandPath(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "~" || strings.HasPrefix(s, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			s = filepath.Join(home, s[1:])
+		}
+	}
+	if s == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(s); err == nil {
+		s = abs
+	}
+	return s
+}
+
+func shorten(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
+}
+
+func parseHex(s string) color.NRGBA {
+	var r, g, b uint8
+	if _, err := fmt.Sscanf(strings.TrimPrefix(s, "#"), "%02x%02x%02x", &r, &g, &b); err != nil {
+		return color.NRGBA{0x90, 0xa4, 0xae, 0xff}
+	}
+	return color.NRGBA{r, g, b, 0xff}
+}
+
+func toHex(c color.Color) string {
+	n := color.NRGBAModel.Convert(c).(color.NRGBA)
+	return fmt.Sprintf("#%02x%02x%02x", n.R, n.G, n.B)
+}
+
+func withAlpha(c color.NRGBA, a uint8) color.NRGBA {
+	c.A = a
+	return c
+}

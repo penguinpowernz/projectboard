@@ -249,6 +249,33 @@ func (u *ui) componentSwitcher() {
 	})
 }
 
+// viewSwitcher (Ctrl+Shift+P) fuzzy-selects one of the app's views and
+// switches to it. Settings is a dialog rather than a view, so choosing it
+// opens the settings dialog.
+func (u *ui) viewSwitcher() {
+	views := []struct {
+		name string
+		open func()
+	}{
+		{"Projects", func() { u.setView(viewProjects) }},
+		{"Cards", func() { u.setView(viewCards) }},
+		{"Graph", func() { u.setView(viewGraph) }},
+		{"Folders", func() { u.setView(viewFolders) }},
+		{"Settings", u.settingsDialog},
+	}
+	items := make([]switcherItem, len(views))
+	for i, v := range views {
+		items[i] = switcherItem{label: v.name, match: v.name, color: color.Transparent}
+	}
+	u.showSwitcher(switcher{
+		title:       "Go to view",
+		placeholder: "type to filter views…",
+		hint:        "↑/↓ to select · Enter to open · Esc to close",
+		items:       items,
+		choose:      func(i int) { views[i].open() },
+	})
+}
+
 // switcherEntry forwards navigation keys to a switcher.
 type switcherEntry struct {
 	widget.Entry

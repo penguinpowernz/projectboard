@@ -74,6 +74,6 @@ open terminal, open folder, edit, copy path etc--
 projcets page but now CTRL+K, TAB does that. CTRL+P should be used to fuzzy select compoentents, and pushing
 enter will open the component modal.--
 
-# task 15
+# --task 15--
 
-Ctrl Shift P should open a fuzzy select menu with the different views (Projects, Cards, Graphs, Foledrs, Settings)
+--Ctrl Shift P should open a fuzzy select menu with the different views (Projects, Cards, Graphs, Foledrs, Settings)--

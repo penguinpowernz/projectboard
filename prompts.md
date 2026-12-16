@@ -1,24 +1,51 @@
+# note for agents
 
-# task
-When you push control and K, it should open a modal window with list with the projects in it, and you can select with the enter key and then push it into it makes you switch to that project. you could also filter by typing while you are selecting. then it  goes to a project page and it shows all the components for that project. 
+If you are told to take a task from here it is important to:
 
-# task
+- implement the task
+- do a static analysis of your work for security issues or bugs
+- fix any security issues or bugs found
+- make a relevant commit to the repo
+- when the task is done mark the task heading and body with `--` at the start and end
+
+# task 1
+When you push control K, it should open a modal window with list with the projects in it, and you can select with the enter key and then push it into it makes you switch to that project. you could also filter by typing while you are selecting. then it  goes to a project page and it shows all the components for that project. 
+
+# task 2
 We should be able to use drag and drop on the cards to move them around and reorder them. 
 
-# task
-Pushing control and P, it should switch you to the projects page, where you can see all the project cards and thire colours.  Clicking on a project card takes you into the project page which shows all of the components on cards. But you can also do an all components view to show everything. 
+# task 3
+Pushing control and P, it should switch you to the projects page, where you can see all the project cards and thire colours.  Clicking on a project card takes you into the project page which shows all of the components on cards.
+when push ctrl N on projects page it will creata anew project.
+when on the project page the whole page should be the color of the project. or just the header, allow this to an editable setting.
 
-# task
+# task 4
 There should be a normal menu bar at the top of the window with a normal file menu with quit inside it and a top level) projects menu that has new and list. Clicking on the list takes you to the project page, clicking on the new button opens a modal that allows you to enter the name of a project and select a color for it. 
 
-# task
+# task 5
 Pushing control and backslash should hide and show (toggle) the sidebar. 
 
-# task
-The add new component should be just a text box for the path, and then you can edit the other settings later. The editing of the path should be as helpful to the user as possible with a fuzzy find input box that does a fuzzy find on the home directory. as you're typing the also select in the fuzzy finder.
+# --task 6--
+--The add new component should be just a text box for the path, and then you can edit the other settings later. The editing of the path should be as helpful to the user as possible with a fuzzy find input box that does a fuzzy find on the home directory. as you're typing the also select in the fuzzy finder.--
 
+# --task 7--
+--Add a new compoennent fancy button that starts in a directed graph that you can jump through each level of folders. eg. From the home directory you could see just the immediate folders that are in the home directory in a graph around the home to as a node. one of the folders is called Documents so clicking that takes you into the documents fodler now showing the Docmeunts folder as the center node with the immudiate child folders of documents now sshown in the circle graph. the nodes should be quite large to be easily clickable and visible.
+it should be able to be switched to by a tab in the bottom of the new compentent window. the new compentnet window will remember what you used last and change the default tab setting.--
 
-# task
-Add a new compoennent fancy button that starts in a directed graph that you can jump through each level of folders. eg. From the home directory you could see just the immediate folders that are in the home directory in a graph around the home to as a node. one of the folders is called Documents so clicking that takes you into the documents fodler now showing the Docmeunts folder as the center node with the immudiate child folders of documents now sshown in the circle graph. the nodes should be quite large to be easily clickable and visible.
+# task 8
+Projects should also be able to be assigned to projects, so they become sub projects. 
 
+# task 9
+I should be able to push escape to quit out of the modals.
+CTRL+N should open create a new component window. when in a project it shoudl default to that project.
+wenh push enter on teh new copmoenent window to create it, the next window that pops pup will ask
+which project to put it in. default selection will be the current projcet if you are in the current project.
+on this project selectioon modal you should be able to change the default value (none if you not on a projcet page)
+also with fuzzy finding.
 
+# task 10
+
+increase the text size by 50% and then add a zoom slider in the settings that allows 
+you to change text size. At our new size of 50% larger text, the puts us (default) in
+middle of the slider.
+The new project and new component text entry/fuzzy find menus should have larger text.

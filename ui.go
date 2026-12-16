@@ -345,22 +345,25 @@ func (u *ui) projectNames() []string {
 }
 
 // newComponentDialog asks only for a path; everything else can be edited
-// afterwards.
+// afterwards. The folder can be fuzzy-found or browsed in a folder graph;
+// the tab used last is remembered.
 func (u *ui) newComponentDialog() {
-	picker := NewPathPicker(u.win, "")
+	chooser := newComponentChooser(u.app, u.win)
 	var d *dialog.FormDialog
 	d = dialog.NewForm("New component", "Add", "Cancel", []*widget.FormItem{
-		widget.NewFormItem("Folder", picker),
+		widget.NewFormItem("Folder", chooser),
 	}, func(confirm bool) {
 		if confirm {
-			u.addComponents(picker.Path())
+			if p := chooser.Path(); p != "" {
+				u.addComponents(p)
+			}
 		}
 	}, u.win)
-	picker.OnSubmit = func(string) { d.Submit() }
-	d.SetOnClosed(picker.Close)
-	d.Resize(fyne.NewSize(720, 0))
+	chooser.OnSubmit = func(string) { d.Submit() }
+	d.SetOnClosed(chooser.Close)
+	d.Resize(fyne.NewSize(860, 620))
 	d.Show()
-	u.win.Canvas().Focus(picker.Entry())
+	chooser.Focus()
 }
 
 // addComponents puts the given paths on the board with default settings,

@@ -49,3 +49,9 @@ also with fuzzy finding.
 you to change text size. At our new size of 50% larger text, the puts us (default) in
 middle of the slider.
 The new project and new component text entry/fuzzy find menus should have larger text.--
+
+# --task 11--
+--Remove the folder graph tab (task 7) from the new component dialog, it doesn't work in that small space.
+Instead copy the folder graph to its own page for browsing the home dir. Right clicking a node opens a
+modal with buttons: create component here, open terminal, open folder, open in editor.
+Clicking the centre (current) dir goes up, and so does backspace.--

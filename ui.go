@@ -54,11 +54,17 @@ type ui struct {
 	graph     *GraphView
 	cardsBtn  *widget.Button
 	graphBtn  *widget.Button
+
+	foldersPane *DirGraph
+	foldersBtn  *widget.Button
 }
 
 const (
-	viewCards = "cards"
-	viewGraph = "graph"
+	viewCards   = "cards"
+	viewGraph   = "graph"
+	viewFolders = "folders"
+
+	foldersDirPref = "foldersDir" // last folder shown on the folders page
 )
 
 func newUI(a fyne.App, b *Board) *ui {
@@ -93,7 +99,8 @@ func (u *ui) build() fyne.CanvasObject {
 	settings := widget.NewButtonWithIcon("", theme.SettingsIcon(), u.settingsDialog)
 	u.cardsBtn = widget.NewButtonWithIcon("Cards", theme.GridIcon(), func() { u.setView(viewCards) })
 	u.graphBtn = widget.NewButtonWithIcon("Graph", theme.ListIcon(), func() { u.setView(viewGraph) })
-	top := container.NewHBox(addComp, addProj, layout.NewSpacer(), u.cardsBtn, u.graphBtn, widget.NewSeparator(), settings)
+	u.foldersBtn = widget.NewButtonWithIcon("Folders", theme.FolderIcon(), func() { u.setView(viewFolders) })
+	top := container.NewHBox(addComp, addProj, layout.NewSpacer(), u.cardsBtn, u.graphBtn, u.foldersBtn, widget.NewSeparator(), settings)
 
 	u.grid = container.NewGridWrap(cardSize())
 	hint := widget.NewLabel("No components here yet.\nClick “New component” or drop a folder onto the window.")
@@ -116,7 +123,15 @@ func (u *ui) build() fyne.CanvasObject {
 	graphBar := container.NewBorder(nil, nil, nil, container.NewHBox(fit, shake), container.NewGridWithColumns(2, status, help))
 	u.graphPane = container.NewBorder(nil, graphBar, nil, nil, u.graph)
 
-	main := container.NewStack(u.cardsPane, u.graphPane, u.empty)
+	startDir := u.app.Preferences().String(foldersDirPref)
+	if st, err := os.Stat(startDir); err != nil || !st.IsDir() {
+		startDir = "" // gone since last time: start at home
+	}
+	u.foldersPane = NewDirGraph(u.win, startDir)
+	u.foldersPane.OnChanged = func(p string) { u.app.Preferences().SetString(foldersDirPref, p) }
+	u.foldersPane.OnAction = u.folderActions
+
+	main := container.NewStack(u.cardsPane, u.graphPane, u.foldersPane, u.empty)
 
 	u.sidebar = u.buildSidebar()
 	sideHeader := widget.NewLabelWithStyle("Projects", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
@@ -226,25 +241,39 @@ func (u *ui) visible() (projs []*Project, comps []*Component) {
 }
 
 func (u *ui) setView(v string) {
-	if v != viewGraph {
+	if v != viewGraph && v != viewFolders {
 		v = viewCards
 	}
 	u.view = v
 	u.app.Preferences().SetString("view", v)
+	panes := []struct {
+		view string
+		pane fyne.CanvasObject
+		btn  *widget.Button
+	}{
+		{viewCards, u.cardsPane, u.cardsBtn},
+		{viewGraph, u.graphPane, u.graphBtn},
+		{viewFolders, u.foldersPane, u.foldersBtn},
+	}
+	for _, p := range panes {
+		if p.view == v {
+			p.pane.Show()
+			p.btn.Importance = widget.HighImportance
+		} else {
+			p.pane.Hide()
+			p.btn.Importance = widget.MediumImportance
+		}
+		p.btn.Refresh()
+	}
 	if v == viewGraph {
-		u.cardsPane.Hide()
-		u.graphPane.Show()
 		u.graph.Start()
-		u.cardsBtn.Importance, u.graphBtn.Importance = widget.MediumImportance, widget.HighImportance
 	} else {
 		u.graph.Stop()
-		u.graphPane.Hide()
-		u.cardsPane.Show()
-		u.cardsBtn.Importance, u.graphBtn.Importance = widget.HighImportance, widget.MediumImportance
 	}
-	u.cardsBtn.Refresh()
-	u.graphBtn.Refresh()
 	u.refreshGrid()
+	if v == viewFolders {
+		u.win.Canvas().Focus(u.foldersPane.Focusable())
+	}
 }
 
 func (u *ui) selectProject(id string) {
@@ -257,6 +286,10 @@ func (u *ui) selectProject(id string) {
 }
 
 func (u *ui) refreshGrid() {
+	if u.view == viewFolders {
+		u.empty.Hide()
+		return
+	}
 	projs, comps := u.visible()
 	if u.view == viewGraph {
 		u.graph.Rebuild(projs, comps)
@@ -340,8 +373,11 @@ func (u *ui) card(c *Component) fyne.CanvasObject {
 	return container.NewStack(bg, container.NewPadded(content))
 }
 
-func (u *ui) run(cmdline string, c *Component) {
-	runCommand(cmdline, c.Path, func(err error) {
+func (u *ui) run(cmdline string, c *Component) { u.runIn(cmdline, c.Path) }
+
+// runIn runs cmdline in the given folder, showing any failure.
+func (u *ui) runIn(cmdline, path string) {
+	runCommand(cmdline, path, func(err error) {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
 			if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
@@ -363,25 +399,78 @@ func (u *ui) projectNames() []string {
 }
 
 // newComponentDialog asks only for a path; everything else can be edited
-// afterwards. The folder can be fuzzy-found or browsed in a folder graph;
-// the tab used last is remembered.
+// afterwards.
 func (u *ui) newComponentDialog() {
-	chooser := newComponentChooser(u.app, u.win)
+	picker := NewPathPicker(u.win, "")
 	var d *dialog.FormDialog
 	d = dialog.NewForm("New component", "Add", "Cancel", []*widget.FormItem{
-		widget.NewFormItem("Folder", chooser),
+		// The fuzzy finder gets extra-large text, like the other dialog inputs.
+		widget.NewFormItem("Folder", newLargeField(u.app, picker)),
 	}, func(confirm bool) {
 		if confirm {
-			if p := chooser.Path(); p != "" {
+			if p := picker.Path(); p != "" {
 				u.addComponents(p)
 			}
 		}
 	}, u.win)
-	chooser.OnSubmit = func(string) { d.Submit() }
-	d.SetOnClosed(chooser.Close)
+	picker.OnSubmit = func(string) { d.Submit() }
+	d.SetOnClosed(picker.Close)
 	d.Resize(u.bigDialogSize(fyne.NewSize(860, 620)))
 	d.Show()
-	chooser.Focus()
+	u.win.Canvas().Focus(picker.Entry())
+}
+
+// folderActions offers what can be done with a folder from the folders page.
+func (u *ui) folderActions(path string) {
+	var d *dialog.CustomDialog
+	act := func(f func()) func() {
+		return func() {
+			d.Hide()
+			f()
+		}
+	}
+	create := widget.NewButtonWithIcon("Create component here", theme.ContentAddIcon(), act(func() {
+		u.addComponents(path)
+		u.setView(viewCards)
+	}))
+	create.Importance = widget.HighImportance
+	if u.hasComponentAt(path) {
+		create.SetText("Already on the board")
+		create.Disable()
+	}
+	settings := u.board.Settings
+	cmdButton := func(label string, icon fyne.Resource, cmd string) *widget.Button {
+		b := widget.NewButtonWithIcon(label, icon, act(func() { u.runIn(cmd, path) }))
+		if strings.TrimSpace(cmd) == "" {
+			b.Disable()
+		}
+		return b
+	}
+	editorLabel := "Open in editor"
+	if l := strings.TrimSpace(settings.CustomLabel); l != "" && !strings.EqualFold(l, "editor") {
+		editorLabel = "Open in " + l
+	}
+	buttons := container.NewVBox(
+		create,
+		cmdButton("Open terminal", theme.ComputerIcon(), settings.TerminalCmd),
+		cmdButton("Open folder", theme.FolderOpenIcon(), settings.FilesCmd),
+		cmdButton(editorLabel, theme.DocumentCreateIcon(), settings.CustomCmd),
+	)
+	pathLbl := NewPathLabel(tildePath(path))
+	d = dialog.NewCustom(filepath.Base(path), "Close", container.NewVBox(pathLbl, buttons), u.win)
+	d.SetOnClosed(func() { u.win.Canvas().Focus(u.foldersPane.Focusable()) })
+	d.Resize(u.bigDialogSize(fyne.NewSize(520, 0)))
+	d.Show()
+}
+
+// hasComponentAt reports whether a component already points at path.
+func (u *ui) hasComponentAt(path string) bool {
+	for _, c := range u.board.Components {
+		if filepath.Clean(c.Path) == filepath.Clean(path) {
+			return true
+		}
+	}
+	return false
 }
 
 // addComponents puts the given paths on the board with default settings,

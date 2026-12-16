@@ -36,12 +36,12 @@ type dirChild struct {
 // DirGraph browses the filesystem one level at a time: the current folder
 // is a big node in the middle with its immediate sub-folders in a ring
 // around it. Click a ring node to step into it, click the centre (or the
-// parent node in the corner) to go back up. Enter or "Use this folder"
-// chooses the folder in the middle.
+// parent node in the corner, or press Backspace) to go back up. Right-click
+// a node, or press Enter for the centre, to act on that folder.
 type DirGraph struct {
 	widget.BaseWidget
 
-	OnSubmit  func(path string) // the user chose the centre folder
+	OnAction  func(path string) // the user asked for actions on a folder
 	OnChanged func(path string) // the centre folder changed
 
 	win fyne.Window
@@ -64,8 +64,6 @@ type DirGraph struct {
 	nextBtn *widget.Button
 	content fyne.CanvasObject
 }
-
-var _ fyne.Validatable = (*DirGraph)(nil)
 
 func NewDirGraph(win fyne.Window, start string) *DirGraph {
 	g := &DirGraph{win: win}
@@ -94,17 +92,14 @@ func NewDirGraph(win fyne.Window, start string) *DirGraph {
 	g.prevBtn.Importance = widget.LowImportance
 	g.nextBtn = widget.NewButtonWithIcon("", theme.NavigateNextIcon(), func() { g.turnPage(1) })
 	g.nextBtn.Importance = widget.LowImportance
-	use := widget.NewButtonWithIcon("Use this folder", theme.ConfirmIcon(), g.submit)
-	use.Importance = widget.HighImportance
+	actions := widget.NewButtonWithIcon("Actions…", theme.MoreHorizontalIcon(), func() { g.action(g.dir) })
 
-	sizer := canvas.NewRectangle(color.Transparent)
-	sizer.SetMinSize(fyne.NewSize(640, 380))
 	g.content = container.NewBorder(
 		container.NewBorder(nil, nil, container.NewHBox(g.upBtn, home), hidden, g.crumb),
 		container.NewBorder(nil, nil, nil,
-			container.NewHBox(g.prevBtn, g.pageLbl, g.nextBtn, use), g.status),
+			container.NewHBox(g.prevBtn, g.pageLbl, g.nextBtn, actions), g.status),
 		nil, nil,
-		container.NewStack(sizer, g.view),
+		g.view,
 	)
 
 	if start == "" {
@@ -127,27 +122,9 @@ func (g *DirGraph) Focusable() fyne.Focusable { return g.view }
 // Path returns the folder in the middle of the graph.
 func (g *DirGraph) Path() string { return g.dir }
 
-func (g *DirGraph) Validate() error {
-	if g.dir == "" {
-		return errors.New("choose a folder")
-	}
-	st, err := os.Stat(g.dir)
-	if err != nil {
-		return errors.New("path does not exist")
-	}
-	if !st.IsDir() {
-		return errors.New("not a folder")
-	}
-	return nil
-}
-
-// SetOnValidationChanged is a no-op: the enclosing chooser revalidates
-// through OnChanged. It's here so DirGraph satisfies fyne.Validatable.
-func (g *DirGraph) SetOnValidationChanged(func(error)) {}
-
-func (g *DirGraph) submit() {
-	if g.Validate() == nil && g.OnSubmit != nil {
-		g.OnSubmit(g.dir)
+func (g *DirGraph) action(path string) {
+	if path != "" && g.OnAction != nil {
+		g.OnAction(path)
 	}
 }
 
@@ -261,7 +238,7 @@ func (g *DirGraph) setStatus(hover string) {
 			msg += " (listing cut short, folder is huge)"
 		}
 	}
-	g.status.SetText(msg + "  ·  click a folder to open it, the centre to go up · Enter to choose")
+	g.status.SetText(msg + "  ·  click a folder to open it · click the centre or Backspace to go up · right-click for actions")
 }
 
 // readSubdirs lists the immediate sub-folders of dir (and symlinks to
@@ -560,7 +537,7 @@ func (c *dirCanvas) TypedRune(rune) {}
 func (c *dirCanvas) TypedKey(k *fyne.KeyEvent) {
 	switch k.Name {
 	case fyne.KeyReturn, fyne.KeyEnter:
-		c.g.submit()
+		c.g.action(c.g.dir)
 	case fyne.KeyBackspace, fyne.KeyUp:
 		c.g.Up()
 	case fyne.KeyRight, fyne.KeyPageDown:
@@ -746,6 +723,12 @@ func (n *dirNode) Tapped(*fyne.PointEvent) {
 	}
 }
 
+// Right-click offers actions on the node's folder.
+func (n *dirNode) TappedSecondary(*fyne.PointEvent) {
+	n.c.focus()
+	n.c.g.action(n.path)
+}
+
 func (n *dirNode) MouseIn(*desktop.MouseEvent) {
 	n.circle.StrokeWidth = 6
 	n.circle.Refresh()
@@ -778,116 +761,3 @@ func (n *dirNode) Cursor() desktop.Cursor { return desktop.PointerCursor }
 func toNRGBA(c color.Color) color.NRGBA {
 	return color.NRGBAModel.Convert(c).(color.NRGBA)
 }
-
-// ------------------------------------------- new component tabbed chooser
-
-const (
-	chooserTabPref = "newComponentTab"
-	chooserFuzzy   = "fuzzy"
-	chooserGraph   = "graph"
-)
-
-// componentChooser puts the fuzzy path picker and the folder graph in tabs
-// along the bottom. It validates as whichever tab is showing, and remembers
-// the last tab used as the default for next time.
-type componentChooser struct {
-	widget.BaseWidget
-
-	OnSubmit func(path string)
-
-	app    fyne.App
-	win    fyne.Window
-	picker *PathPicker
-	graph  *DirGraph
-	tabs   *container.AppTabs
-
-	onValid func(error)
-}
-
-var _ fyne.Validatable = (*componentChooser)(nil)
-
-func newComponentChooser(a fyne.App, win fyne.Window) *componentChooser {
-	c := &componentChooser{app: a, win: win}
-	c.ExtendBaseWidget(c)
-
-	c.picker = NewPathPicker(win, "")
-	c.graph = NewDirGraph(win, "")
-	submit := func(p string) {
-		if c.OnSubmit != nil {
-			c.OnSubmit(p)
-		}
-	}
-	c.picker.OnSubmit = submit
-	c.graph.OnSubmit = submit
-	c.picker.SetOnValidationChanged(func(error) {
-		if !c.graphActive() {
-			c.revalidate()
-		}
-	})
-	c.graph.OnChanged = func(string) {
-		if c.graphActive() {
-			c.revalidate()
-		}
-	}
-
-	c.tabs = container.NewAppTabs(
-		// The fuzzy finder gets extra-large text, like the other dialog inputs.
-		container.NewTabItemWithIcon("Fuzzy find", theme.SearchIcon(), container.NewThemeOverride(c.picker, largeTextTheme(a))),
-		container.NewTabItemWithIcon("Folder graph", theme.FolderIcon(), c.graph),
-	)
-	c.tabs.SetTabLocation(container.TabLocationBottom)
-	if a.Preferences().StringWithFallback(chooserTabPref, chooserFuzzy) == chooserGraph {
-		c.tabs.SelectIndex(1)
-	}
-	c.tabs.OnSelected = func(*container.TabItem) {
-		v := chooserFuzzy
-		if c.graphActive() {
-			v = chooserGraph
-		}
-		c.app.Preferences().SetString(chooserTabPref, v)
-		c.revalidate()
-		c.Focus()
-	}
-	return c
-}
-
-func (c *componentChooser) CreateRenderer() fyne.WidgetRenderer {
-	return widget.NewSimpleRenderer(c.tabs)
-}
-
-func (c *componentChooser) graphActive() bool { return c.tabs != nil && c.tabs.SelectedIndex() == 1 }
-
-// Focus gives keyboard focus to the active tab.
-func (c *componentChooser) Focus() {
-	if c.graphActive() {
-		c.win.Canvas().Focus(c.graph.Focusable())
-	} else {
-		c.win.Canvas().Focus(c.picker.Entry())
-	}
-}
-
-// Path is the folder chosen in the active tab.
-func (c *componentChooser) Path() string {
-	if c.graphActive() {
-		return c.graph.Path()
-	}
-	return c.picker.Path()
-}
-
-func (c *componentChooser) Validate() error {
-	if c.graphActive() {
-		return c.graph.Validate()
-	}
-	return c.picker.Validate()
-}
-
-func (c *componentChooser) SetOnValidationChanged(f func(error)) { c.onValid = f }
-
-func (c *componentChooser) revalidate() {
-	if c.onValid != nil {
-		c.onValid(c.Validate())
-	}
-}
-
-// Close releases the picker's index subscription.
-func (c *componentChooser) Close() { c.picker.Close() }

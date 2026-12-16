@@ -65,6 +65,9 @@ type ui struct {
 
 	root  fyne.CanvasObject // the board: toolbar, sidebar and views
 	cpage *componentPage    // full-window component terminal (componentpage.go)
+
+	shown   bool // window is on screen rather than hidden in the tray (tray.go)
+	focused bool // app has keyboard focus
 }
 
 const (

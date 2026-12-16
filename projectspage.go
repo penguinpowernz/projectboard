@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"image/color"
+	"strings"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -47,6 +48,10 @@ type projectPages struct {
 	pageBg    *canvas.Rectangle
 	headBg    *canvas.Rectangle
 	headTitle *widget.Label
+	back      *widget.Button
+	subHead   *widget.Label // "Sub-projects", shown when there are any
+	subGrid   *fyne.Container
+	compHead  *widget.Label // "Components", shown with sub-projects
 	pageGrid  *fyne.Container
 	pageHint  *fyne.Container
 }
@@ -72,22 +77,42 @@ func (u *ui) buildProjectPages() *projectPages {
 	pp.headBg.CornerRadius = 8
 	pp.headTitle = widget.NewLabelWithStyle("", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	pp.headTitle.Truncation = fyne.TextTruncateEllipsis
-	back := widget.NewButtonWithIcon("Projects", theme.NavigateBackIcon(), func() { u.setView(viewProjects) })
+	// Back goes up to the parent project, or to the projects page.
+	back := widget.NewButtonWithIcon("Projects", theme.NavigateBackIcon(), func() {
+		if p := u.board.Project(pp.projectID); p != nil {
+			if parent := u.board.Project(p.ParentID); parent != nil {
+				u.showProjectPage(parent)
+				return
+			}
+		}
+		u.setView(viewProjects)
+	})
 	back.Importance = widget.LowImportance
+	pp.back = back
 	edit := widget.NewButtonWithIcon("", theme.DocumentCreateIcon(), func() {
 		if p := u.board.Project(pp.projectID); p != nil {
 			u.projectDialog(p)
 		}
 	})
 	edit.Importance = widget.LowImportance
+	addSub := widget.NewButtonWithIcon("Sub-project", theme.ContentAddIcon(), func() {
+		if u.board.Project(pp.projectID) != nil {
+			u.projectDialogIn(nil, pp.projectID)
+		}
+	})
+	addSub.Importance = widget.LowImportance
 	head := container.NewStack(pp.headBg, container.NewPadded(
-		container.NewBorder(nil, nil, back, edit, pp.headTitle)))
+		container.NewBorder(nil, nil, back, container.NewHBox(addSub, edit), pp.headTitle)))
+	pp.subHead = widget.NewLabelWithStyle("Sub-projects", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	pp.subGrid = container.NewGridWrap(cardSize())
+	pp.compHead = widget.NewLabelWithStyle("Components", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	pp.pageGrid = container.NewGridWrap(cardSize())
 	pageHint := widget.NewLabel("This project has no components yet.\nPress Ctrl+N to add one.")
 	pageHint.Alignment = fyne.TextAlignCenter
 	pp.pageHint = container.NewCenter(pageHint)
+	body := container.NewVBox(pp.subHead, pp.subGrid, pp.compHead, pp.pageGrid)
 	pp.pagePane = container.NewStack(pp.pageBg, container.NewBorder(container.NewPadded(head), nil, nil, nil,
-		container.NewStack(container.NewVScroll(container.NewPadded(pp.pageGrid)), pp.pageHint)))
+		container.NewStack(container.NewVScroll(container.NewPadded(body)), pp.pageHint)))
 
 	pp.listPane.Hide()
 	pp.pagePane.Hide()
@@ -110,8 +135,10 @@ func (u *ui) refreshProjectPages() {
 	pp := u.pages
 	switch u.view {
 	case viewProjects:
-		objs := make([]fyne.CanvasObject, 0, len(u.board.Projects))
-		for _, p := range u.board.Projects {
+		// Only top-level projects; sub-projects are on their parent's page.
+		roots := u.board.SubProjects("")
+		objs := make([]fyne.CanvasObject, 0, len(roots))
+		for _, p := range roots {
 			objs = append(objs, u.projectCard(p))
 		}
 		setGridCards(pp.listGrid, objs)
@@ -126,7 +153,12 @@ func (u *ui) refreshProjectPages() {
 			u.setView(viewProjects)
 			return
 		}
-		pp.headTitle.SetText(p.Name)
+		pp.headTitle.SetText(strings.Join(u.board.ProjectPath(p), " › "))
+		if parent := u.board.Project(p.ParentID); parent != nil {
+			pp.back.SetText(parent.Name)
+		} else {
+			pp.back.SetText("Projects")
+		}
 		col := parseHex(p.Color)
 		pp.headBg.FillColor = withAlpha(col, 0xaa)
 		pp.pageBg.FillColor = color.Transparent
@@ -136,6 +168,16 @@ func (u *ui) refreshProjectPages() {
 		pp.headBg.Refresh()
 		pp.pageBg.Refresh()
 
+		var subs []fyne.CanvasObject
+		for _, sp := range u.board.SubProjects(p.ID) {
+			subs = append(subs, u.projectCard(sp))
+		}
+		setGridCards(pp.subGrid, subs)
+		hasSubs := len(subs) > 0
+		showIf(pp.subHead, hasSubs)
+		showIf(pp.subGrid, hasSubs)
+		showIf(pp.compHead, hasSubs)
+
 		var objs []fyne.CanvasObject
 		for _, c := range u.board.Components {
 			if c.ProjectID == p.ID {
@@ -143,7 +185,7 @@ func (u *ui) refreshProjectPages() {
 			}
 		}
 		setGridCards(pp.pageGrid, objs)
-		showIf(pp.pageHint, len(objs) == 0)
+		showIf(pp.pageHint, len(objs) == 0 && !hasSubs)
 	}
 }
 
@@ -181,7 +223,11 @@ func (u *ui) projectCard(p *Project) fyne.CanvasObject {
 	name := widget.NewLabelWithStyle(p.Name, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	name.Truncation = fyne.TextTruncateEllipsis
 	n := u.countIn(p.ID)
-	count := widget.NewLabel(fmt.Sprintf("%d component%s", n, plural(n)))
+	summary := fmt.Sprintf("%d component%s", n, plural(n))
+	if k := len(u.board.SubProjects(p.ID)); k > 0 {
+		summary += fmt.Sprintf(", %d sub-project%s", k, plural(k))
+	}
+	count := widget.NewLabel(summary)
 	count.Importance = widget.LowImportance
 
 	content := container.NewVBox(bar, name, count)
@@ -191,6 +237,7 @@ func (u *ui) projectCard(p *Project) fyne.CanvasObject {
 			menu := fyne.NewMenu("",
 				fyne.NewMenuItem("Open", func() { u.showProjectPage(p) }),
 				fyne.NewMenuItem("Edit…", func() { u.projectDialog(p) }),
+				fyne.NewMenuItem("New sub-project…", func() { u.projectDialogIn(nil, p.ID) }),
 				fyne.NewMenuItemSeparator(),
 				fyne.NewMenuItem("Delete", func() { u.deleteProject(p) }),
 			)

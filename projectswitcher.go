@@ -74,7 +74,8 @@ func (u *ui) projectSwitcher() {
 			}
 			p := matches[id]
 			row := o.(*fyne.Container)
-			row.Objects[0].(*widget.Label).SetText(p.Name)
+			// Sub-projects show their parents, e.g. "Work › Website".
+			row.Objects[0].(*widget.Label).SetText(strings.Join(u.board.ProjectPath(p), " › "))
 			sw := row.Objects[1].(*fyne.Container).Objects[0].(*canvas.Rectangle)
 			sw.FillColor = parseHex(p.Color)
 			sw.Refresh()

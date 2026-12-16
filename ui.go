@@ -170,11 +170,16 @@ func (u *ui) toggleSidebar() {
 	u.split.Refresh()
 }
 
-// Sidebar rows: 0 = All, 1 = Unassigned, then one row per project.
+// sidebarIndent is how far each level of sub-project is indented.
+const sidebarIndent = 16
+
+// Sidebar rows: 0 = All, 1 = Unassigned, then one row per project in tree
+// order (board.ProjectTree), sub-projects indented under their parent.
 func (u *ui) buildSidebar() *widget.List {
 	l := widget.NewList(
 		func() int { return 2 + len(u.board.Projects) },
 		func() fyne.CanvasObject {
+			indent := canvas.NewRectangle(color.Transparent)
 			sw := canvas.NewRectangle(color.Transparent)
 			sw.CornerRadius = 4
 			sw.SetMinSize(fyne.NewSize(14, 14))
@@ -184,12 +189,16 @@ func (u *ui) buildSidebar() *widget.List {
 			edit.Importance = widget.LowImportance
 			del := widget.NewButtonWithIcon("", theme.DeleteIcon(), nil)
 			del.Importance = widget.LowImportance
-			return container.NewBorder(nil, nil, container.NewCenter(sw), container.NewHBox(edit, del), lbl)
+			left := container.NewHBox(indent, container.NewCenter(sw))
+			return container.NewBorder(nil, nil, left, container.NewHBox(edit, del), lbl)
 		},
 		func(id widget.ListItemID, o fyne.CanvasObject) {
 			row := o.(*fyne.Container)
 			lbl := row.Objects[0].(*widget.Label)
-			sw := row.Objects[1].(*fyne.Container).Objects[0].(*canvas.Rectangle)
+			left := row.Objects[1].(*fyne.Container)
+			indent := left.Objects[0].(*canvas.Rectangle)
+			sw := left.Objects[1].(*fyne.Container).Objects[0].(*canvas.Rectangle)
+			depth := 0
 			btns := row.Objects[2].(*fyne.Container)
 			edit, del := btns.Objects[0].(*widget.Button), btns.Objects[1].(*widget.Button)
 
@@ -203,13 +212,25 @@ func (u *ui) buildSidebar() *widget.List {
 				sw.FillColor = color.Transparent
 				btns.Hide()
 			default:
-				p := u.board.Projects[id-2]
+				tree := u.board.ProjectTree()
+				if id-2 >= len(tree) {
+					return
+				}
+				p := tree[id-2].Project
+				depth = tree[id-2].Depth
 				lbl.SetText(fmt.Sprintf("%s (%d)", p.Name, u.countIn(p.ID)))
 				sw.FillColor = parseHex(p.Color)
 				btns.Show()
 				edit.OnTapped = func() { u.projectDialog(p) }
 				del.OnTapped = func() { u.deleteProject(p) }
 			}
+			indent.SetMinSize(fyne.NewSize(float32(depth*sidebarIndent), 0))
+			if depth == 0 {
+				indent.Hide() // no HBox padding for top-level rows
+			} else {
+				indent.Show()
+			}
+			left.Refresh()
 			sw.Refresh()
 		},
 	)
@@ -220,7 +241,11 @@ func (u *ui) buildSidebar() *widget.List {
 		case 1:
 			u.filter = filterUnassigned
 		default:
-			u.filter = u.board.Projects[id-2].ID
+			tree := u.board.ProjectTree()
+			if id-2 >= len(tree) {
+				return
+			}
+			u.filter = tree[id-2].ID
 		}
 		u.refreshGrid()
 	}
@@ -245,6 +270,11 @@ func (u *ui) refresh() {
 		u.sidebar.Select(0)
 	}
 	u.sidebar.Refresh()
+	// Rows follow the project tree, so adding, deleting or re-parenting a
+	// project can move the selected project to another row.
+	if u.board.Project(u.filter) != nil {
+		u.selectProject(u.filter)
+	}
 	u.refreshGrid()
 }
 
@@ -318,7 +348,7 @@ func (u *ui) setView(v string) {
 }
 
 func (u *ui) selectProject(id string) {
-	for i, p := range u.board.Projects {
+	for i, p := range u.board.ProjectTree() {
 		if p.ID == id {
 			u.sidebar.Select(i + 2)
 			return
@@ -623,10 +653,37 @@ func (u *ui) componentDialog(c *Component) {
 
 var palette = []string{"#e57373", "#64b5f6", "#81c784", "#ffb74d", "#ba68c8", "#4db6ac", "#f06292", "#a1887f", "#90a4ae", "#dce775"}
 
-func (u *ui) projectDialog(p *Project) {
+// parentChoices lists the projects that p may be put under (none of p's own
+// sub-tree, so it can't become its own ancestor), labelled by their full
+// path. The first choice is always "(none)" with an empty ID.
+func (u *ui) parentChoices(p *Project) (labels, ids []string) {
+	labels, ids = []string{"(none)"}, []string{""}
+	used := map[string]bool{"(none)": true}
+	for _, t := range u.board.ProjectTree() {
+		if p.ID != "" && u.board.IsAncestor(p.ID, t.ID) {
+			continue // p itself or one of its sub-projects
+		}
+		base := strings.Join(u.board.ProjectPath(t.Project), " › ")
+		// Select matches options by text, so keep labels unique.
+		label := base
+		for n := 2; used[label]; n++ {
+			label = fmt.Sprintf("%s (%d)", base, n)
+		}
+		used[label] = true
+		labels = append(labels, label)
+		ids = append(ids, t.ID)
+	}
+	return labels, ids
+}
+
+func (u *ui) projectDialog(p *Project) { u.projectDialogIn(p, "") }
+
+// projectDialogIn edits p, or creates a new project under parentID when p
+// is nil.
+func (u *ui) projectDialogIn(p *Project, parentID string) {
 	isNew := p == nil
 	if isNew {
-		p = &Project{Color: palette[len(u.board.Projects)%len(palette)]}
+		p = &Project{Color: palette[len(u.board.Projects)%len(palette)], ParentID: parentID}
 	}
 	nameE := widget.NewEntry()
 	nameE.SetText(p.Name)
@@ -668,6 +725,15 @@ func (u *ui) projectDialog(p *Project) {
 	})
 	colorRow := container.NewVBox(container.NewHBox(swatch, more), quick)
 
+	parentLabels, parentIDs := u.parentChoices(p)
+	parentSel := widget.NewSelect(parentLabels, nil)
+	parentSel.SetSelectedIndex(0)
+	for i, id := range parentIDs {
+		if id != "" && id == p.ParentID {
+			parentSel.SetSelectedIndex(i)
+		}
+	}
+
 	title, ok := "Edit project", "Save"
 	if isNew {
 		title, ok = "New project", "Create"
@@ -675,12 +741,23 @@ func (u *ui) projectDialog(p *Project) {
 	d := dialog.NewForm(title, ok, "Cancel", []*widget.FormItem{
 		widget.NewFormItem("Name", newLargeField(u.app, nameE)),
 		widget.NewFormItem("Colour", colorRow),
+		widget.NewFormItem("Parent project", parentSel),
 	}, func(confirm bool) {
 		if !confirm {
 			return
 		}
+		newParent := ""
+		if i := parentSel.SelectedIndex(); i > 0 && i < len(parentIDs) {
+			newParent = parentIDs[i]
+		}
+		// The board may have changed while the dialog was open.
+		if !u.board.CanSetParent(p.ID, newParent) {
+			dialog.ShowError(errors.New("that parent project is gone or would make a project its own sub-project"), u.win)
+			return
+		}
 		p.Name = strings.TrimSpace(nameE.Text)
 		p.Color = chosen
+		p.ParentID = newParent
 		if isNew {
 			p.ID = newID()
 			u.board.Projects = append(u.board.Projects, p)

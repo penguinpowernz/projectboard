@@ -15,6 +15,10 @@ type Project struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Color string `json:"color"` // #rrggbb
+
+	// ParentID makes this a sub-project of another project. Empty means a
+	// top-level project.
+	ParentID string `json:"parent_id,omitempty"`
 }
 
 // Component is a single path on disk shown as a card on the board.
@@ -95,7 +99,21 @@ func loadBoard(path string) (*Board, error) {
 		return nil, err
 	}
 	b.path = path
+	b.fixParents()
 	return b, nil
+}
+
+// fixParents drops parent links that point at missing projects or form a
+// cycle, so a hand-edited or damaged board still loads as a proper tree.
+func (b *Board) fixParents() {
+	for _, p := range b.Projects {
+		if p.ParentID == "" {
+			continue
+		}
+		if b.Project(p.ParentID) == nil || b.IsAncestor(p.ID, p.ParentID) {
+			p.ParentID = ""
+		}
+	}
 }
 
 func (b *Board) Save() error {
@@ -125,7 +143,108 @@ func (b *Board) Project(id string) *Project {
 	return nil
 }
 
+// IsAncestor reports whether project ancestorID is id itself or one of the
+// projects above id. Walking stops on a repeat, so a corrupt cycle can't
+// loop forever.
+func (b *Board) IsAncestor(ancestorID, id string) bool {
+	seen := map[string]bool{}
+	for id != "" && !seen[id] {
+		if id == ancestorID {
+			return true
+		}
+		seen[id] = true
+		p := b.Project(id)
+		if p == nil {
+			return false
+		}
+		id = p.ParentID
+	}
+	return false
+}
+
+// CanSetParent reports whether project id may be moved under parentID
+// without becoming its own ancestor. An empty parentID is always allowed.
+func (b *Board) CanSetParent(id, parentID string) bool {
+	if parentID == "" {
+		return true
+	}
+	if b.Project(parentID) == nil {
+		return false
+	}
+	return id == "" || !b.IsAncestor(id, parentID)
+}
+
+// SubProjects returns the direct sub-projects of id in board order; an
+// empty id gives the top-level projects.
+func (b *Board) SubProjects(id string) []*Project {
+	var out []*Project
+	for _, p := range b.Projects {
+		if p.ParentID == id {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// ProjectPath returns the names from the top-level project down to p,
+// e.g. ["Work", "Website"].
+func (b *Board) ProjectPath(p *Project) []string {
+	var names []string
+	seen := map[string]bool{}
+	for p != nil && !seen[p.ID] {
+		seen[p.ID] = true
+		names = append([]string{p.Name}, names...)
+		p = b.Project(p.ParentID)
+	}
+	return names
+}
+
+// TreeProject is a project with its depth in the project tree.
+type TreeProject struct {
+	*Project
+	Depth int
+}
+
+// ProjectTree lists every project depth-first, each parent followed by its
+// sub-projects, keeping board order among siblings.
+func (b *Board) ProjectTree() []TreeProject {
+	out := make([]TreeProject, 0, len(b.Projects))
+	seen := map[string]bool{}
+	var walk func(parentID string, depth int)
+	walk = func(parentID string, depth int) {
+		for _, p := range b.Projects {
+			if p.ParentID != parentID || seen[p.ID] {
+				continue
+			}
+			seen[p.ID] = true
+			out = append(out, TreeProject{p, depth})
+			walk(p.ID, depth+1)
+		}
+	}
+	walk("", 0)
+	// Anything unreachable (a dangling parent link) is shown at the top.
+	for _, p := range b.Projects {
+		if !seen[p.ID] {
+			seen[p.ID] = true
+			out = append(out, TreeProject{p, 0})
+			walk(p.ID, 1)
+		}
+	}
+	return out
+}
+
+// RemoveProject deletes a project. Its components become unassigned and its
+// sub-projects move up to the deleted project's parent.
 func (b *Board) RemoveProject(id string) {
+	parentID := ""
+	if p := b.Project(id); p != nil {
+		parentID = p.ParentID
+	}
+	for _, p := range b.Projects {
+		if p.ParentID == id {
+			p.ParentID = parentID
+		}
+	}
 	out := b.Projects[:0]
 	for _, p := range b.Projects {
 		if p.ID != id {

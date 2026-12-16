@@ -32,8 +32,8 @@ There should be a normal menu bar at the top of the window with a normal file me
 --Add a new compoennent fancy button that starts in a directed graph that you can jump through each level of folders. eg. From the home directory you could see just the immediate folders that are in the home directory in a graph around the home to as a node. one of the folders is called Documents so clicking that takes you into the documents fodler now showing the Docmeunts folder as the center node with the immudiate child folders of documents now sshown in the circle graph. the nodes should be quite large to be easily clickable and visible.
 it should be able to be switched to by a tab in the bottom of the new compentent window. the new compentnet window will remember what you used last and change the default tab setting.--
 
-# task 8
-Projects should also be able to be assigned to projects, so they become sub projects. 
+# --task 8--
+--Projects should also be able to be assigned to projects, so they become sub projects.--
 
 # task 9
 I should be able to push escape to quit out of the modals.

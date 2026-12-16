@@ -47,6 +47,8 @@ type ui struct {
 	grid    *ReorderGrid // component cards; drag to reorder
 	empty   *fyne.Container
 	sidebar *widget.List
+	side    fyne.CanvasObject // sidebar pane; Ctrl+\ hides/shows it
+	split   *container.Split
 
 	view      string // viewCards or viewGraph
 	cardsPane fyne.CanvasObject
@@ -89,6 +91,8 @@ func newUI(a fyne.App, b *Board) *ui {
 		func(fyne.Shortcut) { u.setView(viewProjects) })
 	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyK, Modifier: fyne.KeyModifierShortcutDefault},
 		func(fyne.Shortcut) { u.projectSwitcher() })
+	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyBackslash, Modifier: fyne.KeyModifierShortcutDefault},
+		func(fyne.Shortcut) { u.toggleSidebar() })
 	u.setView(a.Preferences().StringWithFallback("view", viewCards))
 	u.refresh()
 	return u
@@ -147,11 +151,23 @@ func (u *ui) build() fyne.CanvasObject {
 
 	u.sidebar = u.buildSidebar()
 	sideHeader := widget.NewLabelWithStyle("Projects", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-	side := container.NewBorder(sideHeader, nil, nil, nil, u.sidebar)
+	u.side = container.NewBorder(sideHeader, nil, nil, nil, u.sidebar)
 
-	split := container.NewHSplit(side, main)
-	split.Offset = 0.2
-	return container.NewBorder(container.NewPadded(top), nil, nil, nil, split)
+	u.split = container.NewHSplit(u.side, main)
+	u.split.Offset = 0.2
+	return container.NewBorder(container.NewPadded(top), nil, nil, nil, u.split)
+}
+
+// toggleSidebar (Ctrl+\) hides or shows the projects sidebar. The split
+// gives the main area the full width while the sidebar is hidden and keeps
+// its offset, so the sidebar comes back at the same size.
+func (u *ui) toggleSidebar() {
+	if u.side.Visible() {
+		u.side.Hide()
+	} else {
+		u.side.Show()
+	}
+	u.split.Refresh()
 }
 
 // Sidebar rows: 0 = All, 1 = Unassigned, then one row per project.

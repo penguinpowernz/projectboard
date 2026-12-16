@@ -22,8 +22,8 @@ when on the project page the whole page should be the color of the project. or j
 # task 4
 There should be a normal menu bar at the top of the window with a normal file menu with quit inside it and a top level) projects menu that has new and list. Clicking on the list takes you to the project page, clicking on the new button opens a modal that allows you to enter the name of a project and select a color for it. 
 
-# task 5
-Pushing control and backslash should hide and show (toggle) the sidebar. 
+# --task 5--
+--Pushing control and backslash should hide and show (toggle) the sidebar.--
 
 # --task 6--
 --The add new component should be just a text box for the path, and then you can edit the other settings later. The editing of the path should be as helpful to the user as possible with a fuzzy find input box that does a fuzzy find on the home directory. as you're typing the also select in the fuzzy finder.--
@@ -55,3 +55,25 @@ The new project and new component text entry/fuzzy find menus should have larger
 Instead copy the folder graph to its own page for browsing the home dir. Right clicking a node opens a
 modal with buttons: create component here, open terminal, open folder, open in editor.
 Clicking the centre (current) dir goes up, and so does backspace.--
+
+
+
+# task 12
+
+on the edit compentn modal we dont need to show a list of foledrs undernaeth the path entry.
+
+
+# task 13
+
+when double clicking on a node in the page graph, it should open a modal. the modal should have buttons on it like
+open terminal, open folder, edit, copy path etc
+
+# task 14
+
+when TAB is pushed on CTRL+K modal shoudl take you to teh project page. CTRL P currently takes you to the
+projcets page but now CTRL+K, TAB does that. CTRL+P should be used to fuzzy select compoentents, and pushing
+enter will open the component modal.
+
+# task 15
+
+Ctrl Shift P should open a fuzzy select menu with the different views (Projects, Cards, Graphs, Foledrs, Settings)

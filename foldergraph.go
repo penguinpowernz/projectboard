@@ -32,21 +32,73 @@ const (
 	folderCentreR = 30
 	folderChildR  = 14
 
-	// folderSlot is the arc length each sub-folder gets on the ring, room
-	// for its circle and most of a label; folderHomeK is how hard a node is
-	// pulled back to its place on the ring.
-	folderSlot  = folderChildR * 5
-	folderHomeK = 0.05
+	// folderSlot is the arc length each sub-folder gets on its orbit, room
+	// for its circle and most of a label; folderOrbitGap is the least space
+	// between orbits. folderHomeK is how hard a node is pulled back to its
+	// place; folderRepel pushes close nodes apart so the orbits look a
+	// little loose rather than ruled. Repulsion is skipped past
+	// folderRepelMax nodes, where its O(n²) cost would show.
+	folderSlot     = folderChildR * 5
+	folderOrbitGap = folderChildR * 6
+	folderHomeK    = 0.04
+	folderRepel    = 900
+	folderRepelMax = 600
 )
 
 type dirChild struct {
-	name string
-	link bool // symlink to a directory
+	name    string
+	link    bool      // symlink to a directory
+	modTime time.Time // when the folder itself last changed
+}
+
+// ageBand is one orbit of the folder graph: sub-folders last changed
+// within maxAge (and not within the band before it).
+type ageBand struct {
+	name   string
+	maxAge time.Duration // 0: no limit
+}
+
+var ageBands = []ageBand{
+	{"Today", 24 * time.Hour},
+	{"Past week", 7 * 24 * time.Hour},
+	{"Past month", 31 * 24 * time.Hour},
+	{"Past year", 365 * 24 * time.Hour},
+	{"Older", 0},
+}
+
+// bandOf returns the index into ageBands for a modification time.
+func bandOf(now, t time.Time) int {
+	age := now.Sub(t)
+	for i, b := range ageBands {
+		if b.maxAge == 0 || age < b.maxAge {
+			return i
+		}
+	}
+	return len(ageBands) - 1
+}
+
+// ago says roughly how long ago t was.
+func ago(now, t time.Time) string {
+	d := now.Sub(t)
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%d min ago", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%d h ago", int(d.Hours()))
+	case d < 60*24*time.Hour:
+		return fmt.Sprintf("%d days ago", int(d.Hours()/24))
+	case d < 2*365*24*time.Hour:
+		return fmt.Sprintf("%d months ago", int(d.Hours()/24/30))
+	}
+	return fmt.Sprintf("%d years ago", int(d.Hours()/24/365))
 }
 
 // FolderGraph browses the filesystem as a graph: the current folder is
-// pinned in the middle with every one of its sub-folders linked to it on a
-// single ring around it, in alphabetical order clockwise from the top.
+// pinned in the middle with its sub-folders linked to it on orbits by age,
+// the most recently changed innermost (see ageBands), each orbit in
+// alphabetical order clockwise from the top.
 // Click a sub-folder to step into it; click the centre, or press Backspace,
 // to go up. Right-click a node (or press Enter for the centre) to act on
 // that folder. Background drag pans, scroll zooms, nodes can be dragged
@@ -239,12 +291,16 @@ func readSubdirs(dir string, hidden bool) ([]dirChild, bool, error) {
 		}
 		switch {
 		case e.IsDir():
-			out = append(out, dirChild{name: name})
+			ch := dirChild{name: name}
+			if info, err := e.Info(); err == nil {
+				ch.modTime = info.ModTime()
+			}
+			out = append(out, ch)
 		case e.Type()&os.ModeSymlink != 0:
 			// Follow the link only to see whether it's a folder; the path
 			// we hand out keeps the link name, like the fuzzy finder does.
 			if st, err := os.Stat(filepath.Join(dir, name)); err == nil && st.IsDir() {
-				out = append(out, dirChild{name: name, link: true})
+				out = append(out, dirChild{name: name, link: true, modTime: st.ModTime()})
 			}
 		}
 	}
@@ -302,12 +358,21 @@ type fnode struct {
 	name     string
 	x, y     float32
 	vx, vy   float32
-	hx, hy   float32 // home: its place on the ring
+	hx, hy   float32 // home: its place on its orbit
+	modTime  time.Time
 	r        float32
 	dragging bool
 
 	w     *fnodeWidget
 	label *canvas.Text
+}
+
+// forbit is the faint guide circle of one age band, named at 12 o'clock
+// where its orbit leaves a gap.
+type forbit struct {
+	r      float32
+	circle *canvas.Circle
+	label  *canvas.Text
 }
 
 type fedge struct {
@@ -320,9 +385,10 @@ type folderCanvas struct {
 	widget.BaseWidget
 	g *FolderGraph
 
-	nodes []*fnode
-	edges []*fedge
-	objs  []fyne.CanvasObject
+	nodes  []*fnode
+	edges  []*fedge
+	orbits []*forbit
+	objs   []fyne.CanvasObject
 
 	size     fyne.Size
 	scale    float32
@@ -355,33 +421,56 @@ func displayName(path string) string {
 }
 
 // rebuild recreates the nodes for the current folder. The centre sits at
-// the origin and the children each get an evenly spaced home on one ring
-// around it, alphabetical clockwise from 12 o'clock. They start part way
-// out and spring to their homes.
+// the origin; the sub-folders are grouped into age bands, one orbit each,
+// newest innermost, empty bands skipped. On an orbit the folders are spaced
+// evenly in alphabetical order clockwise from 12 o'clock, leaving one empty
+// slot at the top for the band's name. Each node's home is nudged a little
+// off the perfect circle, and the nodes start part way out and spring home.
 func (c *folderCanvas) rebuild() {
 	g := c.g
-	c.nodes, c.edges = nil, nil
+	c.nodes, c.edges, c.orbits = nil, nil, nil
 
 	centre := &fnode{kind: fnodeCentre, path: g.dir, name: displayName(g.dir), r: folderCentreR}
 	c.addNode(centre, toNRGBA(theme.Color(theme.ColorNamePrimary)), false)
 
-	n := len(g.children)
-	ring := max(float32(springRest*1.3), float32(n)*folderSlot/(2*math.Pi))
-	c.maxV = max(float32(maxVelocity), ring/15)
-	for i, ch := range g.children {
-		col := parseHex(palette[i%len(palette)])
-		a := -math.Pi/2 + 2*math.Pi*float64(i)/float64(n)
-		hx, hy := ring*float32(math.Cos(a)), ring*float32(math.Sin(a))
-		nd := &fnode{kind: fnodeChild, path: filepath.Join(g.dir, ch.name), name: ch.name, r: folderChildR,
-			hx: hx, hy: hy,
-			x: hx*0.4 + (rand.Float32()-0.5)*4,
-			y: hy*0.4 + (rand.Float32()-0.5)*4}
-		c.addNode(nd, col, ch.link)
-		c.addEdge(centre, nd, col)
+	now := time.Now()
+	bands := make([][]dirChild, len(ageBands))
+	for _, ch := range g.children { // already alphabetical
+		b := bandOf(now, ch.modTime)
+		bands[b] = append(bands[b], ch)
 	}
+
+	guide := withAlpha(toNRGBA(theme.Color(theme.ColorNameForeground)), 0x30)
+	ring := float32(springRest*1.3) - folderOrbitGap
+	i := 0 // colour index, runs across orbits
+	for b, kids := range bands {
+		if len(kids) == 0 {
+			continue
+		}
+		slots := len(kids) + 1 // the gap at the top holds the band name
+		ring = max(ring+folderOrbitGap, float32(slots)*folderSlot/(2*math.Pi))
+		c.addOrbit(ring, ageBands[b].name, guide)
+		for k, ch := range kids {
+			col := parseHex(palette[i%len(palette)])
+			i++
+			a := -math.Pi/2 + 2*math.Pi*float64(k+1)/float64(slots)
+			rr := ring + (rand.Float32()-0.5)*folderChildR*1.2
+			hx, hy := rr*float32(math.Cos(a)), rr*float32(math.Sin(a))
+			nd := &fnode{kind: fnodeChild, path: filepath.Join(g.dir, ch.name), name: ch.name, r: folderChildR,
+				hx: hx, hy: hy, modTime: ch.modTime,
+				x: hx*0.4 + (rand.Float32()-0.5)*4,
+				y: hy*0.4 + (rand.Float32()-0.5)*4}
+			c.addNode(nd, col, ch.link)
+			c.addEdge(centre, nd, col)
+		}
+	}
+	c.maxV = max(float32(maxVelocity), ring/15)
 
 	// Draw order: focus ring, edges, then nodes, then labels on top.
 	c.objs = []fyne.CanvasObject{c.focusRing}
+	for _, o := range c.orbits {
+		c.objs = append(c.objs, o.circle, o.label)
+	}
 	for _, e := range c.edges {
 		c.objs = append(c.objs, e.line)
 	}
@@ -409,6 +498,15 @@ func (c *folderCanvas) addNode(n *fnode, col color.NRGBA, link bool) {
 	n.label = canvas.NewText(n.name, theme.Color(theme.ColorNameForeground))
 	n.label.TextStyle = fyne.TextStyle{Bold: n.kind == fnodeCentre, Italic: link}
 	c.nodes = append(c.nodes, n)
+}
+
+func (c *folderCanvas) addOrbit(r float32, name string, col color.NRGBA) {
+	circ := canvas.NewCircle(color.Transparent)
+	circ.StrokeColor = col
+	circ.StrokeWidth = 1
+	l := canvas.NewText(name, withAlpha(col, 0xa0))
+	l.TextStyle = fyne.TextStyle{Italic: true}
+	c.orbits = append(c.orbits, &forbit{r: r, circle: circ, label: l})
 }
 
 func (c *folderCanvas) addEdge(a, b *fnode, col color.NRGBA) {
@@ -485,9 +583,32 @@ func (c *folderCanvas) tick() {
 }
 
 // step advances the simulation one frame: each sub-folder is pulled by a
-// spring towards its home on the ring, so the order around the ring always
-// comes back however the nodes are dragged. The centre stays where it is.
+// spring towards its home on its orbit, so the order always comes back
+// however the nodes are dragged, and close nodes push each other apart a
+// little. The centre stays where it is.
 func (c *folderCanvas) step() {
+	if len(c.nodes) <= folderRepelMax {
+		const reach = folderSlot * 2
+		for i, a := range c.nodes {
+			for _, b := range c.nodes[i+1:] {
+				dx, dy := a.x-b.x, a.y-b.y
+				if abs(dx) > reach || abs(dy) > reach {
+					continue
+				}
+				d2 := dx*dx + dy*dy
+				if d2 < 1 {
+					dx, dy, d2 = rand.Float32()-0.5, rand.Float32()-0.5, 1
+				}
+				d := sqrt(d2)
+				f := min(folderRepel/d2, 3)
+				fx, fy := f*dx/d, f*dy/d
+				a.vx += fx
+				a.vy += fy
+				b.vx -= fx
+				b.vy -= fy
+			}
+		}
+	}
 	for _, n := range c.nodes {
 		n.vx += folderHomeK * (n.hx - n.x)
 		n.vy += folderHomeK * (n.hy - n.y)
@@ -557,6 +678,18 @@ func (c *folderCanvas) layoutObjects() {
 
 	fg := theme.Color(theme.ColorNameForeground)
 	textSize := theme.CaptionTextSize() * clamp(c.scale, 0.75, 1.3)
+	for _, o := range c.orbits {
+		p := c.toScreen(0, 0)
+		r := o.r * c.scale
+		o.circle.Resize(fyne.NewSize(2*r, 2*r))
+		o.circle.Move(fyne.NewPos(p.X-r, p.Y-r))
+		o.circle.Refresh()
+		o.label.TextSize = textSize
+		ts := fyne.MeasureText(o.label.Text, o.label.TextSize, o.label.TextStyle)
+		o.label.Resize(ts)
+		o.label.Move(fyne.NewPos(p.X-ts.Width/2, p.Y-r-ts.Height/2))
+		o.label.Refresh()
+	}
 	for _, n := range c.nodes {
 		p := c.toScreen(n.x, n.y)
 		r := n.r * c.scale
@@ -715,6 +848,9 @@ func (w *fnodeWidget) MouseIn(*desktop.MouseEvent) {
 	switch w.n.kind {
 	case fnodeChild:
 		hint = "Open " + tildePath(w.n.path)
+		if !w.n.modTime.IsZero() {
+			hint += "  ·  changed " + ago(time.Now(), w.n.modTime)
+		}
 	case fnodeCentre:
 		hint = tildePath(w.n.path)
 		if p := filepath.Dir(w.n.path); p != w.n.path {

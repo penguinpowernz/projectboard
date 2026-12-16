@@ -132,7 +132,7 @@ func (u *ui) build() fyne.CanvasObject {
 	fit.Importance = widget.LowImportance
 	shake := widget.NewButtonWithIcon("Re-layout", theme.ViewRefreshIcon(), u.graph.Relayout)
 	shake.Importance = widget.LowImportance
-	help := widget.NewLabel("drag nodes · drag background to pan · scroll to zoom · double-click to open · right-click for actions")
+	help := widget.NewLabel("drag nodes · drag background to pan · scroll to zoom · double-click for actions · right-click for menu")
 	help.Importance = widget.LowImportance
 	help.Truncation = fyne.TextTruncateEllipsis
 	graphBar := container.NewBorder(nil, nil, nil, container.NewHBox(fit, shake), container.NewGridWithColumns(2, status, help))
@@ -534,10 +534,7 @@ func (u *ui) folderActions(path string) {
 		}
 		return b
 	}
-	editorLabel := "Open in editor"
-	if l := strings.TrimSpace(settings.CustomLabel); l != "" && !strings.EqualFold(l, "editor") {
-		editorLabel = "Open in " + l
-	}
+	editorLabel := openInLabel(settings.CustomLabel)
 	buttons := container.NewVBox(
 		create,
 		cmdButton("Open terminal", theme.ComputerIcon(), settings.TerminalCmd),

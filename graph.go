@@ -49,7 +49,7 @@ type gedge struct {
 
 // GraphView is a force-directed view of projects and their components.
 // Background drag pans, scroll zooms, nodes can be dragged; double-click a
-// component to open its folder, right-click for actions.
+// component for its actions modal, right-click for a quick menu.
 type GraphView struct {
 	widget.BaseWidget
 	u *ui
@@ -398,11 +398,12 @@ func (w *nodeWidget) DragEnd() {
 	w.g.Wake()
 }
 
-// Double-click: component opens its folder; project filters the board to it.
+// Double-click: component opens its actions modal; project filters the
+// board to it.
 func (w *nodeWidget) DoubleTapped(*fyne.PointEvent) {
 	u := w.g.u
 	if c := w.n.comp; c != nil {
-		u.run(u.board.FilesCmd(c), c)
+		u.componentActions(c)
 		return
 	}
 	u.selectProject(w.n.proj.ID)

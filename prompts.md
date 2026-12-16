@@ -63,10 +63,10 @@ Clicking the centre (current) dir goes up, and so does backspace.--
 --on the edit compentn modal we dont need to show a list of foledrs undernaeth the path entry.--
 
 
-# task 13
+# --task 13--
 
-when double clicking on a node in the page graph, it should open a modal. the modal should have buttons on it like
-open terminal, open folder, edit, copy path etc
+--when double clicking on a node in the page graph, it should open a modal. the modal should have buttons on it like
+open terminal, open folder, edit, copy path etc--
 
 # task 14
 

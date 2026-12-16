@@ -62,6 +62,9 @@ type ui struct {
 	projectsBtn *widget.Button // lit on the projects page and project pages
 
 	pages *projectPages // projects page and project page (projectspage.go)
+
+	root  fyne.CanvasObject // the board: toolbar, sidebar and views
+	cpage *componentPage    // full-window component terminal (componentpage.go)
 }
 
 const (
@@ -160,7 +163,9 @@ func (u *ui) build() fyne.CanvasObject {
 
 	u.split = container.NewHSplit(u.side, main)
 	u.split.Offset = 0.2
-	return container.NewBorder(container.NewPadded(top), nil, nil, nil, u.split)
+	u.root = container.NewBorder(container.NewPadded(top), nil, nil, nil, u.split)
+	u.cpage = u.buildComponentPage()
+	return container.NewStack(u.root, u.cpage.pane)
 }
 
 // toggleSidebar (Ctrl+\) hides or shows the projects sidebar. The split
@@ -465,7 +470,7 @@ func (u *ui) card(c *Component) fyne.CanvasObject {
 	buttons := container.NewGridWithColumns(3, files, term, custom)
 
 	content := container.NewBorder(top, buttons, nil, nil, path)
-	return container.NewStack(bg, container.NewPadded(content))
+	return newDoubleTapCard(container.NewStack(bg, container.NewPadded(content)), func() { u.showComponentPage(c) })
 }
 
 func (u *ui) run(cmdline string, c *Component) { u.runIn(cmdline, c.Path) }

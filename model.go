@@ -150,6 +150,37 @@ func (b *Board) RemoveComponent(id string) {
 	b.Components = out
 }
 
+// The order of Components and Projects in the saved board is their display
+// order; these move one item to where another is, keeping the rest in order.
+
+// MoveComponent moves component id to the position of component targetID.
+func (b *Board) MoveComponent(id, targetID string) {
+	from, to := -1, -1
+	for i, c := range b.Components {
+		switch c.ID {
+		case id:
+			from = i
+		case targetID:
+			to = i
+		}
+	}
+	moveIndex(b.Components, from, to)
+}
+
+// MoveProject moves project id to the position of project targetID.
+func (b *Board) MoveProject(id, targetID string) {
+	from, to := -1, -1
+	for i, p := range b.Projects {
+		switch p.ID {
+		case id:
+			from = i
+		case targetID:
+			to = i
+		}
+	}
+	moveIndex(b.Projects, from, to)
+}
+
 // Effective commands, falling back to board defaults.
 func (b *Board) FilesCmd(c *Component) string {
 	if c.FilesCmd != "" {

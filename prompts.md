@@ -11,8 +11,8 @@ If you are told to take a task from here it is important to:
 # --task 1--
 --When you push control K, it should open a modal window with list with the projects in it, and you can select with the enter key and then push it into it makes you switch to that project. you could also filter by typing while you are selecting. then it  goes to a project page and it shows all the components for that project.--
 
-# task 2
-We should be able to use drag and drop on the cards to move them around and reorder them. 
+# --task 2--
+--We should be able to use drag and drop on the cards to move them around and reorder them.--
 
 # --task 3--
 --Pushing control and P, it should switch you to the projects page, where you can see all the project cards and thire colours.  Clicking on a project card takes you into the project page which shows all of the components on cards.

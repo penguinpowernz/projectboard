@@ -44,7 +44,7 @@ type ui struct {
 
 	filter string // filterAll, filterUnassigned or a project ID
 
-	grid    *fyne.Container
+	grid    *ReorderGrid // component cards; drag to reorder
 	empty   *fyne.Container
 	sidebar *widget.List
 
@@ -112,7 +112,8 @@ func (u *ui) build() fyne.CanvasObject {
 	u.foldersBtn = widget.NewButtonWithIcon("Folders", theme.FolderIcon(), func() { u.setView(viewFolders) })
 	top := container.NewHBox(addComp, addProj, layout.NewSpacer(), u.cardsBtn, u.graphBtn, u.foldersBtn, widget.NewSeparator(), settings)
 
-	u.grid = container.NewGridWrap(cardSize())
+	u.grid = NewReorderGrid(cardSize())
+	u.grid.OnReorder = u.reorderVisible
 	hint := widget.NewLabel("No components here yet.\nClick “New component” or drop a folder onto the window.")
 	hint.Alignment = fyne.TextAlignCenter
 	u.empty = container.NewCenter(hint)
@@ -333,15 +334,27 @@ func (u *ui) refreshGrid() {
 		if len(objs) > 0 {
 			cell = cell.Max(objs[0].MinSize())
 		}
-		u.grid.Layout = layout.NewGridWrapLayout(cell)
-		u.grid.Objects = objs
-		u.grid.Refresh()
+		u.grid.SetCellSize(cell)
+		u.grid.SetItems(objs)
 	}
 	if len(comps) == 0 && (u.view != viewGraph || len(projs) == 0) {
 		u.empty.Show()
 	} else {
 		u.empty.Hide()
 	}
+}
+
+// reorderVisible moves the from'th shown card to the to'th shown card's place.
+// Visible cards keep board order, so moving within the full list is enough
+// even when a project filter hides some components.
+func (u *ui) reorderVisible(from, to int) {
+	_, comps := u.visible()
+	if from < 0 || to < 0 || from >= len(comps) || to >= len(comps) {
+		return
+	}
+	u.board.MoveComponent(comps[from].ID, comps[to].ID)
+	u.save()
+	u.refreshGrid()
 }
 
 // ------------------------------------------------------------------ card

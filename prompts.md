@@ -68,11 +68,11 @@ Clicking the centre (current) dir goes up, and so does backspace.--
 --when double clicking on a node in the page graph, it should open a modal. the modal should have buttons on it like
 open terminal, open folder, edit, copy path etc--
 
-# task 14
+# --task 14--
 
-when TAB is pushed on CTRL+K modal shoudl take you to teh project page. CTRL P currently takes you to the
+--when TAB is pushed on CTRL+K modal shoudl take you to teh project page. CTRL P currently takes you to the
 projcets page but now CTRL+K, TAB does that. CTRL+P should be used to fuzzy select compoentents, and pushing
-enter will open the component modal.
+enter will open the component modal.--
 
 # task 15
 

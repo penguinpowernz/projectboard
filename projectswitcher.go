@@ -12,24 +12,28 @@ import (
 	"fyne.io/fyne/v2/widget"
 )
 
-// filterProjects returns the projects whose names fuzzy-match query, best
+// fuzzyFilter returns the indexes of the texts that fuzzy-match query, best
 // first. Space-separated terms must all match; an empty query keeps the
-// board's order. Matching is case-insensitive unless the query has capitals.
-func filterProjects(projects []*Project, query string) []*Project {
+// original order. Matching is case-insensitive unless the query has capitals.
+func fuzzyFilter(texts []string, query string) []int {
 	terms := strings.Fields(query)
 	if len(terms) == 0 {
-		return append([]*Project(nil), projects...)
+		out := make([]int, len(texts))
+		for i := range texts {
+			out[i] = i
+		}
+		return out
 	}
 	caseSensitive := strings.ToLower(query) != query
 	type scored struct {
-		p     *Project
+		i     int
 		score int
 	}
 	var res []scored
-	for _, p := range projects {
+	for i, text := range texts {
 		total, ok := 0, true
 		for _, t := range terms {
-			s, m := fuzzyScore(t, p.Name, caseSensitive)
+			s, m := fuzzyScore(t, text, caseSensitive)
 			if !m {
 				ok = false
 				break
@@ -37,24 +41,61 @@ func filterProjects(projects []*Project, query string) []*Project {
 			total += s
 		}
 		if ok {
-			res = append(res, scored{p, total})
+			res = append(res, scored{i, total})
 		}
 	}
 	sort.SliceStable(res, func(i, j int) bool { return res[i].score > res[j].score })
-	out := make([]*Project, len(res))
+	out := make([]int, len(res))
 	for i, r := range res {
-		out[i] = r.p
+		out[i] = r.i
 	}
 	return out
 }
 
-// projectSwitcher (Ctrl+K) is a modal list of projects with a fuzzy filter.
-// Typing filters, Up/Down move the selection, Enter opens the selected
-// project's page and Escape closes it.
-func (u *ui) projectSwitcher() {
+// filterProjects returns the projects whose names fuzzy-match query, best
+// first (see fuzzyFilter).
+func filterProjects(projects []*Project, query string) []*Project {
+	names := make([]string, len(projects))
+	for i, p := range projects {
+		names[i] = p.Name
+	}
+	idx := fuzzyFilter(names, query)
+	out := make([]*Project, len(idx))
+	for i, j := range idx {
+		out[i] = projects[j]
+	}
+	return out
+}
+
+// switcherItem is one row of a fuzzy switcher.
+type switcherItem struct {
+	label string      // what the row shows
+	match string      // what the filter matches against
+	color color.Color // swatch beside the label
+}
+
+// switcher describes a fuzzy-select modal.
+type switcher struct {
+	title       string
+	placeholder string
+	empty       string // hint when there are no items at all
+	hint        string // keyboard hint otherwise
+	items       []switcherItem
+	choose      func(i int) // called with an index into items, after the modal closes
+	onTab       func()      // optional; Tab closes the modal and calls it
+}
+
+// showSwitcher opens a modal list with a fuzzy filter. Typing filters,
+// Up/Down move the selection, Enter chooses the selected item, Tab (if the
+// switcher has an onTab) runs onTab and Escape closes it.
+func (u *ui) showSwitcher(s switcher) {
+	texts := make([]string, len(s.items))
+	for i, it := range s.items {
+		texts[i] = it.match
+	}
 	var (
 		d       dialog.Dialog
-		matches = filterProjects(u.board.Projects, "")
+		matches = fuzzyFilter(texts, "")
 		sel     = -1
 	)
 
@@ -72,29 +113,26 @@ func (u *ui) projectSwitcher() {
 			if id < 0 || id >= len(matches) {
 				return
 			}
-			p := matches[id]
+			it := s.items[matches[id]]
 			row := o.(*fyne.Container)
-			// Sub-projects show their parents, e.g. "Work › Website".
-			row.Objects[0].(*widget.Label).SetText(strings.Join(u.board.ProjectPath(p), " › "))
+			row.Objects[0].(*widget.Label).SetText(it.label)
 			sw := row.Objects[1].(*fyne.Container).Objects[0].(*canvas.Rectangle)
-			sw.FillColor = parseHex(p.Color)
+			sw.FillColor = it.color
 			sw.Refresh()
 		},
 	)
 
 	entry := &switcherEntry{}
 	entry.ExtendBaseWidget(entry)
-	entry.SetPlaceHolder("type to filter projects…")
+	entry.SetPlaceHolder(s.placeholder)
 
 	choose := func() {
 		if sel < 0 || sel >= len(matches) {
 			return
 		}
-		p := matches[sel]
+		i := matches[sel]
 		d.Hide()
-		if u.board.Project(p.ID) != nil { // not deleted meanwhile
-			u.showProjectPage(p) // project page (projectspage.go)
-		}
+		s.choose(i)
 	}
 	selectRow := func(i int) {
 		if len(matches) == 0 {
@@ -111,7 +149,7 @@ func (u *ui) projectSwitcher() {
 		u.win.Canvas().Focus(entry)
 	}
 	entry.OnChanged = func(q string) {
-		matches = filterProjects(u.board.Projects, q)
+		matches = fuzzyFilter(texts, q)
 		list.UnselectAll()
 		list.Refresh()
 		list.ScrollToTop()
@@ -120,13 +158,17 @@ func (u *ui) projectSwitcher() {
 	entry.onMove = func(delta int) { selectRow(sel + delta) }
 	entry.onEnter = choose
 	entry.onEscape = func() { d.Hide() }
+	if s.onTab != nil {
+		entry.onTab = func() {
+			d.Hide()
+			s.onTab()
+		}
+	}
 
-	hint := widget.NewLabel("")
+	hint := widget.NewLabel(s.hint)
 	hint.Importance = widget.LowImportance
-	if len(u.board.Projects) == 0 {
-		hint.SetText("No projects yet.")
-	} else {
-		hint.SetText("↑/↓ to select · Enter to open · Esc to close")
+	if len(s.items) == 0 {
+		hint.SetText(s.empty)
 	}
 
 	sizer := canvas.NewRectangle(nil)
@@ -134,19 +176,91 @@ func (u *ui) projectSwitcher() {
 	content := container.NewBorder(newLargeField(u.app, entry), hint, nil, nil,
 		container.NewStack(sizer, list))
 
-	d = dialog.NewCustom("Switch project", "Cancel", content, u.win)
+	d = dialog.NewCustom(s.title, "Cancel", content, u.win)
 	d.Show()
 	selectRow(0)
 	u.win.Canvas().Focus(entry)
 }
 
-// switcherEntry forwards navigation keys to the project switcher.
+// projectSwitcher (Ctrl+K) fuzzy-selects a project: Enter opens the
+// selected project's page, Tab goes to the projects page instead.
+func (u *ui) projectSwitcher() {
+	projects := append([]*Project(nil), u.board.Projects...)
+	items := make([]switcherItem, len(projects))
+	for i, p := range projects {
+		items[i] = switcherItem{
+			// Sub-projects show their parents, e.g. "Work › Website".
+			label: strings.Join(u.board.ProjectPath(p), " › "),
+			match: p.Name,
+			color: parseHex(p.Color),
+		}
+	}
+	u.showSwitcher(switcher{
+		title:       "Switch project",
+		placeholder: "type to filter projects…",
+		empty:       "No projects yet. Tab for the projects page.",
+		hint:        "↑/↓ to select · Enter to open · Tab for all projects · Esc to close",
+		items:       items,
+		choose: func(i int) {
+			if p := projects[i]; u.board.Project(p.ID) != nil { // not deleted meanwhile
+				u.showProjectPage(p) // project page (projectspage.go)
+			}
+		},
+		onTab: func() { u.setView(viewProjects) },
+	})
+}
+
+// componentSwitcher (Ctrl+P) fuzzy-selects a component and opens its
+// actions modal (componentactions.go). Rows show the component's project,
+// and the filter matches the project path too, so "web api" can find the
+// "api" component of the "Website" project.
+func (u *ui) componentSwitcher() {
+	comps := append([]*Component(nil), u.board.Components...)
+	items := make([]switcherItem, len(comps))
+	for i, c := range comps {
+		name := c.Name
+		if strings.TrimSpace(name) == "" {
+			name = tildePath(c.Path)
+		}
+		it := switcherItem{label: name, match: name, color: color.Transparent}
+		if p := u.board.Project(c.ProjectID); p != nil {
+			path := strings.Join(u.board.ProjectPath(p), " › ")
+			it.label = name + "  —  " + path
+			it.match = name + " " + path
+			it.color = parseHex(p.Color)
+		}
+		items[i] = it
+	}
+	u.showSwitcher(switcher{
+		title:       "Open component",
+		placeholder: "type to filter components…",
+		empty:       "No components yet.",
+		hint:        "↑/↓ to select · Enter for actions · Esc to close",
+		items:       items,
+		choose: func(i int) {
+			c := comps[i]
+			for _, cur := range u.board.Components {
+				if cur == c { // not deleted meanwhile
+					u.componentActions(c)
+					return
+				}
+			}
+		},
+	})
+}
+
+// switcherEntry forwards navigation keys to a switcher.
 type switcherEntry struct {
 	widget.Entry
 	onMove   func(delta int)
 	onEnter  func()
 	onEscape func()
+	onTab    func() // nil leaves Tab to move focus as usual
 }
+
+// AcceptsTab makes Tab reach TypedKey rather than moving focus, when the
+// switcher has a use for it.
+func (e *switcherEntry) AcceptsTab() bool { return e.onTab != nil }
 
 func (e *switcherEntry) TypedKey(k *fyne.KeyEvent) {
 	switch k.Name {
@@ -162,6 +276,12 @@ func (e *switcherEntry) TypedKey(k *fyne.KeyEvent) {
 		e.onEnter()
 	case fyne.KeyEscape:
 		e.onEscape()
+	case fyne.KeyTab:
+		if e.onTab != nil {
+			e.onTab()
+			return
+		}
+		e.Entry.TypedKey(k)
 	default:
 		e.Entry.TypedKey(k)
 	}

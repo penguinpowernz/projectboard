@@ -27,6 +27,10 @@ const (
 
 	projectRadius   = 26
 	componentRadius = 13
+
+	// haloPad is how far (world units) a project's drop halo reaches past
+	// its circle while a node is being dragged.
+	haloPad = 44
 )
 
 var unassignedColor = color.NRGBA{0x90, 0xa4, 0xae, 0xff}
@@ -42,6 +46,8 @@ type gnode struct {
 
 	w     *nodeWidget
 	label *canvas.Text
+	halo  *canvas.Circle // project nodes: drop target shown while dragging
+	col   color.NRGBA
 }
 
 type gedge struct {
@@ -86,6 +92,9 @@ type GraphView struct {
 	barKeys map[rune]func()   // key -> action, for the bar
 	follow  *gnode            // kept centred while the layout settles
 
+	dragNode   *gnode // node being dragged, or nil
+	haloTarget *gnode // project whose halo the dragged node is in, or nil
+
 	lastTap    time.Time     // last background click, for double-click detection
 	lastTapPos fyne.Position // where it was
 
@@ -110,6 +119,7 @@ func (g *GraphView) Rebuild(projects []*Project, comps []*Component) {
 	}
 	g.nodes, g.edges = nil, nil
 	g.follow = nil // its node is about to be replaced
+	g.dragNode, g.haloTarget = nil, nil
 	byProject := map[string]*gnode{}
 
 	abs := g.absolute()
@@ -183,10 +193,15 @@ func (g *GraphView) Rebuild(projects []*Project, comps []*Component) {
 	g.Refresh()
 }
 
-// rebuildObjs sets the draw order: edges, the selection ring, nodes,
+// rebuildObjs sets the draw order: drop halos, edges, the selection ring, nodes,
 // labels, then the action bar on top of everything.
 func (g *GraphView) rebuildObjs() {
 	g.objs = g.objs[:0]
+	for _, n := range g.nodes {
+		if n.halo != nil {
+			g.objs = append(g.objs, n.halo)
+		}
+	}
 	for _, e := range g.edges {
 		g.objs = append(g.objs, e.line)
 	}
@@ -471,6 +486,11 @@ func (g *GraphView) addNode(n *gnode, col color.NRGBA, name string, bold bool) {
 	}
 	c.StrokeColor = col
 	c.StrokeWidth = 2
+	n.col = col
+	if n.proj != nil {
+		n.halo = canvas.NewCircle(color.Transparent)
+		n.halo.Hide()
+	}
 	n.w = newNodeWidget(g, n, c)
 	n.label = canvas.NewText(name, theme.Color(theme.ColorNameForeground))
 	n.label.TextStyle = fyne.TextStyle{Bold: bold}
@@ -650,6 +670,7 @@ func (g *GraphView) layoutObjects() {
 		n.w.Refresh()
 	}
 	g.layoutSelection()
+	g.layoutHalos()
 	for _, e := range g.edges {
 		// Stop the line at each circle's edge so it doesn't show through
 		// the translucent component fill.
@@ -692,6 +713,110 @@ func (g *GraphView) layoutSelection() {
 	}
 	g.bar.Resize(sz)
 	g.bar.Move(fyne.NewPos(x, y))
+}
+
+// --- drop halos: drag a node onto a project to (re)assign it
+
+// haloFor reports whether project node p offers a drop halo for the node
+// being dragged: not for itself, and not for a project under a dragged
+// project (that would make the dragged project its own ancestor).
+func (g *GraphView) haloFor(p *gnode) bool {
+	d := g.dragNode
+	if d == nil || p.proj == nil || p == d {
+		return false
+	}
+	if d.proj != nil && !g.u.board.CanSetParent(d.proj.ID, p.proj.ID) {
+		return false
+	}
+	return true
+}
+
+// updateHaloTarget picks the project whose halo the dragged node's centre is
+// in, the nearest if halos overlap.
+func (g *GraphView) updateHaloTarget() {
+	g.haloTarget = nil
+	d := g.dragNode
+	if d == nil {
+		return
+	}
+	best := float32(math.MaxFloat32)
+	for _, p := range g.nodes {
+		if !g.haloFor(p) {
+			continue
+		}
+		dx, dy := p.x-d.x, p.y-d.y
+		d2 := dx*dx + dy*dy
+		hr := p.r + haloPad
+		if d2 <= hr*hr && d2 < best {
+			best, g.haloTarget = d2, p
+		}
+	}
+}
+
+// layoutHalos shows a translucent circle in the project's colour around
+// every project node the dragged node may be dropped on, the one it is over
+// drawn stronger; with no drag they are hidden.
+func (g *GraphView) layoutHalos() {
+	for _, n := range g.nodes {
+		h := n.halo
+		if h == nil {
+			continue
+		}
+		if !g.haloFor(n) {
+			if h.Visible() {
+				h.Hide()
+			}
+			continue
+		}
+		fill, stroke, width := uint8(0x28), uint8(0x70), float32(1.5)
+		if n == g.haloTarget {
+			fill, stroke, width = 0x60, 0xff, 3
+		}
+		h.FillColor = withAlpha(n.col, fill)
+		h.StrokeColor = withAlpha(n.col, stroke)
+		h.StrokeWidth = width
+		p := g.toScreen(n.x, n.y)
+		r := (n.r + haloPad) * g.scale
+		h.Resize(fyne.NewSize(2*r, 2*r))
+		h.Move(fyne.NewPos(p.X-r, p.Y-r))
+		h.Show()
+		h.Refresh()
+	}
+}
+
+// dropOnHalo (re)assigns the dropped node to project node target: a
+// component moves to that project, a project becomes its sub-project. It
+// reports whether anything changed.
+func (g *GraphView) dropOnHalo(n, target *gnode) bool {
+	if n == nil || target == nil || target.proj == nil {
+		return false
+	}
+	b := g.u.board
+	// Use the board's current values: the nodes may predate an edit.
+	tp := b.Project(target.proj.ID)
+	if tp == nil {
+		return false
+	}
+	switch {
+	case n.comp != nil:
+		for _, c := range b.Components {
+			if c.ID == n.comp.ID {
+				if c.ProjectID == tp.ID {
+					return false
+				}
+				c.ProjectID = tp.ID
+				return true
+			}
+		}
+	case n.proj != nil:
+		p := b.Project(n.proj.ID)
+		if p == nil || p.ParentID == tp.ID || !b.CanSetParent(p.ID, tp.ID) {
+			return false
+		}
+		p.ParentID = tp.ID
+		return true
+	}
+	return false
 }
 
 // --- background interaction: pan + zoom
@@ -761,19 +886,36 @@ func (w *nodeWidget) Dragged(ev *fyne.DragEvent) {
 	w.n.dragging = true
 	w.moved = true
 	w.g.follow = nil // stop re-centring while a node is moved
+	w.g.dragNode = w.n
 	w.n.x += ev.Dragged.DX / w.g.scale
 	w.n.y += ev.Dragged.DY / w.g.scale
+	w.g.updateHaloTarget()
 	w.g.Wake()
 	w.g.layoutObjects()
 }
 
+// DragEnd drops the node; if it is in a project's halo it is (re)assigned
+// to that project.
 func (w *nodeWidget) DragEnd() {
+	g := w.g
 	w.n.dragging = false
-	if w.g.absolute() {
-		w.g.u.board.SetGraphPos(w.n.id, w.n.x, w.n.y)
-		w.g.u.save()
+	var target *gnode
+	if g.dragNode == w.n { // not if a rebuild replaced the node mid-drag
+		target = g.haloTarget
 	}
-	w.g.Wake()
+	g.dragNode, g.haloTarget = nil, nil
+	g.layoutHalos()
+	changed := g.dropOnHalo(w.n, target)
+	if g.absolute() {
+		g.u.board.SetGraphPos(w.n.id, w.n.x, w.n.y)
+	}
+	if changed || g.absolute() {
+		g.u.save()
+	}
+	g.Wake()
+	if changed {
+		g.u.refresh() // rebuilds the graph and sidebar
+	}
 }
 
 // A single click selects the node, showing its action bar. It's done on

@@ -169,11 +169,11 @@ allow drag and drop of folders from things like cosmic-files into the app. detec
 a project node in the graph view, then it should be created and assigned to that project. if it is dropped onto empty space in
 the graph view then it should be created with no projcet assigned.
 
-# task 32
+# --task 32--
 
-in the graph view it when dragging a component node , the project nodes should have a halo activated around them, like a transparent
+--in the graph view it when dragging a component node , the project nodes should have a halo activated around them, like a transparent
 circle around the project node that is the same colour as the project. if a component or project is dragged into this halo then it
-should be [re]assigned to that project. a project node that is dragged does not get the halo.
+should be [re]assigned to that project. a project node that is dragged does not get the halo.--
 
 # task 33
 

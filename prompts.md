@@ -231,8 +231,8 @@ it should show the agents tasks, tasksl nots, reasearch taks, reminders in cards
 with the wiki page rendered below it. double cliicking on the wiki page changes the element to
 a text area to edit the wiki.--
 
-# task 43
+# --task 43--
 
-the context sidebar should deconflict its hotkeys with eth modal. when the modal is shown and
+--the context sidebar should deconflict its hotkeys with eth modal. when the modal is shown and
 has focus it should have the sidebars hotkeys on it so that the sidebar can still receive hot
-key signals while the modal is shown.
+key signals while the modal is shown.--

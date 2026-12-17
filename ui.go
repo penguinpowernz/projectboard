@@ -809,6 +809,13 @@ func (u *ui) projectPicker(currentID string, choose func(id string), closed func
 
 // folderActions offers what can be done with a folder from the folders page.
 func (u *ui) folderActions(path string) {
+	u.showActionGrid(filepath.Base(path), "", NewPathLabel(tildePath(path)), u.folderKeyActions(path),
+		func() { u.win.Canvas().Focus(u.foldersPane.Focusable()) })
+}
+
+// folderKeyActions lists what can be done with the folder at path, each
+// with its key.
+func (u *ui) folderKeyActions(path string) []keyAction {
 	settings := u.board.Settings
 	cmd := func(key rune, label string, icon fyne.Resource, cmdline string) keyAction {
 		return keyAction{
@@ -829,8 +836,7 @@ func (u *ui) folderActions(path string) {
 		cmd('o', openInLabel(settings.CustomLabel), theme.DocumentCreateIcon(), settings.CustomCmd),
 		{key: 'c', label: "Copy path", icon: theme.ContentCopyIcon(), run: func() { u.app.Clipboard().SetContent(path) }},
 	}
-	u.showActionGrid(filepath.Base(path), NewPathLabel(tildePath(path)), actions,
-		func() { u.win.Canvas().Focus(u.foldersPane.Focusable()) })
+	return actions
 }
 
 // hasComponentAt reports whether a component already points at path.

@@ -183,7 +183,12 @@ type keyAction struct {
 // key in small muted text in its corner; typing the key (while nothing in
 // the dialog has focus) presses the button. Pressing one closes the dialog
 // before running its action. onClosed, if set, runs whenever it closes.
-func (u *ui) showActionGrid(title string, header fyne.CanvasObject, actions []keyAction, onClosed func()) {
+//
+// The context drawer's add hotkeys (ctxSections) work here too: typing one
+// closes the dialog and puts the cursor in the drawer's add box for that
+// section, for ctxKey's context ("p:<id>" or "c:<id>"; "" keeps whatever
+// the drawer shows). See ctxHotkey.
+func (u *ui) showActionGrid(title, ctxKey string, header fyne.CanvasObject, actions []keyAction, onClosed func()) {
 	var d *dialog.CustomDialog
 	byKey := map[rune]func(){}
 	cells := make([]fyne.CanvasObject, 0, len(actions))
@@ -203,7 +208,6 @@ func (u *ui) showActionGrid(title string, header fyne.CanvasObject, actions []ke
 				b.SetText(a.text)
 			}
 			b.Disable()
-		} else {
 		}
 		setKey(byKey, a, press)
 
@@ -222,7 +226,10 @@ func (u *ui) showActionGrid(title string, header fyne.CanvasObject, actions []ke
 
 	hint := widget.NewLabel("Press a button's letter to use it · Esc to close")
 	hint.Importance = widget.LowImportance
-	content := container.NewVBox(header, grid, hint)
+	ctxHint := widget.NewLabel("Context: " + ctxHotkeyHint())
+	ctxHint.Importance = widget.LowImportance
+	ctxHint.Wrapping = fyne.TextWrapWord
+	content := container.NewVBox(header, grid, hint, ctxHint)
 
 	d = newCustomDialog(title, "Close", content, u.win)
 	if onClosed != nil {
@@ -233,6 +240,10 @@ func (u *ui) showActionGrid(title string, header fyne.CanvasObject, actions []ke
 		if f := lookupKey(byKey, r); f != nil {
 			f()
 			return true
+		}
+		if isCtxHotkey(r) {
+			d.Hide()
+			return u.ctxHotkey(ctxKey, r)
 		}
 		return false
 	})

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -96,7 +97,7 @@ func (u *ui) buildInfoPage() *infoPage {
 		s.list = container.NewVBox()
 		lbl := widget.NewLabelWithStyle(s.title, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 		add := newPageEntry(p)
-		add.SetPlaceHolder(fmt.Sprintf("Add %s…", s.noun))
+		add.SetPlaceHolder(fmt.Sprintf("Add %s…  (%s)", s.noun, keyLabel(s.key)))
 		add.OnSubmitted = func(text string) {
 			if p.addItem(s, text) {
 				add.SetText("")
@@ -288,7 +289,8 @@ func (p *infoPage) summaryText(c *Component, ctx *Context) string {
 	} else {
 		fmt.Fprintf(&b, "Wiki: %d words\n", words)
 	}
-	b.WriteString("\nCtrl+T unlocks the actions · Esc goes back")
+	b.WriteString("\nCtrl+T unlocks the actions · Esc goes back\n")
+	b.WriteString(ctxHotkeyHint())
 	return b.String()
 }
 
@@ -344,14 +346,31 @@ func (p *infoPage) toggleLock() {
 }
 
 // typedRune presses the action whose key is r, if the actions are
-// unlocked and no dialog is open.
+// unlocked and no dialog is open. The context hotkeys (ctxSections) put
+// the cursor in a section's add box, locked or not: they only move focus.
 func (p *infoPage) typedRune(r rune) {
-	if !p.visible() || !p.unlocked || modals.top() != nil {
+	if !p.visible() || modals.top() != nil {
+		return
+	}
+	if p.hotkey(r) || !p.unlocked {
 		return
 	}
 	if f := lookupKey(p.keys, r); f != nil {
 		f()
 	}
+}
+
+// hotkey puts the cursor in the add box of the section whose key is r
+// (either case), reporting whether there is one.
+func (p *infoPage) hotkey(r rune) bool {
+	r = unicode.ToLower(r)
+	for i, s := range p.sections {
+		if s.key == r {
+			p.u.win.Canvas().Focus(p.adds[i])
+			return true
+		}
+	}
+	return false
 }
 
 // typedKey: Escape closes a dialog if one is open, else goes back.

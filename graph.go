@@ -323,7 +323,8 @@ func (g *GraphView) setSelection(n *gnode) {
 // like they hover over the graph. Each button has a small light key cell on
 // its left showing the letter that presses it. Using an action deselects the
 // node first, so the bar never outlives what it was for (e.g. a removed
-// component).
+// component). A muted line below lists the context drawer's add hotkeys,
+// which also work while the bar has the keyboard (TypedRune).
 func (g *GraphView) actionBar(actions []keyAction) (fyne.CanvasObject, map[rune]func()) {
 	keys := map[rune]func(){}
 	cells := make([]fyne.CanvasObject, 0, len(actions))
@@ -341,7 +342,9 @@ func (g *GraphView) actionBar(actions []keyAction) (fyne.CanvasObject, map[rune]
 		cols = 4
 	}
 	cols = max(1, min(cols, len(cells)))
-	return container.NewGridWithColumns(cols, cells...), keys
+	hint := widget.NewLabel("Context: " + ctxHotkeyHint())
+	hint.Importance = widget.LowImportance
+	return container.NewVBox(container.NewGridWithColumns(cols, cells...), hint), keys
 }
 
 var (
@@ -415,7 +418,8 @@ func (g *GraphView) FocusGained() {}
 func (g *GraphView) FocusLost()   {}
 
 // TypedRune: Space toggles the key hints; while they show, keys pick a
-// node by its hint. Otherwise keys press the selected node's action bar.
+// node by its hint. Otherwise keys press the selected node's action bar,
+// or add to its context in the drawer (ctxHotkey).
 func (g *GraphView) TypedRune(r rune) {
 	if !g.Visible() || modals.top() != nil {
 		return
@@ -433,7 +437,9 @@ func (g *GraphView) TypedRune(r rune) {
 	}
 	if f := lookupKey(g.barKeys, r); f != nil {
 		f()
+		return
 	}
+	g.u.ctxHotkey(g.sel.id, r)
 }
 
 func (g *GraphView) TypedKey(k *fyne.KeyEvent) {

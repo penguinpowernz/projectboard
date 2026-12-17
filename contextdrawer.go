@@ -38,7 +38,7 @@ const wikiSaveDelay = 800 * time.Millisecond
 type ctxSection struct {
 	title     string
 	noun      string // for "Add <noun>…"
-	key       rune   // hotkey that starts adding one, while the drawer has focus
+	key       rune   // hotkey that starts adding one (see ctxSections)
 	checkable bool   // items can be ticked off
 	items     func(c *Context) *[]*ContextItem
 
@@ -75,14 +75,79 @@ type contextDrawer struct {
 // ctxSections makes a fresh set of the context's list sections, in the
 // drawer's order. The drawer and the component page (componentinfo.go)
 // each have their own set, as each section holds its widgets.
+//
+// The sections' hotkeys (w note, k task, a agent task, x research,
+// m reminder) are letters no action grid or graph action bar uses
+// (componentKeyActions, projectKeyActions, folderActions), so those can
+// pass them on to the drawer while they have the keyboard: see ctxHotkey.
 func ctxSections() []*ctxSection {
 	return []*ctxSection{
-		{title: "Notes", noun: "note", key: 'n', items: func(c *Context) *[]*ContextItem { return &c.Notes }},
-		{title: "Tasks", noun: "task", key: 't', checkable: true, items: func(c *Context) *[]*ContextItem { return &c.Tasks }},
+		{title: "Notes", noun: "note", key: 'w', items: func(c *Context) *[]*ContextItem { return &c.Notes }},
+		{title: "Tasks", noun: "task", key: 'k', checkable: true, items: func(c *Context) *[]*ContextItem { return &c.Tasks }},
 		{title: "Agent tasks", noun: "agent task", key: 'a', checkable: true, items: func(c *Context) *[]*ContextItem { return &c.AgentTasks }},
 		{title: "Research", noun: "research task", key: 'x', checkable: true, items: func(c *Context) *[]*ContextItem { return &c.Research }},
-		{title: "Reminders", noun: "reminder", key: 'r', checkable: true, items: func(c *Context) *[]*ContextItem { return &c.Reminders }},
+		{title: "Reminders", noun: "reminder", key: 'm', checkable: true, items: func(c *Context) *[]*ContextItem { return &c.Reminders }},
 	}
+}
+
+// ctxKeys is the section hotkeys, lowercase, in the drawer's order.
+var ctxKeys = func() []rune {
+	var keys []rune
+	for _, s := range ctxSections() {
+		keys = append(keys, s.key)
+	}
+	return keys
+}()
+
+// isCtxHotkey reports whether r (in either case) adds to a context section.
+func isCtxHotkey(r rune) bool {
+	r = unicode.ToLower(r)
+	for _, k := range ctxKeys {
+		if k == r {
+			return true
+		}
+	}
+	return false
+}
+
+// ctxHotkeyHint lists the section hotkeys, e.g. "W note · K task · …",
+// labelled like the action buttons' keys.
+func ctxHotkeyHint() string {
+	var parts []string
+	for _, s := range ctxSections() {
+		parts = append(parts, keyLabel(s.key)+" "+s.noun)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// ctxHotkey is a context hotkey r typed while an action grid or the
+// graph's action bar has the keyboard; key is whose actions those are
+// ("" for none, e.g. a folder). It reports whether r was one.
+//
+// The caller closes its dialog first. With the component page shown (the
+// drawer is hidden behind it) the page's own add box gets the cursor, if
+// it shows key; otherwise the drawer switches to key's context (keeping
+// what it shows when key is ""), pops out if closed, and its add box for
+// r's section gets the cursor.
+func (u *ui) ctxHotkey(key string, r rune) bool {
+	if !isCtxHotkey(r) {
+		return false
+	}
+	if u.info.visible() {
+		if key == "" || key == u.info.key() {
+			u.info.hotkey(r)
+		}
+		return true
+	}
+	if key != "" && u.board.hasContextOwner(key) {
+		u.ctx.show(key)
+	}
+	if !u.ctx.valid() {
+		return true // nothing to add to
+	}
+	u.setContextDrawer(true)
+	u.ctx.hotkey(r)
+	return true
 }
 
 func (u *ui) buildContextDrawer() *contextDrawer {
@@ -95,7 +160,7 @@ func (u *ui) buildContextDrawer() *contextDrawer {
 		s := s
 		s.list = container.NewVBox()
 		s.add = newDrawerEntry(d)
-		s.add.SetPlaceHolder(fmt.Sprintf("Add %s…  (%c)", s.noun, s.key))
+		s.add.SetPlaceHolder(fmt.Sprintf("Add %s…  (%s)", s.noun, keyLabel(s.key)))
 		s.add.OnSubmitted = func(text string) {
 			if d.addItem(s, text) {
 				s.add.SetText("")
@@ -137,7 +202,7 @@ func (u *ui) buildContextDrawer() *contextDrawer {
 	d.scroll = container.NewVScroll(d.acc)
 	d.body = d.scroll
 
-	keyHint := widget.NewLabel("n note · t task · a agent task · x research · r reminder · Esc to leave")
+	keyHint := widget.NewLabel(ctxHotkeyHint() + " · Esc to leave")
 	keyHint.Wrapping = fyne.TextWrapWord
 	keyHint.Importance = widget.LowImportance
 	d.keys = container.NewVBox(keyHint)
@@ -567,7 +632,7 @@ func (d *contextDrawer) scrollTo(o fyne.CanvasObject) {
 
 // drawerFocus fills the drawer behind its contents. Clicking an empty part
 // of the drawer focuses it; while focused it outlines the drawer and the
-// add hotkeys (n, t, a, x, r) work. Escape gives the keyboard back.
+// add hotkeys (ctxSections) work. Escape gives the keyboard back.
 type drawerFocus struct {
 	widget.BaseWidget
 	d       *contextDrawer

@@ -20,7 +20,7 @@ func (u *ui) componentActions(c *Component) {
 	if strings.TrimSpace(title) == "" {
 		title = "Component"
 	}
-	u.showActionGrid(title, NewPathLabel(tildePath(c.Path)), actions, nil)
+	u.showActionGrid(title, "c:"+c.ID, NewPathLabel(tildePath(c.Path)), actions, nil)
 }
 
 // componentKeyActions lists what can be done with c, each with its key. The

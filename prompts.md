@@ -150,13 +150,13 @@ it can be moved by the mouse to a coordinate and it should always be at that coo
 in the graph mode double clicking a project shows just that project so double clicking on empty sapce should show all
 projects again
 
-# task 29
+# --task 29--
 
-from task 20, opening the graph node action menu has a bit of a delay on it. wouldbe better if it was faster. it would also look
+--from task 20, opening the graph node action menu has a bit of a delay on it. wouldbe better if it was faster. it would also look
 better if the buttons would be in a 2 rows of 3 or 2 rows of 4 grid and look like they are hovering, so no/transparent background 
 on the element they are in, while having spacing. the buttons should have a left and right sections. The left section is small. 
 And it has a single character, which is the hotkey in it - It should be a lighter shade of grey and have a darker text colour. 
-The right hand side of the button should show the normal button text and icon, as it does currently. 
+The right hand side of the button should show the normal button text and icon, as it does currently.--
 
 # task 30
 

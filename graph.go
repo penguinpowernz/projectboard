@@ -260,40 +260,98 @@ func (g *GraphView) setSelection(n *gnode) {
 	g.selRing.Show()
 }
 
-// actionBar builds the floating row of buttons for actions, each preceded
-// by its key in small muted text, and the key -> action map. Using an
-// action deselects the node first, so the bar never outlives what it was
-// for (e.g. a removed component).
+// actionBar builds the floating grid of buttons for actions (rows of 3, or
+// of 4 when there are more than 6) and the key -> action map. The grid has
+// no background of its own, so the buttons, each with a drop shadow, look
+// like they hover over the graph. Each button has a small light key cell on
+// its left showing the letter that presses it. Using an action deselects the
+// node first, so the bar never outlives what it was for (e.g. a removed
+// component).
 func (g *GraphView) actionBar(actions []keyAction) (fyne.CanvasObject, map[rune]func()) {
 	keys := map[rune]func(){}
-	row := container.NewHBox()
-	muted := theme.Color(theme.ColorNamePlaceHolder) // readable on the bar, still quieter than the labels
+	cells := make([]fyne.CanvasObject, 0, len(actions))
 	for _, a := range actions {
 		run := a.run
 		press := func() {
 			g.Select(nil)
 			run()
 		}
-		label := a.short
-		if label == "" {
-			label = a.label
-		}
-		b := widget.NewButtonWithIcon(label, a.icon, press)
-		if a.disabled {
-			b.Disable()
-		} else {
+		if !a.disabled {
 			keys[unicode.ToLower(a.key)] = press
 		}
-		letter := canvas.NewText(string(unicode.ToUpper(a.key)), muted)
-		letter.TextSize = theme.CaptionTextSize()
-		letter.TextStyle = fyne.TextStyle{Monospace: true}
-		row.Add(container.NewHBox(container.NewCenter(letter), b))
+		cells = append(cells, container.NewPadded(keyButton(a, press)))
 	}
-	bg := canvas.NewRectangle(theme.Color(theme.ColorNameOverlayBackground))
-	bg.CornerRadius = 8
-	bg.StrokeColor = theme.Color(theme.ColorNameSeparator)
-	bg.StrokeWidth = 1
-	return container.NewStack(bg, container.NewPadded(row)), keys
+	cols := 3
+	if len(cells) > 6 {
+		cols = 4
+	}
+	cols = max(1, min(cols, len(cells)))
+	return container.NewGridWithColumns(cols, cells...), keys
+}
+
+var (
+	keyCellColor    = color.NRGBA{0xd6, 0xd6, 0xd6, 0xff} // light grey key cell
+	keyTextColor    = color.NRGBA{0x2a, 0x2a, 0x2a, 0xff} // dark letter on it
+	keyTextDimColor = color.NRGBA{0x8a, 0x8a, 0x8a, 0xff} // letter of a disabled action
+	barShadowColor  = color.NRGBA{0, 0, 0, 0x70}
+)
+
+// keyButton is one action in the graph's action bar: a small key cell with
+// the action's letter on the left, and a flat button with the action's icon
+// and label on the right, over a rounded, shadowed background.
+func keyButton(a keyAction, press func()) fyne.CanvasObject {
+	label := a.short
+	if label == "" {
+		label = a.label
+	}
+	b := widget.NewButtonWithIcon(label, a.icon, press)
+	b.Importance = widget.LowImportance // the background below is the button's
+	b.Alignment = widget.ButtonAlignLeading
+	if a.disabled {
+		b.Disable()
+	}
+
+	radius := theme.InputRadiusSize()
+	bg := canvas.NewRectangle(theme.Color(theme.ColorNameButton))
+	bg.CornerRadius = radius
+	bg.Shadow = canvas.Shadow{
+		Color:      barShadowColor,
+		BlurRadius: 6,
+		Offset:     fyne.NewPos(0, 2),
+		Variant:    canvas.DropShadow,
+	}
+
+	letterCol := keyTextColor
+	if a.disabled {
+		letterCol = keyTextDimColor
+	}
+	letter := canvas.NewText(string(unicode.ToUpper(a.key)), letterCol)
+	letter.TextStyle = fyne.TextStyle{Monospace: true, Bold: true}
+	letter.TextSize = theme.TextSize()
+	cell := canvas.NewRectangle(keyCellColor)
+	cell.TopLeftCornerRadius, cell.BottomLeftCornerRadius = radius, radius
+	cell.SetMinSize(fyne.NewSize(letter.MinSize().Width+3*theme.Padding(), 0))
+	key := container.NewStack(cell, container.NewCenter(letter))
+
+	row := container.New(keyButtonLayout{}, key, b)
+	return container.NewStack(bg, row)
+}
+
+// keyButtonLayout puts objects[0] (the key cell) at its minimum width on the
+// left and stretches objects[1] (the button) over the rest, with no gap.
+type keyButtonLayout struct{}
+
+func (keyButtonLayout) Layout(objs []fyne.CanvasObject, size fyne.Size) {
+	kw := objs[0].MinSize().Width
+	objs[0].Move(fyne.NewPos(0, 0))
+	objs[0].Resize(fyne.NewSize(kw, size.Height))
+	objs[1].Move(fyne.NewPos(kw, 0))
+	objs[1].Resize(fyne.NewSize(max(0, size.Width-kw), size.Height))
+}
+
+func (keyButtonLayout) MinSize(objs []fyne.CanvasObject) fyne.Size {
+	k, b := objs[0].MinSize(), objs[1].MinSize()
+	return fyne.NewSize(k.Width+b.Width, max(k.Height, b.Height))
 }
 
 // --- keyboard, for the selection's action bar
@@ -649,6 +707,7 @@ type nodeWidget struct {
 	g      *GraphView
 	n      *gnode
 	circle *canvas.Circle
+	moved  bool // dragged since the last mouse-down: not a click
 }
 
 func newNodeWidget(g *GraphView, n *gnode, c *canvas.Circle) *nodeWidget {
@@ -663,6 +722,7 @@ func (w *nodeWidget) CreateRenderer() fyne.WidgetRenderer {
 
 func (w *nodeWidget) Dragged(ev *fyne.DragEvent) {
 	w.n.dragging = true
+	w.moved = true
 	w.g.follow = nil // stop re-centring while a node is moved
 	w.n.x += ev.Dragged.DX / w.g.scale
 	w.n.y += ev.Dragged.DY / w.g.scale
@@ -679,8 +739,31 @@ func (w *nodeWidget) DragEnd() {
 	w.g.Wake()
 }
 
-// A single click selects the node, showing its action bar.
-func (w *nodeWidget) Tapped(*fyne.PointEvent) { w.g.Select(w.n) }
+// A single click selects the node, showing its action bar. It's done on
+// mouse release rather than in Tapped: because the node is also
+// DoubleTappable, Fyne holds Tapped back for the double-tap delay (~300ms)
+// to see whether a second click follows, which made the bar feel slow. A
+// double-click still works: the first click selects, and DoubleTapped
+// deselects before doing its thing.
+func (w *nodeWidget) MouseDown(*desktop.MouseEvent) { w.moved = false }
+
+func (w *nodeWidget) MouseUp(ev *desktop.MouseEvent) {
+	if ev.Button != desktop.MouseButtonPrimary || w.moved {
+		return
+	}
+	if w.g.sel != w.n {
+		w.g.Select(w.n)
+	}
+}
+
+// Tapped arrives after the double-tap delay; the node was already selected
+// on release, so just make sure the graph still has the keyboard for the
+// bar's keys.
+func (w *nodeWidget) Tapped(*fyne.PointEvent) {
+	if w.g.sel == w.n && w.g.Visible() {
+		w.g.u.win.Canvas().Focus(w.g)
+	}
+}
 
 // Double-click: component opens its actions modal; project filters the
 // board to it.

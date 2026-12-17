@@ -118,6 +118,8 @@ func newUI(a fyne.App, b *Board) *ui {
 		func(fyne.Shortcut) { u.projectSwitcher() })
 	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyBackslash, Modifier: fyne.KeyModifierShortcutDefault},
 		func(fyne.Shortcut) { u.toggleSidebar() })
+	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeySpace, Modifier: fyne.KeyModifierShortcutDefault},
+		func(fyne.Shortcut) { u.graphNodeSwitcher() }) // graphfind.go
 	u.setView(a.Preferences().StringWithFallback("view", viewCards))
 	u.refresh()
 	return u

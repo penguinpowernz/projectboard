@@ -126,10 +126,10 @@ notes, tasks, agent tasks, research tasks, reminders and a "wiki page" that is a
 if you are on the project page it shows it for the project. until you click on a card then ti shows the one for the card. 
 when a node is clicked once or selected the right sidebar could change to be context for that node and pop out.
 
-# task 26
+# --task 26--
 
-on the graph view pushing ctrl+space should open a modal with a text field that filters thru the nodes and pushing enter
-selectss and centers it
+--on the graph view pushing ctrl+space should open a modal with a text field that filters thru the nodes and pushing enter
+selectss and centers it--
 
 # --task 26a--
 

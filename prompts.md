@@ -116,8 +116,8 @@ would create a new project with that name. and pushing enter should create a pro
 --the terminal should not use zellij, it should insted spawn tmux but it should name the tmux session with a unique ID
 and then it will always use that ID so as long as we dont reboot the tmux session is persisent.--
 
-# task 24
-the compoentents should be show on the left sidebar in alphabetical oredr and correct heirarcy.
+# --task 24--
+--the compoentents should be show on the left sidebar in alphabetical oredr and correct heirarcy.--
 
 # task 25
 
@@ -187,3 +187,9 @@ can be viwed by the user and optinally copied to be pasted into the agent chat.
 
 When you are in a component, or have a component selected, you can filter/choose various different views like tasks, agent tasks,
 reminders, notes, reminders and research tasks. for now just show a placeholder modal when these are selected.
+
+# task 36
+
+after creating a new project from he graph page it should pop up on the graph as a new node instaed of
+taking you to the project page.
+

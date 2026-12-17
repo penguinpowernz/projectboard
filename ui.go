@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 
@@ -44,11 +45,12 @@ type ui struct {
 
 	filter string // filterAll, filterUnassigned or a project ID
 
-	grid    *ReorderGrid // component cards; drag to reorder
-	empty   *fyne.Container
-	sidebar *widget.List
-	side    fyne.CanvasObject // sidebar pane; Ctrl+\ hides/shows it
-	split   *container.Split
+	grid     *ReorderGrid // component cards; drag to reorder
+	empty    *fyne.Container
+	sidebar  *widget.List
+	sideRows []sideRow         // what the sidebar shows, row by row
+	side     fyne.CanvasObject // sidebar pane; Ctrl+\ hides/shows it
+	split    *container.Split
 
 	view      string // viewCards or viewGraph
 	cardsPane fyne.CanvasObject
@@ -196,26 +198,100 @@ func (u *ui) toggleSidebar() {
 	u.split.Refresh()
 }
 
-// sidebarIndent is how far each level of sub-project is indented.
+// sidebarIndent is how far each level of the sidebar tree is indented.
 const sidebarIndent = 16
 
-// Sidebar rows: 0 = All, 1 = Unassigned, then one row per project in tree
-// order (board.ProjectTree), sub-projects indented under their parent.
+// sideRow is one row of the sidebar.
+type sideRow struct {
+	kind  int        // sideAll, sideUnassigned, sideProject or sideComponent
+	proj  *Project   // sideProject
+	comp  *Component // sideComponent
+	depth int
+}
+
+const (
+	sideAll = iota
+	sideUnassigned
+	sideProject
+	sideComponent
+)
+
+// buildSideRows lays the sidebar out as a tree: "All components", then
+// "Unassigned" with the unassigned components under it, then the projects
+// in tree order (board.ProjectTree), each followed by its sub-projects and
+// then its own components. Components are sorted alphabetically within
+// their project.
+func (u *ui) buildSideRows() {
+	rows := []sideRow{{kind: sideAll}, {kind: sideUnassigned}}
+	comps := func(projectID string, depth int) {
+		for _, c := range u.sortedComponents(projectID) {
+			rows = append(rows, sideRow{kind: sideComponent, comp: c, depth: depth})
+		}
+	}
+	comps("", 1)
+	// ProjectTree is depth-first, so a project's subtree ends at the next
+	// project no deeper than it: emit its components there.
+	var open []TreeProject
+	closeTo := func(depth int) {
+		for len(open) > 0 && open[len(open)-1].Depth >= depth {
+			t := open[len(open)-1]
+			open = open[:len(open)-1]
+			comps(t.ID, t.Depth+1)
+		}
+	}
+	for _, t := range u.board.ProjectTree() {
+		closeTo(t.Depth)
+		rows = append(rows, sideRow{kind: sideProject, proj: t.Project, depth: t.Depth})
+		open = append(open, t)
+	}
+	closeTo(0)
+	u.sideRows = rows
+}
+
+// sortedComponents returns the components directly in projectID ("" for
+// unassigned) sorted by name, case-insensitively, then by path.
+func (u *ui) sortedComponents(projectID string) []*Component {
+	var out []*Component
+	for _, c := range u.board.Components {
+		if c.ProjectID == projectID {
+			out = append(out, c)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := strings.ToLower(componentTitle(out[i])), strings.ToLower(componentTitle(out[j]))
+		if a != b {
+			return a < b
+		}
+		return out[i].Path < out[j].Path
+	})
+	return out
+}
+
+// componentTitle is a component's name, or its path if it has none.
+func componentTitle(c *Component) string {
+	if strings.TrimSpace(c.Name) != "" {
+		return c.Name
+	}
+	return tildePath(c.Path)
+}
+
 func (u *ui) buildSidebar() *widget.List {
+	u.buildSideRows()
 	l := widget.NewList(
-		func() int { return 2 + len(u.board.Projects) },
+		func() int { return len(u.sideRows) },
 		func() fyne.CanvasObject {
 			indent := canvas.NewRectangle(color.Transparent)
 			sw := canvas.NewRectangle(color.Transparent)
 			sw.CornerRadius = 4
 			sw.SetMinSize(fyne.NewSize(14, 14))
+			icon := widget.NewIcon(theme.FolderIcon())
 			lbl := widget.NewLabel("")
 			lbl.Truncation = fyne.TextTruncateEllipsis
 			edit := widget.NewButtonWithIcon("", theme.DocumentCreateIcon(), nil)
 			edit.Importance = widget.LowImportance
 			del := widget.NewButtonWithIcon("", theme.DeleteIcon(), nil)
 			del.Importance = widget.LowImportance
-			left := container.NewHBox(indent, container.NewCenter(sw))
+			left := container.NewHBox(indent, container.NewCenter(sw), icon)
 			return container.NewBorder(nil, nil, left, container.NewHBox(edit, del), lbl)
 		},
 		func(id widget.ListItemID, o fyne.CanvasObject) {
@@ -223,60 +299,96 @@ func (u *ui) buildSidebar() *widget.List {
 			lbl := row.Objects[0].(*widget.Label)
 			left := row.Objects[1].(*fyne.Container)
 			indent := left.Objects[0].(*canvas.Rectangle)
-			sw := left.Objects[1].(*fyne.Container).Objects[0].(*canvas.Rectangle)
-			depth := 0
+			swBox := left.Objects[1].(*fyne.Container)
+			sw := swBox.Objects[0].(*canvas.Rectangle)
+			icon := left.Objects[2].(*widget.Icon)
 			btns := row.Objects[2].(*fyne.Container)
 			edit, del := btns.Objects[0].(*widget.Button), btns.Objects[1].(*widget.Button)
+			if id < 0 || id >= len(u.sideRows) {
+				return
+			}
+			r := u.sideRows[id]
 
-			switch id {
-			case 0:
+			swBox.Show()
+			icon.Hide()
+			lbl.TextStyle = fyne.TextStyle{}
+			switch r.kind {
+			case sideAll:
 				lbl.SetText(fmt.Sprintf("All components (%d)", len(u.board.Components)))
 				sw.FillColor = color.Transparent
 				btns.Hide()
-			case 1:
+			case sideUnassigned:
 				lbl.SetText(fmt.Sprintf("Unassigned (%d)", u.countIn("")))
 				sw.FillColor = color.Transparent
 				btns.Hide()
-			default:
-				tree := u.board.ProjectTree()
-				if id-2 >= len(tree) {
-					return
-				}
-				p := tree[id-2].Project
-				depth = tree[id-2].Depth
+			case sideProject:
+				p := r.proj
+				lbl.TextStyle = fyne.TextStyle{Bold: true}
 				lbl.SetText(fmt.Sprintf("%s (%d)", p.Name, u.countIn(p.ID)))
 				sw.FillColor = parseHex(p.Color)
 				btns.Show()
 				edit.OnTapped = func() { u.projectDialog(p) }
 				del.OnTapped = func() { u.deleteProject(p) }
+			case sideComponent:
+				c := r.comp
+				lbl.SetText(componentTitle(c))
+				swBox.Hide()
+				icon.Show()
+				btns.Show()
+				edit.OnTapped = func() { u.componentDialog(c) }
+				del.OnTapped = func() { u.deleteComponent(c) }
 			}
-			indent.SetMinSize(fyne.NewSize(float32(depth*sidebarIndent), 0))
-			if depth == 0 {
+			indent.SetMinSize(fyne.NewSize(float32(r.depth*sidebarIndent), 0))
+			if r.depth == 0 {
 				indent.Hide() // no HBox padding for top-level rows
 			} else {
 				indent.Show()
 			}
+			lbl.Refresh()
 			left.Refresh()
 			sw.Refresh()
 		},
 	)
 	l.OnSelected = func(id widget.ListItemID) {
-		switch id {
-		case 0:
+		if id < 0 || id >= len(u.sideRows) {
+			return
+		}
+		r := u.sideRows[id]
+		switch r.kind {
+		case sideAll:
 			u.filter = filterAll
-		case 1:
+		case sideUnassigned:
 			u.filter = filterUnassigned
-		default:
-			tree := u.board.ProjectTree()
-			if id-2 >= len(tree) {
-				return
+		case sideProject:
+			u.filter = r.proj.ID
+		case sideComponent:
+			// A component row acts like a button: show it in the graph, or
+			// open its actions, and keep the filter's row selected.
+			c := r.comp
+			u.selectFilterRow()
+			if u.view == viewGraph {
+				u.showInGraph(c)
+			} else {
+				u.componentActions(c)
 			}
-			u.filter = tree[id-2].ID
+			return
 		}
 		u.refreshGrid()
 	}
 	l.Select(0)
 	return l
+}
+
+// selectFilterRow selects the sidebar row of the current filter.
+func (u *ui) selectFilterRow() {
+	switch u.filter {
+	case filterAll:
+		u.sidebar.Select(0)
+	case filterUnassigned:
+		u.sidebar.Select(1)
+	default:
+		u.selectProject(u.filter)
+	}
 }
 
 func (u *ui) countIn(projectID string) int {
@@ -295,6 +407,7 @@ func (u *ui) refresh() {
 		u.filter = filterAll
 		u.sidebar.Select(0)
 	}
+	u.buildSideRows()
 	u.sidebar.Refresh()
 	// Rows follow the project tree, so adding, deleting or re-parenting a
 	// project can move the selected project to another row.
@@ -408,9 +521,9 @@ func (u *ui) setView(v string) {
 }
 
 func (u *ui) selectProject(id string) {
-	for i, p := range u.board.ProjectTree() {
-		if p.ID == id {
-			u.sidebar.Select(i + 2)
+	for i, r := range u.sideRows {
+		if r.kind == sideProject && r.proj.ID == id {
+			u.sidebar.Select(i)
 			return
 		}
 	}

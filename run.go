@@ -14,13 +14,21 @@ import (
 // its own process group so GUI apps outlive the board. onErr is called (from
 // a goroutine) if the command fails to start or exits non-zero.
 func runCommand(cmdline, path string, onErr func(error)) {
+	runCommandArgs(cmdline, path, nil, nil, onErr)
+}
+
+// runCommandArgs is runCommand with args as the shell's positional
+// parameters ("$1"…, "$@") and extra environment entries ("NAME=value").
+// Values passed this way are never parsed as shell code.
+func runCommandArgs(cmdline, path string, args, env []string, onErr func(error)) {
 	if strings.TrimSpace(cmdline) == "" {
 		onErr(fmt.Errorf("no command configured"))
 		return
 	}
 
-	cmd := exec.Command("sh", "-c", cmdline)
+	cmd := exec.Command("sh", append([]string{"-c", cmdline, "sh"}, args...)...)
 	cmd.Env = append(os.Environ(), "PWD="+path, "COMP_PATH="+path)
+	cmd.Env = append(cmd.Env, env...)
 	if st, err := os.Stat(path); err == nil && st.IsDir() {
 		cmd.Dir = path
 	}

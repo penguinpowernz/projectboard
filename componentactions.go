@@ -27,7 +27,9 @@ func (u *ui) componentActions(c *Component) {
 // actions modal and the graph's floating action bar both use it, so a key
 // does the same thing in each (the component page shows them all but p,
 // which opens that page). t opens the embedded terminal page and
-// Shift+T the configured OS terminal.
+// Shift+T the configured OS terminal. Shift+A picks one of c's agent tasks
+// to start the agent on (agent.go); it is Shift because plain a adds an
+// agent task in the context drawer (ctxSections).
 func (u *ui) componentKeyActions(c *Component) []keyAction {
 	cmd := func(key rune, label, short string, icon fyne.Resource, cmdline string) keyAction {
 		return keyAction{
@@ -44,6 +46,7 @@ func (u *ui) componentKeyActions(c *Component) []keyAction {
 		{key: 'p', label: "Open component page", short: "Page", icon: theme.InfoIcon(), run: func() { u.showInfoPage(c) }},
 		{key: 't', label: "Open embedded terminal", short: "Terminal", icon: theme.ComputerIcon(), run: func() { u.showComponentPage(c) }},
 		cmd('T', "Open OS terminal", "OS terminal", theme.ComputerIcon(), u.board.TerminalCmd(c)),
+		{key: 'A', label: "Start agent on a task…", short: "Agent", icon: theme.ListIcon(), run: func() { u.agentTaskPicker(c) }},
 		cmd('f', "Open folder", "Folder", theme.FolderOpenIcon(), u.board.FilesCmd(c)),
 		cmd('o', openInLabel(u.board.CustomLabel(c)), custom, theme.MediaPlayIcon(), u.board.CustomCmd(c)),
 		{key: 'e', label: "Edit…", short: "Edit", icon: theme.DocumentCreateIcon(), run: func() { u.componentDialog(c) }},

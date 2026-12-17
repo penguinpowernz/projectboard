@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 // Project groups components together and gives them a shared colour.
@@ -46,7 +47,27 @@ type Settings struct {
 	// GraphAbsolute turns off the graph's physics: nodes stay exactly where
 	// they were put, at the positions kept in Board.GraphPos.
 	GraphAbsolute bool `json:"graph_absolute,omitempty"`
+
+	// AgentCmd is the coding agent an agent task is handed to (agent.go),
+	// split into words on spaces, e.g. "claude" or "claude --model opus".
+	// The task's text is added as one more argument. Empty means "claude".
+	AgentCmd string `json:"agent_cmd,omitempty"`
+
+	// AgentInOSTerminal starts agents in an OS terminal, through
+	// AgentTerminalCmd, rather than in a tab of the embedded terminal page.
+	AgentInOSTerminal bool `json:"agent_in_os_terminal,omitempty"`
+
+	// AgentTerminalCmd opens an OS terminal running the agent. It runs with
+	// sh -c in the component's folder, with the agent's argv as the
+	// positional parameters ("$@"). Empty means defaultAgentTerminalCmd.
+	AgentTerminalCmd string `json:"agent_terminal_cmd,omitempty"`
 }
+
+// Defaults for the agent settings, used when they are left empty.
+const (
+	defaultAgentCmd         = "claude"
+	defaultAgentTerminalCmd = `x-terminal-emulator -e "$@"`
+)
 
 // GraphPoint is a node's position on the graph, in world units.
 type GraphPoint struct {
@@ -436,4 +457,32 @@ func (b *Board) CustomLabel(c *Component) string {
 		return b.Settings.CustomLabel
 	}
 	return "Custom"
+}
+
+// AgentArgv is the command line that starts the configured agent on a task:
+// the agent command's words, then the task text as a single argument. A
+// text starting with "-" comes after "--", so the agent can't take it for
+// an option. It gives nil for a blank task.
+func (b *Board) AgentArgv(task string) []string {
+	task = strings.TrimSpace(task)
+	if task == "" {
+		return nil
+	}
+	argv := strings.Fields(b.Settings.AgentCmd)
+	if len(argv) == 0 {
+		argv = []string{defaultAgentCmd}
+	}
+	if strings.HasPrefix(task, "-") {
+		argv = append(argv, "--")
+	}
+	return append(argv, task)
+}
+
+// AgentTerminalCmd is the command line that opens an OS terminal running
+// an agent, falling back to the default.
+func (b *Board) AgentTerminalCmd() string {
+	if cmd := strings.TrimSpace(b.Settings.AgentTerminalCmd); cmd != "" {
+		return cmd
+	}
+	return defaultAgentTerminalCmd
 }

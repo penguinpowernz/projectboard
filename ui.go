@@ -687,15 +687,19 @@ func (u *ui) run(cmdline string, c *Component) { u.runIn(cmdline, c.Path) }
 
 // runIn runs cmdline in the given folder, showing any failure.
 func (u *ui) runIn(cmdline, path string) {
-	runCommand(cmdline, path, func(err error) {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-				return // killed by a signal (e.g. window closed) – not interesting
-			}
+	runCommand(cmdline, path, u.commandErr)
+}
+
+// commandErr shows why a command run by runCommand failed, unless it was
+// killed by a signal.
+func (u *ui) commandErr(err error) {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			return // killed by a signal (e.g. window closed) – not interesting
 		}
-		fyne.Do(func() { showErr(err, u.win) })
-	})
+	}
+	fyne.Do(func() { showErr(err, u.win) })
 }
 
 // --------------------------------------------------------------- dialogs
@@ -1094,6 +1098,12 @@ func (u *ui) projectDialogIn(p *Project, parentID string) {
 	u.win.Canvas().Focus(nameE)
 }
 
+// agentWhereOptions are the choices for Settings.AgentInOSTerminal.
+var agentWhereOptions = []string{
+	"A new tab of the component's terminal page",
+	"An OS terminal (agent terminal command)",
+}
+
 // graphLayoutOptions are the choices for Settings.GraphAbsolute.
 var graphLayoutOptions = []string{
 	"Automatic: nodes arrange themselves",
@@ -1110,6 +1120,17 @@ func (u *ui) settingsDialog() {
 	labelE.SetText(s.CustomLabel)
 	customE := newEscEntry()
 	customE.SetText(s.CustomCmd)
+	agentE := newEscEntry()
+	agentE.SetText(s.AgentCmd)
+	agentE.SetPlaceHolder(defaultAgentCmd)
+	agentTermE := newEscEntry()
+	agentTermE.SetText(s.AgentTerminalCmd)
+	agentTermE.SetPlaceHolder(defaultAgentTerminalCmd)
+	agentWhere := newEscSelect(agentWhereOptions)
+	agentWhere.SetSelectedIndex(0)
+	if s.AgentInOSTerminal {
+		agentWhere.SetSelectedIndex(1)
+	}
 	// Text size: applied live while sliding, saved on Save, undone on Cancel.
 	origZoom := textZoom(u.app)
 	zoom := origZoom
@@ -1148,7 +1169,7 @@ func (u *ui) settingsDialog() {
 		colourSel.SetSelectedIndex(1)
 	}
 
-	help := widget.NewLabel("Defaults used by every component that doesn't override them.\nRun with sh -c in the component directory; $COMP_PATH and $PWD are set to its path.\nFile: " + u.board.path)
+	help := widget.NewLabel("Defaults used by every component that doesn't override them.\nRun with sh -c in the component directory; $COMP_PATH and $PWD are set to its path.\nAgents (⇧A in a component's actions) run the agent command with the agent task's text as its last argument; the agent terminal command gets that command line as \"$@\" (and the text as $AGENT_TASK).\nFile: " + u.board.path)
 	help.Importance = widget.LowImportance
 	help.Wrapping = fyne.TextWrapWord
 
@@ -1160,6 +1181,9 @@ func (u *ui) settingsDialog() {
 		widget.NewFormItem("Terminal command", termE),
 		widget.NewFormItem("Custom label", labelE),
 		widget.NewFormItem("Custom command", customE),
+		widget.NewFormItem("Agent command", agentE),
+		widget.NewFormItem("Start agents in", agentWhere),
+		widget.NewFormItem("Agent terminal command", agentTermE),
 		widget.NewFormItem("", help),
 	}, func(confirm bool) {
 		if !confirm {
@@ -1179,6 +1203,9 @@ func (u *ui) settingsDialog() {
 		s.TerminalCmd = strings.TrimSpace(termE.Text)
 		s.CustomLabel = strings.TrimSpace(labelE.Text)
 		s.CustomCmd = strings.TrimSpace(customE.Text)
+		s.AgentCmd = strings.TrimSpace(agentE.Text)
+		s.AgentTerminalCmd = strings.TrimSpace(agentTermE.Text)
+		s.AgentInOSTerminal = agentWhere.SelectedIndex() == 1
 		if abs := graphSel.SelectedIndex() == 1; abs != s.GraphAbsolute {
 			s.GraphAbsolute = abs
 			u.graph.SetAbsolute(abs)

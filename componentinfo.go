@@ -348,8 +348,17 @@ func (p *infoPage) toggleLock() {
 // typedRune presses the action whose key is r, if the actions are
 // unlocked and no dialog is open. The context hotkeys (ctxSections) put
 // the cursor in a section's add box, locked or not: they only move focus.
+// A Shift+letter action takes its key from the context hotkey.
 func (p *infoPage) typedRune(r rune) {
 	if !p.visible() || modals.top() != nil {
+		return
+	}
+	// A Shift+letter action (e.g. ⇧A, start agent) wins over the context
+	// hotkey for the same letter (a, add an agent task).
+	if f, ok := p.keys[r]; ok && unicode.IsUpper(r) {
+		if p.unlocked && f != nil {
+			f()
+		}
 		return
 	}
 	if p.hotkey(r) || !p.unlocked {

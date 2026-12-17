@@ -248,13 +248,13 @@ the theme is too bright. add 3 some themes incluing one that makse the backgroun
 black, including some elements (i don't know if they just use transparent to show the bg
 throught it right now or not but that is prerfeable to making every element balck).
 
-# task 46
+# --task 46--
 
-on the modal the a button (a or SHIFT+A if it is not yet taken) should open a list of agent tasks in a modal
+--on the modal the a button (a or SHIFT+A if it is not yet taken) should open a list of agent tasks in a modal
 and from here you can filter and select a task with the arrow keys pushing enter will start
 the configured agent (as per settings - eg.g claude-code)  and give it the WD and the text of
 the agent task. this will be spawned in a tmux session in componetns terminal page on a new tab.
-(or the user can configure in the settings to open it in a OS terminal)
+(or the user can configure in the settings to open it in a OS terminal)--
 
 # task 47
 

@@ -25,23 +25,33 @@ func TestInfoPageLock(t *testing.T) {
 		t.Fatal("page not shown over the board")
 	}
 
-	u.info.typedRune('c') // copy path, while locked
-	if got := a.Clipboard().Content(); got == c.Path {
+	// Copy path isn't among the page's actions: the button by the path
+	// copies it (task 63).
+	if _, ok := u.info.keys['c']; ok {
+		t.Fatal("copy path is still an action on the page")
+	}
+	u.info.copyPath()
+	if got := a.Clipboard().Content(); got != c.Path {
+		t.Fatalf("clipboard %q after copy, want %q", got, c.Path)
+	}
+
+	u.info.typedRune('e') // edit, while locked
+	if modals.top() != nil {
 		t.Fatal("action ran while locked")
 	}
 	u.info.toggleLock()
-	u.info.typedRune('c')
-	if got := a.Clipboard().Content(); got != c.Path {
-		t.Fatalf("clipboard %q after unlocked c, want %q", got, c.Path)
+	u.info.typedRune('e')
+	if modals.top() == nil {
+		t.Fatal("unlocked e opened no dialog")
 	}
 
 	// Running an action locks the page again (task 48).
 	if u.info.unlocked {
 		t.Fatal("still unlocked after running an action")
 	}
-	a.Clipboard().SetContent("")
-	u.info.typedRune('c')
-	if got := a.Clipboard().Content(); got != "" {
+	u.info.typedKey(&fyne.KeyEvent{Name: fyne.KeyEscape})
+	u.info.typedRune('e')
+	if modals.top() != nil {
 		t.Fatal("second action ran without unlocking again")
 	}
 
@@ -87,7 +97,17 @@ func TestInfoPageLock(t *testing.T) {
 		t.Fatal("page unlocked on return")
 	}
 
-	if !u.info.addItem(u.info.sections[0], "do it") {
+	// The lists are stacked reminders first, then notes (task 64).
+	if got := u.info.sections[0].title + "," + u.info.sections[1].title; got != "Reminders,Notes" {
+		t.Fatalf("first sections %s, want Reminders,Notes", got)
+	}
+	var agent *ctxSection
+	for _, s := range u.info.sections {
+		if s.key == 'a' {
+			agent = s
+		}
+	}
+	if !u.info.addItem(agent, "do it") {
 		t.Fatal("adding an agent task failed")
 	}
 	if n := len(b.ContextFor("c:c1").AgentTasks); n != 1 {

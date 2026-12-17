@@ -16,10 +16,12 @@ import (
 )
 
 // The component info page takes over the whole window for one component:
-// its name in large letters with its full path and a copy button, the
-// graph's action buttons, its context's lists (agent tasks, tasks, notes,
-// research, reminders) as cards in a 3 by 2 grid with an overview in the
-// last cell, and its wiki page rendered as markdown below. It is opened by
+// its name in large letters with its full path and a copy button right
+// after it, the graph's action buttons (less Copy path, which the button
+// by the path does), the README.md from the component's folder rendered
+// across two columns with its context's lists (reminders, notes, tasks,
+// agent tasks, research) stacked as cards in the third, and its wiki page
+// rendered as markdown below. It is opened by
 // double-clicking a component card, or with p on a component's actions;
 // Esc or the Board button goes back.
 //
@@ -34,7 +36,7 @@ import (
 
 // infoSectionOrder is the order of the context's sections in the grid,
 // as indexes into ctxSections().
-var infoSectionOrder = []int{2, 1, 0, 3, 4} // agent tasks, tasks, notes, research, reminders
+var infoSectionOrder = []int{4, 0, 1, 2, 3} // reminders, notes, tasks, agent tasks, research
 
 type infoPage struct {
 	u      *ui
@@ -47,6 +49,9 @@ type infoPage struct {
 	path    *widget.Label
 	copyBtn *kbButton
 
+	readme     *widget.RichText
+	readmePath string // folder the README was read from, "" to reread
+
 	lockIcon *widget.Icon
 	lockNote *widget.Label
 	bar      *fyne.Container // holds the action grid
@@ -56,7 +61,6 @@ type infoPage struct {
 	sections []*ctxSection
 	heads    []*widget.Label
 	adds     []*pageEntry
-	summary  *widget.Label
 
 	wikiView  *widget.RichText
 	wikiTap   *doubleTapCard
@@ -81,7 +85,9 @@ func (u *ui) buildInfoPage() *infoPage {
 	p.path.Wrapping = fyne.TextWrapBreak
 	p.copyBtn = newIconButton("Copy", theme.ContentCopyIcon(), p.copyPath)
 	p.copyBtn.Importance = widget.LowImportance
-	pathRow := container.NewBorder(nil, nil, nil, container.NewVBox(p.copyBtn), p.path)
+	// The copy button sits right after the path (task 63); a path too long
+	// for the row wraps, with the button at its end.
+	pathRow := container.New(&trailingLayout{}, p.path, container.NewCenter(p.copyBtn))
 	head := container.NewVBox(container.NewHBox(back), p.title, pathRow)
 
 	p.lockIcon = widget.NewIcon(theme.WarningIcon())
@@ -90,9 +96,9 @@ func (u *ui) buildInfoPage() *infoPage {
 	lockRow := container.NewHBox(p.lockIcon, p.lockNote)
 	p.bar = container.NewStack()
 
-	// The context's lists, as cards.
+	// The context's lists, as cards stacked in the third column.
 	all := ctxSections()
-	cells := make([]fyne.CanvasObject, 0, 6)
+	cells := make([]fyne.CanvasObject, 0, len(infoSectionOrder))
 	for _, i := range infoSectionOrder {
 		s := all[i]
 		s.list = container.NewVBox()
@@ -105,17 +111,18 @@ func (u *ui) buildInfoPage() *infoPage {
 			}
 		}
 		scroll := container.NewVScroll(s.list)
-		scroll.SetMinSize(fyne.NewSize(0, 170*k))
+		scroll.SetMinSize(fyne.NewSize(0, 120*k))
 		p.sections = append(p.sections, s)
 		p.heads = append(p.heads, lbl)
 		p.adds = append(p.adds, add)
 		cells = append(cells, infoCard(container.NewBorder(lbl, add, nil, nil, scroll)))
 	}
-	p.summary = widget.NewLabel("")
-	p.summary.Wrapping = fyne.TextWrapWord
-	overview := widget.NewLabelWithStyle("Overview", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-	cells = append(cells, infoCard(container.NewBorder(overview, nil, nil, nil, p.summary)))
-	grid := container.NewGridWithColumns(3, cells...)
+	// The README from the component's folder, across the first two columns.
+	p.readme = widget.NewRichText()
+	p.readme.Wrapping = fyne.TextWrapWord
+	readmeHead := widget.NewLabelWithStyle("README.md", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	readme := infoCard(container.NewBorder(readmeHead, nil, nil, nil, p.readme))
+	grid := container.New(&twoThirdsLayout{}, readme, container.NewVBox(cells...))
 
 	// The wiki: rendered markdown, double-click to edit.
 	p.wikiView = widget.NewRichText()
@@ -176,6 +183,7 @@ func (u *ui) showInfoPage(c *Component) {
 	}
 	p.compID = c.ID
 	p.unlocked = false
+	p.readmePath = "" // read the README afresh each time the page opens
 	u.graph.Deselect()
 	u.graph.SetHints(false)
 	if cp := u.cpage; cp.pane.Visible() {
@@ -233,6 +241,9 @@ func (p *infoPage) refresh() {
 	p.title.Refresh()
 	p.path.SetText(c.Path)
 	p.buildBar(c)
+	if p.readmePath != c.Path {
+		p.loadReadme(c.Path)
+	}
 
 	ctx := p.u.board.ContextFor(p.key())
 	key := p.key()
@@ -248,7 +259,6 @@ func (p *infoPage) refresh() {
 		}
 		s.list.Refresh()
 	}
-	p.summary.SetText(p.summaryText(c, ctx))
 
 	wiki := ""
 	if ctx != nil {
@@ -259,50 +269,35 @@ func (p *infoPage) refresh() {
 	}
 }
 
-// summaryText is the overview card: the project, what is still open and
-// the size of the wiki.
-func (p *infoPage) summaryText(c *Component, ctx *Context) string {
-	var b strings.Builder
-	proj := "none"
-	if pr := p.u.board.Project(c.ProjectID); pr != nil {
-		proj = strings.Join(p.u.board.ProjectPath(pr), " › ")
-	}
-	fmt.Fprintf(&b, "Project: %s\n", proj)
-	open, all := 0, 0
-	words := 0
-	if ctx != nil {
-		for _, s := range p.sections {
-			for _, it := range *s.items(ctx) {
-				all++
-				if s.checkable && !it.Done {
-					open++
-				}
+// loadReadme reads the README in dir off the UI thread (the folder may be
+// on a slow disk) and shows it, unless the page has moved on meanwhile.
+func (p *infoPage) loadReadme(dir string) {
+	p.readmePath = dir
+	p.readme.ParseMarkdown("*Loading README…*")
+	go func() {
+		md, truncated, err := readReadme(dir)
+		fyne.Do(func() {
+			if p.readmePath != dir {
+				return
 			}
-		}
-		words = len(strings.Fields(ctx.Wiki))
-	}
-	fmt.Fprintf(&b, "Items: %d (%d still to do)\n", all, open)
-	if words == 0 {
-		b.WriteString("Wiki: empty\n")
-	} else {
-		fmt.Fprintf(&b, "Wiki: %d words\n", words)
-	}
-	b.WriteString("\nCtrl+T unlocks the actions for one use · Ctrl+R research tasks · Esc goes back\n")
-	b.WriteString(ctxHotkeyHint())
-	return b.String()
+			p.readme.Segments = readmeSegments(md, truncated, err)
+			p.readme.Refresh()
+		})
+	}()
 }
 
 // ------------------------------------------------------------- actions
 
 // buildBar lays out the component's actions like the graph's action bar:
 // dim and inert while locked, lit and pressable by their keys once
-// unlocked. The page's own "open component page" action is left out.
+// unlocked. The page's own "open component page" action is left out, as
+// is Copy path: the button next to the path copies it.
 func (p *infoPage) buildBar(c *Component) {
 	keys := map[rune]func(){}
 	var cells []fyne.CanvasObject
 	for _, a := range p.u.componentKeyActions(c) {
-		if a.key == 'p' {
-			continue
+		if a.key == 'p' || a.key == 'c' {
+			continue // this page, and Copy path (the button by the path)
 		}
 		run := a.run
 		press := func() {
@@ -329,7 +324,7 @@ func (p *infoPage) buildBar(c *Component) {
 		p.lockNote.SetText("Unlocked for one action · press a button's letter to use it · Ctrl+T or Esc to lock")
 	} else {
 		p.lockIcon.SetResource(theme.WarningIcon())
-		p.lockNote.SetText("Locked · press Ctrl+T to unlock the actions")
+		p.lockNote.SetText("Locked · Ctrl+T unlocks the actions for one use · Ctrl+R research tasks · Esc goes back · " + ctxHotkeyHint())
 	}
 }
 

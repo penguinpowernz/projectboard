@@ -125,15 +125,20 @@ the compoentents should be show on the left sidebar in alphabetical oredr and co
 
 # task 25
 
-there should be a right hand menu that is like the context bar. it shoudl be togglable with CTRL+/ and it should show
-notes, tasks, reminders and a markdown page. if you are on the project page it shows it for the project. until you click
-on a card then ti shows the one for the card. when a node is clicked once or selected the right sidebar could change to
-be context for that node and pop out.
+there should be a right hand pane/drawer that is like the context drawer. it shoudl be togglable with CTRL+/ and it should show
+notes, tasks, agent tasks, research tasks, reminders and a "wiki page" that is a freeform text box where i can enter markdown. (each is collapsibl)
+if you are on the project page it shows it for the project. until you click on a card then ti shows the one for the card. 
+when a node is clicked once or selected the right sidebar could change to be context for that node and pop out.
 
 # task 26
 
 on the graph view pushing ctrl+space should open a modal with a text field that filters thru the nodes and pushing enter
 selectss and centers it
+
+# --task 26a--
+
+--when in the graph view, pushing CTRL+P to select a component should select and cneter it in the grpah view instead of showing
+the modal as normal.--
 
 # --task 27--
 
@@ -145,3 +150,44 @@ it can be moved by the mouse to a coordinate and it should always be at that coo
 in the graph mode double clicking a project shows just that project so double clicking on empty sapce should show all
 projects again
 
+# task 29
+
+from task 20, opening the graph node action menu has a bit of a delay on it. wouldbe better if it was faster. it would also look
+better if the buttons would be in a 2 rows of 3 or 2 rows of 4 grid and look like they are hovering, so no/transparent background 
+on the element they are in, while having spacing. the buttons should have a left and right sections. The left section is small. 
+And it has a single character, which is the hotkey in it - It should be a lighter shade of grey and have a darker text colour. 
+The right hand side of the button should show the normal button text and icon, as it does currently. 
+
+# task 30
+
+when the right hnad context drawer/pane is selected you sould be able to push a hot key to add things, eg. n to add a note. r
+to add a reminder, t to add a task, x to add research, a to add agent task.
+
+# task 31
+
+allow drag and drop of folders from things like cosmic-files into the app. detect where it is dropped, if it is dropped onto
+a project node in the graph view, then it should be created and assigned to that project. if it is dropped onto empty space in
+the graph view then it should be created with no projcet assigned.
+
+# task 32
+
+in the graph view it when dragging a component node , the project nodes should have a halo activated around them, like a transparent
+circle around the project node that is the same colour as the project. if a component or project is dragged into this halo then it
+should be [re]assigned to that project. a project node that is dragged does not get the halo.
+
+# task 33
+
+there should be a statement of work (SoW) feature on components. this can be pasted in as json or created manually. it has a description
+multiple phases (each with a description), and each phase has tasks. the tasks can be marked as ignored by the user or moved to other
+phases with drag and drop.
+
+# task 34
+
+when a new statement of work entry form is opened, it should have a Button that provides a prompt for a AI model to turn a markdown
+document into a statement of work JSON payload that is compatible with this application (so the JSON schema is specfied there).  this
+can be viwed by the user and optinally copied to be pasted into the agent chat.
+
+# task 35
+
+When you are in a component, or have a component selected, you can filter/choose various different views like tasks, agent tasks,
+reminders, notes, reminders and research tasks. for now just show a placeholder modal when these are selected.

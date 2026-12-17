@@ -83,6 +83,7 @@ type GraphView struct {
 	selRing *canvas.Circle    // drawn around the selected node
 	bar     fyne.CanvasObject // floating action buttons for sel
 	barKeys map[rune]func()   // key -> action, for the bar
+	follow  *gnode            // kept centred while the layout settles
 
 	stop    chan struct{}
 	OnHover func(text string)
@@ -104,6 +105,7 @@ func (g *GraphView) Rebuild(projects []*Project, comps []*Component) {
 		g.saved[n.id] = [2]float32{n.x, n.y}
 	}
 	g.nodes, g.edges = nil, nil
+	g.follow = nil // its node is about to be replaced
 	byProject := map[string]*gnode{}
 
 	abs := g.absolute()
@@ -205,6 +207,31 @@ func (g *GraphView) Select(n *gnode) {
 		g.u.win.Canvas().Focus(g)
 	}
 	g.Refresh()
+}
+
+// FocusNode selects the node with the given id ("c:<component id>" or
+// "p:<project id>") and pans the view to centre it, keeping the current
+// zoom. While the layout is still moving the node stays centred until it
+// settles or the user pans or zooms. It reports false if no such node is
+// shown (e.g. the sidebar filter hides it).
+func (g *GraphView) FocusNode(id string) bool {
+	for _, n := range g.nodes {
+		if n.id != id {
+			continue
+		}
+		g.userView = true // don't let auto-fit pan away from it
+		g.follow = n
+		g.centreOn(n)
+		g.Select(n)
+		g.layoutObjects()
+		return true
+	}
+	return false
+}
+
+// centreOn pans so world point (n.x, n.y) is in the middle of the view.
+func (g *GraphView) centreOn(n *gnode) {
+	g.offset = fyne.NewPos(-n.x*g.scale, -n.y*g.scale)
 }
 
 // Deselect clears the selection, if any.
@@ -367,7 +394,7 @@ func (g *GraphView) Relayout() {
 		n.y = (rand.Float32() - 0.5) * 400
 		n.vx, n.vy = 0, 0
 	}
-	g.userView = false
+	g.userView, g.follow = false, nil
 	g.laying = g.absolute()
 	g.Wake()
 }
@@ -375,7 +402,7 @@ func (g *GraphView) Relayout() {
 // FitView zooms and pans so the whole graph is visible, and resumes
 // auto-fitting.
 func (g *GraphView) FitView() {
-	g.userView = false
+	g.userView, g.follow = false, nil
 	g.fit()
 	g.layoutObjects()
 }
@@ -412,7 +439,9 @@ func (g *GraphView) tick() {
 		return
 	}
 	g.step()
-	if !g.userView {
+	if g.follow != nil {
+		g.centreOn(g.follow)
+	} else if !g.userView {
 		g.fit()
 	}
 	g.layoutObjects()
@@ -574,6 +603,7 @@ func (g *GraphView) layoutSelection() {
 
 func (g *GraphView) Dragged(ev *fyne.DragEvent) {
 	g.userView = true
+	g.follow = nil
 	g.offset = g.offset.Add(ev.Dragged)
 	g.layoutObjects()
 }
@@ -582,6 +612,7 @@ func (g *GraphView) DragEnd() {}
 
 func (g *GraphView) Scrolled(ev *fyne.ScrollEvent) {
 	g.userView = true
+	g.follow = nil
 	factor := float32(math.Exp(float64(ev.Scrolled.DY) * 0.01))
 	ns := clamp(g.scale*factor, 0.1, 4)
 	// Keep the world point under the cursor fixed.
@@ -632,6 +663,7 @@ func (w *nodeWidget) CreateRenderer() fyne.WidgetRenderer {
 
 func (w *nodeWidget) Dragged(ev *fyne.DragEvent) {
 	w.n.dragging = true
+	w.g.follow = nil // stop re-centring while a node is moved
 	w.n.x += ev.Dragged.DX / w.g.scale
 	w.n.y += ev.Dragged.DY / w.g.scale
 	w.g.Wake()

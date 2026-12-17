@@ -284,7 +284,8 @@ func (u *ui) createProjectNamed(name string) {
 }
 
 // componentSwitcher (Ctrl+P) fuzzy-selects a component and opens its
-// actions modal (componentactions.go). Rows show the component's project,
+// actions modal (componentactions.go), or, on the graph view, selects its
+// node and centres the graph on it. Rows show the component's project,
 // and the filter matches the project path too, so "web api" can find the
 // "api" component of the "Website" project.
 func (u *ui) componentSwitcher() {
@@ -304,22 +305,49 @@ func (u *ui) componentSwitcher() {
 		}
 		items[i] = it
 	}
+	title, hint := "Open component", "↑/↓ to select · Enter for actions · Esc to close"
+	if u.view == viewGraph {
+		title, hint = "Find component", "↑/↓ to select · Enter to show it in the graph · Esc to close"
+	}
 	u.showSwitcher(switcher{
-		title:       "Open component",
+		title:       title,
 		placeholder: "type to filter components…",
 		empty:       "No components yet.",
-		hint:        "↑/↓ to select · Enter for actions · Esc to close",
+		hint:        hint,
 		items:       items,
 		choose: func(i int) {
 			c := comps[i]
 			for _, cur := range u.board.Components {
 				if cur == c { // not deleted meanwhile
-					u.componentActions(c)
+					if u.view == viewGraph {
+						u.showInGraph(c)
+					} else {
+						u.componentActions(c)
+					}
 					return
 				}
 			}
 		},
 	})
+}
+
+// showInGraph selects c's node on the graph view and centres it. If the
+// sidebar filter hides c, the filter switches to c's project (or to
+// Unassigned) first so its node is drawn.
+func (u *ui) showInGraph(c *Component) {
+	id := "c:" + c.ID
+	if u.graph.FocusNode(id) {
+		return
+	}
+	if u.board.Project(c.ProjectID) != nil {
+		u.filter = c.ProjectID
+		u.selectProject(c.ProjectID)
+	} else {
+		u.filter = filterUnassigned
+		u.sidebar.Select(1)
+	}
+	u.refreshGrid()
+	u.graph.FocusNode(id)
 }
 
 // viewSwitcher (Ctrl+Shift+P) fuzzy-selects one of the app's views and

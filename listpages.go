@@ -70,6 +70,7 @@ type itemsPage struct {
 	hide    *widget.Check
 	rows    *fyne.Container
 	empty   *widget.Label
+	cols    []float32 // column widths, see itemColumns
 }
 
 // itemRow is one item and whose it is, for an item page.
@@ -84,6 +85,19 @@ type itemRow struct {
 // (with its tick box and buttons), the project and the component.
 var itemColumns = []float32{0.56, 0.22, 0.22}
 
+// agentTaskColumns are the agent tasks page's column widths: the task's
+// text gets more room there, as the project column holds only the direct
+// parent project (task 71).
+var agentTaskColumns = []float32{0.7, 0.15, 0.15}
+
+// pageColumns are the column widths of item page view.
+func pageColumns(view string) []float32 {
+	if view == viewAgentTasks {
+		return agentTaskColumns
+	}
+	return itemColumns
+}
+
 func (u *ui) buildItemPages() map[string]*itemsPage {
 	pages := map[string]*itemsPage{}
 	for _, iv := range itemViews {
@@ -93,7 +107,7 @@ func (u *ui) buildItemPages() map[string]*itemsPage {
 				sec = s
 			}
 		}
-		p := &itemsPage{view: iv.view, section: sec}
+		p := &itemsPage{view: iv.view, section: sec, cols: pageColumns(iv.view)}
 		p.title = widget.NewLabelWithStyle(iv.title, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 		p.filter = widget.NewEntry()
 		p.filter.SetPlaceHolder("filter by text, project or component…")
@@ -109,7 +123,7 @@ func (u *ui) buildItemPages() map[string]*itemsPage {
 		bold := func(s string) fyne.CanvasObject {
 			return widget.NewLabelWithStyle(s, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 		}
-		cols := container.New(&columnsLayout{widths: itemColumns}, bold(sec.title), bold("Project"), bold("Component"))
+		cols := container.New(&columnsLayout{widths: p.cols}, bold(sec.title), bold("Project"), bold("Component"))
 		p.rows = container.NewVBox()
 		p.empty = widget.NewLabel("")
 		p.empty.Alignment = fyne.TextAlignCenter
@@ -240,17 +254,40 @@ func (u *ui) itemRowView(p *itemsPage, r itemRow) fyne.CanvasObject {
 	projName := "—"
 	if r.proj != nil {
 		col = parseHex(r.proj.Color)
-		projName = strings.Join(u.board.ProjectPath(r.proj), " › ")
+		if p.view == viewAgentTasks {
+			projName = r.proj.Name // only the direct parent (task 71)
+		} else {
+			projName = strings.Join(u.board.ProjectPath(r.proj), " › ")
+		}
 	}
 	compName := "(project)"
 	if r.comp != nil {
 		compName = componentTitle(r.comp)
 	}
-	row := container.New(&columnsLayout{widths: itemColumns}, item, colourChip(projName, col), colourChip(compName, col))
+	if p.view == viewAgentTasks && r.comp != nil {
+		item = container.NewBorder(nil, nil, u.agentPlayButton(r.comp, p.section, r.item), nil, item)
+	}
+	row := container.New(&columnsLayout{widths: p.cols}, item, colourChip(projName, col), colourChip(compName, col))
 	key := r.key
 	card := newDoubleTapCard(row, func() { u.openContextOwner(key) })
 	card.onPress = func() { u.showContext(key, false) }
 	return card
+}
+
+// agentPlayButton starts the configured agent on it in c's folder, as
+// Enter does in the agent task picker (task 71). A project's own agent
+// tasks have no folder to run in, so they get no button.
+func (u *ui) agentPlayButton(c *Component, sec *ctxSection, it *ContextItem) *kbButton {
+	compID := c.ID
+	b := newIconButton("", theme.MediaPlayIcon(), func() {
+		c := u.componentByID(compID)
+		if c == nil || !ctxHasItem(u.board.ContextFor("c:"+compID), sec, it) || strings.TrimSpace(it.Text) == "" {
+			return // removed meanwhile
+		}
+		u.startAgent(c, it.Text)
+	})
+	b.Importance = widget.LowImportance
+	return b
 }
 
 // itemsChanged saves the board after an item page changed an item and

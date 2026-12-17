@@ -390,3 +390,30 @@ the last time the terminal was active, with the newest ones at the top.--
 the program shoudl be able to be called from claude-code and codex hooks to
 indicate a job is done or needs help. this will help set a correct format
 or status on agent and research tasks sent to claude.
+
+# task 68
+
+each component shoudl have a research page to hold research about it.
+this could be PDFs or markdown files or any other file. it could take files
+dragged and dropped from a cosmic-files window. these will be linked the
+files not saved to projectboards data folder. the artifacts from research
+tasks should be linked here too so we can see what research tasks produced
+what artifacts. clicking on documents like PDFs will open with xdg-open but
+markdown files can be rendered inline and should be shown in a modal not as
+wide as the program but typical page width, with a scrollbar if needed.
+
+# task 69
+
+when the mouse is over a code block in a renderd markdown document the scroll
+wheel stops working altogther, i guess it is thinking it may need to scroll on
+the code block but finds no scroll needed there and then drops the event.
+
+# task 70
+
+the cards on the right column each need to be 1.5x as high
+
+# --task 71--
+
+--on the agent tasks table only the direct project parent need to be shown. the
+text of the task should be given a bit more space and there should be a play
+button that will send it to claude.--

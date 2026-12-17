@@ -151,6 +151,9 @@ func newUI(a fyne.App, b *Board) *ui {
 			u.terminalList() // running terminals (terminallist.go)
 		})
 	u.win.Canvas().AddShortcut(terminalListShortcut, func(fyne.Shortcut) { u.terminalList() })
+	// Ctrl+R: research tasks (research.go). Not added to terminals, which
+	// keep Ctrl+R for the shell's history search.
+	u.win.Canvas().AddShortcut(researchShortcut, func(fyne.Shortcut) { u.researchKey() })
 	u.installTerminalShortcuts() // terminal page tabs (componentpage.go)
 	u.setView(a.Preferences().StringWithFallback("view", viewCards))
 	u.refresh()

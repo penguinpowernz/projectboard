@@ -49,8 +49,14 @@ func agentTasks(ctx *Context) []*ContextItem {
 	if ctx == nil {
 		return nil
 	}
+	return openFirst(ctx.AgentTasks)
+}
+
+// openFirst lists items with text, open ones first, each group in the
+// drawer's order.
+func openFirst(items []*ContextItem) []*ContextItem {
 	var open, done []*ContextItem
-	for _, t := range ctx.AgentTasks {
+	for _, t := range items {
 		switch {
 		case t == nil || strings.TrimSpace(t.Text) == "":
 		case t.Done:
@@ -67,6 +73,11 @@ func agentTasks(ctx *Context) []*ContextItem {
 // through a shell string of our making: the embedded tab quotes every word
 // for tmux (shellJoin), and the OS terminal command gets them as "$@".
 func (u *ui) startAgent(c *Component, task string) {
+	u.startAgentTitled(c, agentName(u.board), task)
+}
+
+// startAgentTitled is startAgent with title for the terminal tab.
+func (u *ui) startAgentTitled(c *Component, title, task string) {
 	argv := u.board.AgentArgv(task)
 	if argv == nil {
 		showErr(errors.New("the agent task is empty"), u.win)
@@ -77,7 +88,7 @@ func (u *ui) startAgent(c *Component, task string) {
 			[]string{"AGENT_TASK=" + strings.TrimSpace(task)}, u.commandErr)
 		return
 	}
-	u.OpenTerminalTab(c, agentName(u.board), argv...)
+	u.OpenTerminalTab(c, title, argv...)
 }
 
 // agentName is the agent's program name for labels, e.g. "claude".

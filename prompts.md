@@ -327,14 +327,14 @@ we will add support for chatgpt and local models later.
 should be able to detach an embedded terminal and then spawn an OS terminal that attaches to
 that session.
 
-# task 59
+# --task 59--
 
-pushing CTRL+R should open a list of research tasks like we do for agent tasks. these are to be
+--pushing CTRL+R should open a list of research tasks like we do for agent tasks. these are to be
 provided to an agent with some surrounding context.  Pushing enter on these will give a pre-run
 dialog that has checkboxes that tell the agent to save the results to a dark mode PDF slideshow
 and/or a markdown document.  completing this dialog means the task is then passed to claude-code
 in an embedded terminal. the text provided to it should be "Do a research task. ${TEXT}. Provide
-the results in a markdown file and in a dark mode PDF slideshow."
+the results in a markdown file and in a dark mode PDF slideshow."--
 
 # task 60
 

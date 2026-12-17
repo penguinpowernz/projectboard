@@ -287,7 +287,7 @@ func (p *infoPage) summaryText(c *Component, ctx *Context) string {
 	} else {
 		fmt.Fprintf(&b, "Wiki: %d words\n", words)
 	}
-	b.WriteString("\nCtrl+T unlocks the actions for one use · Esc goes back\n")
+	b.WriteString("\nCtrl+T unlocks the actions for one use · Ctrl+R research tasks · Esc goes back\n")
 	b.WriteString(ctxHotkeyHint())
 	return b.String()
 }

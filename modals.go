@@ -28,6 +28,7 @@ type modal struct {
 	d      dialog.Dialog
 	onRune func(r rune) bool           // optional; true if the rune was used
 	onKey  func(k *fyne.KeyEvent) bool // optional; true if the key was used
+	ctxKey string                      // optional; whose actions an action grid shows ("c:<id>")
 }
 
 var modals modalStack
@@ -305,6 +306,9 @@ func (u *ui) showActionGrid(title, ctxKey string, header fyne.CanvasObject, acti
 		}
 		return true
 	})
+	if top := modals.top(); top != nil {
+		top.ctxKey = ctxKey // for Ctrl+R (research.go)
+	}
 }
 
 // setKey records press as what typing a's key does, or reserves the key

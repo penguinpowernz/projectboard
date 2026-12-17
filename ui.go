@@ -52,6 +52,9 @@ type ui struct {
 	side     fyne.CanvasObject // sidebar pane; Ctrl+\ hides/shows it
 	split    *container.Split
 
+	ctx      *contextDrawer   // right-hand context drawer; Ctrl+/ (contextdrawer.go)
+	ctxSplit *container.Split // main area | context drawer
+
 	view      string // viewCards or viewGraph
 	cardsPane fyne.CanvasObject
 	graphPane fyne.CanvasObject
@@ -118,6 +121,8 @@ func newUI(a fyne.App, b *Board) *ui {
 		func(fyne.Shortcut) { u.projectSwitcher() })
 	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyBackslash, Modifier: fyne.KeyModifierShortcutDefault},
 		func(fyne.Shortcut) { u.toggleSidebar() })
+	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeySlash, Modifier: fyne.KeyModifierShortcutDefault},
+		func(fyne.Shortcut) { u.toggleContextDrawer() })
 	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeySpace, Modifier: fyne.KeyModifierShortcutDefault},
 		func(fyne.Shortcut) { u.graphNodeSwitcher() }) // graphfind.go
 	u.setView(a.Preferences().StringWithFallback("view", viewCards))
@@ -181,7 +186,14 @@ func (u *ui) build() fyne.CanvasObject {
 	sideHeader := widget.NewLabelWithStyle("Projects", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	u.side = container.NewBorder(sideHeader, nil, nil, nil, u.sidebar)
 
-	u.split = container.NewHSplit(u.side, main)
+	u.ctx = u.buildContextDrawer()
+	u.ctxSplit = container.NewHSplit(main, u.ctx.pane)
+	u.ctxSplit.Offset = 0.72
+	if !u.app.Preferences().Bool(contextDrawerPref) {
+		u.ctx.pane.Hide()
+	}
+
+	u.split = container.NewHSplit(u.side, u.ctxSplit)
 	u.split.Offset = 0.2
 	u.root = container.NewBorder(container.NewPadded(top), nil, nil, nil, u.split)
 	u.cpage = u.buildComponentPage()
@@ -356,6 +368,7 @@ func (u *ui) buildSidebar() *widget.List {
 			return
 		}
 		r := u.sideRows[id]
+		prevFilter := u.filter
 		switch r.kind {
 		case sideAll:
 			u.filter = filterAll
@@ -368,12 +381,18 @@ func (u *ui) buildSidebar() *widget.List {
 			// open its actions, and keep the filter's row selected.
 			c := r.comp
 			u.selectFilterRow()
+			u.showContext("c:"+c.ID, false)
 			if u.view == viewGraph {
 				u.showInGraph(c)
 			} else {
 				u.componentActions(c)
 			}
 			return
+		}
+		// Picking a project shows its context; re-selecting the same row
+		// (e.g. on refresh) leaves a picked card's context alone.
+		if r.kind == sideProject && u.filter != prevFilter {
+			u.showContext("p:"+r.proj.ID, false)
 		}
 		u.refreshGrid()
 	}
@@ -417,6 +436,7 @@ func (u *ui) refresh() {
 		u.selectProject(u.filter)
 	}
 	u.refreshGrid()
+	u.ctx.refresh() // names may have changed, or the shown item gone
 }
 
 // visible returns the projects and components the current filter shows.
@@ -641,7 +661,9 @@ func (u *ui) card(c *Component) fyne.CanvasObject {
 	buttons := container.NewGridWithColumns(3, files, term, custom)
 
 	content := container.NewBorder(top, buttons, nil, nil, path)
-	return newDoubleTapCard(container.NewStack(bg, container.NewPadded(content)), func() { u.showComponentPage(c) })
+	card := newDoubleTapCard(container.NewStack(bg, container.NewPadded(content)), func() { u.showComponentPage(c) })
+	card.onPress = func() { u.showContext("c:"+c.ID, false) } // context drawer follows the clicked card
+	return card
 }
 
 func (u *ui) run(cmdline string, c *Component) { u.runIn(cmdline, c.Path) }

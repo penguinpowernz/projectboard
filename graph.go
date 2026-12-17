@@ -262,6 +262,7 @@ func (g *GraphView) Select(n *gnode) {
 	g.rebuildObjs()
 	if n != nil && g.Visible() {
 		g.u.win.Canvas().Focus(g)
+		g.u.graphSelected(n) // the context drawer follows, popping out
 	}
 	g.Refresh()
 }

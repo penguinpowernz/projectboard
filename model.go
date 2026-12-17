@@ -64,6 +64,11 @@ type Board struct {
 	// for a project, "c:<id>" for a component). Used in absolute mode.
 	GraphPos map[string]GraphPoint `json:"graph_positions,omitempty"`
 
+	// Contexts holds the context drawer's notes, tasks, wiki page etc. for
+	// each project and component, keyed like GraphPos ("p:<id>" or
+	// "c:<id>").
+	Contexts map[string]*Context `json:"contexts,omitempty"`
+
 	path string
 }
 
@@ -114,6 +119,7 @@ func loadBoard(path string) (*Board, error) {
 	}
 	b.path = path
 	b.fixParents()
+	b.PruneContexts()
 	return b, nil
 }
 
@@ -267,6 +273,7 @@ func (b *Board) RemoveProject(id string) {
 	}
 	b.Projects = out
 	delete(b.GraphPos, "p:"+id)
+	delete(b.Contexts, "p:"+id)
 	for _, c := range b.Components {
 		if c.ProjectID == id {
 			c.ProjectID = ""
@@ -283,6 +290,78 @@ func (b *Board) RemoveComponent(id string) {
 	}
 	b.Components = out
 	delete(b.GraphPos, "c:"+id)
+	delete(b.Contexts, "c:"+id)
+}
+
+// Context is what the context drawer keeps for one project or component.
+type Context struct {
+	Notes      []*ContextItem `json:"notes,omitempty"`
+	Tasks      []*ContextItem `json:"tasks,omitempty"`
+	AgentTasks []*ContextItem `json:"agent_tasks,omitempty"`
+	Research   []*ContextItem `json:"research,omitempty"`
+	Reminders  []*ContextItem `json:"reminders,omitempty"`
+	Wiki       string         `json:"wiki,omitempty"` // freeform markdown
+}
+
+// ContextItem is one entry in a context list.
+type ContextItem struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+	Done bool   `json:"done,omitempty"`
+}
+
+// empty reports whether there is nothing worth saving in c.
+func (c *Context) empty() bool {
+	return c == nil || len(c.Notes)+len(c.Tasks)+len(c.AgentTasks)+len(c.Research)+len(c.Reminders) == 0 && c.Wiki == ""
+}
+
+// ContextFor returns the context stored under key ("p:<id>" or "c:<id>"),
+// or nil if there is none yet.
+func (b *Board) ContextFor(key string) *Context {
+	return b.Contexts[key]
+}
+
+// EnsureContext returns the context under key, creating it if needed.
+func (b *Board) EnsureContext(key string) *Context {
+	if c := b.Contexts[key]; c != nil {
+		return c
+	}
+	if b.Contexts == nil {
+		b.Contexts = map[string]*Context{}
+	}
+	c := &Context{}
+	b.Contexts[key] = c
+	return c
+}
+
+// PruneContexts drops empty contexts and those of projects or components
+// that are no longer on the board, so the saved file doesn't collect junk.
+func (b *Board) PruneContexts() {
+	for k, c := range b.Contexts {
+		if c.empty() || !b.hasContextOwner(k) {
+			delete(b.Contexts, k)
+		}
+	}
+}
+
+// hasContextOwner reports whether key names a project or component that
+// is on the board.
+func (b *Board) hasContextOwner(key string) bool {
+	if len(key) < 3 || key[1] != ':' {
+		return false
+	}
+	id := key[2:]
+	switch key[0] {
+	case 'p':
+		return b.Project(id) != nil
+	case 'c':
+		for _, c := range b.Components {
+			if c.ID == id {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // SetGraphPos records where graph node id sits.

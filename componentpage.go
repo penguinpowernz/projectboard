@@ -137,6 +137,7 @@ type doubleTapCard struct {
 	widget.BaseWidget
 	content  fyne.CanvasObject
 	onDouble func()
+	onPress  func() // optional: a single click, run on release (contextdrawer.go)
 }
 
 func newDoubleTapCard(content fyne.CanvasObject, onDouble func()) *doubleTapCard {

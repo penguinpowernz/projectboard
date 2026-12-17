@@ -128,6 +128,7 @@ func (u *ui) showProjectPage(p *Project) {
 	u.pages.projectID = p.ID
 	u.setView(viewProject)
 	u.selectProject(p.ID) // new components default to this project
+	u.showContext("p:"+p.ID, false)
 }
 
 // refreshProjectPages rebuilds whichever of the two pages is showing.

@@ -119,12 +119,12 @@ and then it will always use that ID so as long as we dont reboot the tmux sessio
 # --task 24--
 --the compoentents should be show on the left sidebar in alphabetical oredr and correct heirarcy.--
 
-# task 25
+# --task 25--
 
-there should be a right hand pane/drawer that is like the context drawer. it shoudl be togglable with CTRL+/ and it should show
+--there should be a right hand pane/drawer that is like the context drawer. it shoudl be togglable with CTRL+/ and it should show
 notes, tasks, agent tasks, research tasks, reminders and a "wiki page" that is a freeform text box where i can enter markdown. (each is collapsibl)
 if you are on the project page it shows it for the project. until you click on a card then ti shows the one for the card. 
-when a node is clicked once or selected the right sidebar could change to be context for that node and pop out.
+when a node is clicked once or selected the right sidebar could change to be context for that node and pop out.--
 
 # --task 26--
 

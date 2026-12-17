@@ -154,10 +154,10 @@ on the element they are in, while having spacing. the buttons should have a left
 And it has a single character, which is the hotkey in it - It should be a lighter shade of grey and have a darker text colour. 
 The right hand side of the button should show the normal button text and icon, as it does currently.--
 
-# task 30
+# --task 30--
 
-when the right hnad context drawer/pane is selected you sould be able to push a hot key to add things, eg. n to add a note. r
-to add a reminder, t to add a task, x to add research, a to add agent task.
+--when the right hnad context drawer/pane is selected you sould be able to push a hot key to add things, eg. n to add a note. r
+to add a reminder, t to add a task, x to add research, a to add agent task.--
 
 # task 31
 

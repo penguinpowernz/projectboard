@@ -6,6 +6,7 @@ import (
 	"log"
 	"strings"
 	"time"
+	"unicode"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -37,6 +38,7 @@ const wikiSaveDelay = 800 * time.Millisecond
 type ctxSection struct {
 	title     string
 	noun      string // for "Add <noun>…"
+	key       rune   // hotkey that starts adding one, while the drawer has focus
 	checkable bool   // items can be ticked off
 	items     func(c *Context) *[]*ContextItem
 
@@ -50,6 +52,9 @@ type contextDrawer struct {
 	key string // whose context is shown, "" for none
 
 	pane   fyne.CanvasObject // the whole drawer, hidden while closed
+	focus  *drawerFocus      // takes the keyboard for the add hotkeys
+	keys   *fyne.Container   // hotkey hint, shown while focused
+	scroll *container.Scroll
 	swatch *canvas.Rectangle
 	title  *widget.Label
 	empty  *fyne.Container // shown when there is nothing to show
@@ -70,11 +75,11 @@ type contextDrawer struct {
 func (u *ui) buildContextDrawer() *contextDrawer {
 	d := &contextDrawer{u: u}
 	d.sections = []*ctxSection{
-		{title: "Notes", noun: "note", items: func(c *Context) *[]*ContextItem { return &c.Notes }},
-		{title: "Tasks", noun: "task", checkable: true, items: func(c *Context) *[]*ContextItem { return &c.Tasks }},
-		{title: "Agent tasks", noun: "agent task", checkable: true, items: func(c *Context) *[]*ContextItem { return &c.AgentTasks }},
-		{title: "Research", noun: "research task", checkable: true, items: func(c *Context) *[]*ContextItem { return &c.Research }},
-		{title: "Reminders", noun: "reminder", checkable: true, items: func(c *Context) *[]*ContextItem { return &c.Reminders }},
+		{title: "Notes", noun: "note", key: 'n', items: func(c *Context) *[]*ContextItem { return &c.Notes }},
+		{title: "Tasks", noun: "task", key: 't', checkable: true, items: func(c *Context) *[]*ContextItem { return &c.Tasks }},
+		{title: "Agent tasks", noun: "agent task", key: 'a', checkable: true, items: func(c *Context) *[]*ContextItem { return &c.AgentTasks }},
+		{title: "Research", noun: "research task", key: 'x', checkable: true, items: func(c *Context) *[]*ContextItem { return &c.Research }},
+		{title: "Reminders", noun: "reminder", key: 'r', checkable: true, items: func(c *Context) *[]*ContextItem { return &c.Reminders }},
 	}
 
 	d.acc = widget.NewAccordion()
@@ -83,7 +88,7 @@ func (u *ui) buildContextDrawer() *contextDrawer {
 		s := s
 		s.list = container.NewVBox()
 		s.add = newDrawerEntry(d)
-		s.add.SetPlaceHolder("Add " + s.noun + "…")
+		s.add.SetPlaceHolder(fmt.Sprintf("Add %s…  (%c)", s.noun, s.key))
 		s.add.OnSubmitted = func(text string) {
 			if d.addItem(s, text) {
 				s.add.SetText("")
@@ -122,9 +127,20 @@ func (u *ui) buildContextDrawer() *contextDrawer {
 	hint.Alignment = fyne.TextAlignCenter
 	hint.Importance = widget.LowImportance
 	d.empty = container.NewCenter(hint)
-	d.body = container.NewVScroll(d.acc)
+	d.scroll = container.NewVScroll(d.acc)
+	d.body = d.scroll
 
-	d.pane = container.NewBorder(container.NewPadded(header), nil, nil, nil, container.NewStack(d.body, d.empty))
+	keyHint := widget.NewLabel("n note · t task · a agent task · x research · r reminder · Esc to leave")
+	keyHint.Wrapping = fyne.TextWrapWord
+	keyHint.Importance = widget.LowImportance
+	d.keys = container.NewVBox(keyHint)
+	d.keys.Hide()
+
+	// The focus widget sits behind everything: clicking any empty part of
+	// the drawer gives it the keyboard, for the add hotkeys.
+	d.focus = newDrawerFocus(d)
+	d.pane = container.NewStack(d.focus, container.NewBorder(container.NewPadded(container.NewVBox(header, d.keys)), nil, nil, nil,
+		container.NewStack(d.body, d.empty)))
 	return d
 }
 
@@ -134,7 +150,7 @@ func (d *contextDrawer) hasFocus() bool {
 	if f == nil {
 		return false
 	}
-	if f == fyne.Focusable(d.wiki) {
+	if f == fyne.Focusable(d.wiki) || f == fyne.Focusable(d.focus) {
 		return true
 	}
 	for _, s := range d.sections {
@@ -411,9 +427,14 @@ func (d *contextDrawer) toggleWikiPreview() {
 
 // --------------------------------------------------------------- ui glue
 
-// toggleContextDrawer (Ctrl+/) shows or hides the context drawer.
+// toggleContextDrawer (Ctrl+/) shows or hides the context drawer. Shown
+// this way it takes the keyboard, so its add hotkeys work straight away.
 func (u *ui) toggleContextDrawer() {
-	u.setContextDrawer(!u.ctx.pane.Visible())
+	show := !u.ctx.pane.Visible()
+	u.setContextDrawer(show)
+	if show {
+		u.ctx.takeKeyboard()
+	}
 }
 
 // setContextDrawer shows or hides the drawer, remembering the choice.
@@ -462,7 +483,128 @@ func (u *ui) graphSelected(n *gnode) {
 	})
 }
 
+// takeKeyboard focuses the drawer itself (not one of its text boxes), so
+// typing a hotkey adds an item. Not while a dialog is open.
+func (d *contextDrawer) takeKeyboard() {
+	if d.pane.Visible() && modals.top() == nil {
+		d.u.win.Canvas().Focus(d.focus)
+	}
+}
+
+// hotkey starts adding an item to the section whose key is r, reporting
+// whether there is one: it opens the section and puts the cursor in its
+// add box. Typing in a text box never gets here, as the box has the
+// keyboard rather than the drawer.
+func (d *contextDrawer) hotkey(r rune) bool {
+	r = unicode.ToLower(r)
+	for i, s := range d.sections {
+		if s.key != r {
+			continue
+		}
+		if !d.valid() {
+			return true // nothing to add to; the hint says what to do
+		}
+		d.acc.Open(i)
+		d.u.win.Canvas().Focus(s.add)
+		d.scrollTo(s.add)
+		return true
+	}
+	return false
+}
+
+// scrollTo scrolls the drawer so o, inside the accordion, is in view.
+func (d *contextDrawer) scrollTo(o fyne.CanvasObject) {
+	drv := fyne.CurrentApp().Driver()
+	top := drv.AbsolutePositionForObject(o).Y - drv.AbsolutePositionForObject(d.acc).Y
+	bottom := top + o.Size().Height
+	view := d.scroll.Size().Height
+	off := d.scroll.Offset.Y
+	switch {
+	case top < off:
+		off = top
+	case bottom > off+view:
+		off = bottom - view
+	default:
+		return
+	}
+	d.scroll.ScrollToOffset(fyne.NewPos(0, max(0, off)))
+}
+
 // ------------------------------------------------------------- widgets
+
+// drawerFocus fills the drawer behind its contents. Clicking an empty part
+// of the drawer focuses it; while focused it outlines the drawer and the
+// add hotkeys (n, t, a, x, r) work. Escape gives the keyboard back.
+type drawerFocus struct {
+	widget.BaseWidget
+	d       *contextDrawer
+	focused bool
+}
+
+var (
+	_ fyne.Focusable = (*drawerFocus)(nil)
+	_ fyne.Tappable  = (*drawerFocus)(nil)
+)
+
+func newDrawerFocus(d *contextDrawer) *drawerFocus {
+	f := &drawerFocus{d: d}
+	f.ExtendBaseWidget(f)
+	return f
+}
+
+func (f *drawerFocus) CreateRenderer() fyne.WidgetRenderer {
+	r := &drawerFocusRenderer{f: f, outline: canvas.NewRectangle(color.Transparent)}
+	r.outline.CornerRadius = 6
+	r.outline.StrokeWidth = 2
+	r.Refresh()
+	return r
+}
+
+func (f *drawerFocus) Tapped(*fyne.PointEvent) { f.d.takeKeyboard() }
+
+func (f *drawerFocus) FocusGained() {
+	f.focused = true
+	f.d.keys.Show()
+	f.Refresh()
+}
+
+func (f *drawerFocus) FocusLost() {
+	f.focused = false
+	f.d.keys.Hide()
+	f.Refresh()
+}
+
+func (f *drawerFocus) TypedRune(r rune) {
+	if modals.top() != nil {
+		return
+	}
+	f.d.hotkey(r)
+}
+
+func (f *drawerFocus) TypedKey(k *fyne.KeyEvent) {
+	if k.Name == fyne.KeyEscape && !modals.closeTop() {
+		f.d.u.win.Canvas().Unfocus()
+	}
+}
+
+type drawerFocusRenderer struct {
+	f       *drawerFocus
+	outline *canvas.Rectangle
+}
+
+func (r *drawerFocusRenderer) Layout(size fyne.Size) { r.outline.Resize(size) }
+func (r *drawerFocusRenderer) MinSize() fyne.Size    { return fyne.NewSize(0, 0) }
+func (r *drawerFocusRenderer) Objects() []fyne.CanvasObject {
+	return []fyne.CanvasObject{r.outline}
+}
+func (r *drawerFocusRenderer) Destroy() {}
+func (r *drawerFocusRenderer) Refresh() {
+	r.outline.StrokeColor = color.Transparent
+	if r.f.focused {
+		r.outline.StrokeColor = theme.Color(theme.ColorNameFocus)
+	}
+	r.outline.Refresh()
+}
 
 // drawerEntry is a one-line entry in the drawer. Ctrl+/ still toggles the
 // drawer while it has focus.
@@ -476,6 +618,18 @@ func newDrawerEntry(d *contextDrawer) *drawerEntry {
 	e.Wrapping = fyne.TextWrap(fyne.TextTruncateClip) // as widget.NewEntry
 	e.ExtendBaseWidget(e)
 	return e
+}
+
+// TypedKey: Escape closes a dialog if one is open, else gives the keyboard
+// back to the drawer so another hotkey can be typed.
+func (e *drawerEntry) TypedKey(k *fyne.KeyEvent) {
+	if k.Name == fyne.KeyEscape {
+		if !modals.closeTop() {
+			e.d.takeKeyboard()
+		}
+		return
+	}
+	e.Entry.TypedKey(k)
 }
 
 func (e *drawerEntry) TypedShortcut(s fyne.Shortcut) {
@@ -504,6 +658,16 @@ func newWikiEntry(d *contextDrawer) *wikiEntry {
 func (e *wikiEntry) FocusLost() {
 	e.Entry.FocusLost()
 	e.d.flush()
+}
+
+func (e *wikiEntry) TypedKey(k *fyne.KeyEvent) {
+	if k.Name == fyne.KeyEscape {
+		if !modals.closeTop() {
+			e.d.takeKeyboard()
+		}
+		return
+	}
+	e.Entry.TypedKey(k)
 }
 
 func (e *wikiEntry) TypedShortcut(s fyne.Shortcut) {

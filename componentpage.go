@@ -29,7 +29,7 @@ type componentPage struct {
 
 func (u *ui) buildComponentPage() *componentPage {
 	cp := &componentPage{terms: map[string]*terminal.Terminal{}}
-	back := widget.NewButtonWithIcon("Board", theme.NavigateBackIcon(), u.hideComponentPage)
+	back := newIconButton("Board", theme.NavigateBackIcon(), u.hideComponentPage)
 	back.Importance = widget.LowImportance
 	cp.title = widget.NewLabelWithStyle("", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	cp.title.Truncation = fyne.TextTruncateEllipsis

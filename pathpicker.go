@@ -90,7 +90,7 @@ func NewPathPicker(win fyne.Window) *PathPicker {
 	p.status.Importance = widget.LowImportance
 	p.status.Truncation = fyne.TextTruncateEllipsis
 
-	browse := widget.NewButtonWithIcon("", theme.FolderOpenIcon(), p.browse)
+	browse := newIconButton("", theme.FolderOpenIcon(), p.browse)
 	browse.Importance = widget.LowImportance
 
 	sizer := canvas.NewRectangle(nil)

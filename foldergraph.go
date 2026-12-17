@@ -123,7 +123,7 @@ type FolderGraph struct {
 	view    *folderCanvas
 	crumb   *PathLabel
 	status  *widget.Label
-	upBtn   *widget.Button
+	upBtn   *kbButton
 	content fyne.CanvasObject
 }
 
@@ -137,9 +137,9 @@ func NewFolderGraph(win fyne.Window, start string) *FolderGraph {
 	g.status.Importance = widget.LowImportance
 	g.status.Truncation = fyne.TextTruncateEllipsis
 
-	g.upBtn = widget.NewButtonWithIcon("Up", theme.MoveUpIcon(), g.Up)
+	g.upBtn = newIconButton("Up", theme.MoveUpIcon(), g.Up)
 	g.upBtn.Importance = widget.LowImportance
-	home := widget.NewButtonWithIcon("", theme.HomeIcon(), func() {
+	home := newIconButton("", theme.HomeIcon(), func() {
 		if h, err := os.UserHomeDir(); err == nil {
 			g.Navigate(h)
 		}
@@ -149,11 +149,11 @@ func NewFolderGraph(win fyne.Window, start string) *FolderGraph {
 		g.showHidden = b
 		g.Navigate(g.dir)
 	})
-	fit := widget.NewButtonWithIcon("Fit", theme.ZoomFitIcon(), g.view.FitView)
+	fit := newIconButton("Fit", theme.ZoomFitIcon(), g.view.FitView)
 	fit.Importance = widget.LowImportance
-	shake := widget.NewButtonWithIcon("Re-layout", theme.ViewRefreshIcon(), g.view.Relayout)
+	shake := newIconButton("Re-layout", theme.ViewRefreshIcon(), g.view.Relayout)
 	shake.Importance = widget.LowImportance
-	actions := widget.NewButtonWithIcon("Actions…", theme.MoreHorizontalIcon(), func() { g.action(g.dir) })
+	actions := newIconButton("Actions…", theme.MoreHorizontalIcon(), func() { g.action(g.dir) })
 
 	g.content = container.NewBorder(
 		container.NewBorder(nil, nil, container.NewHBox(g.upBtn, home), hidden, g.crumb),
@@ -335,7 +335,7 @@ func plural(n int) string {
 	return "s"
 }
 
-func setEnabled(b *widget.Button, on bool) {
+func setEnabled(b *kbButton, on bool) {
 	if on {
 		b.Enable()
 	} else {

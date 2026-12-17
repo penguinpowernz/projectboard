@@ -43,6 +43,8 @@ type gnode struct {
 	vx, vy   float32
 	r        float32
 	dragging bool
+	fromX    float32 // where the current drag started, world units
+	fromY    float32
 
 	w     *nodeWidget
 	label *canvas.Text
@@ -59,7 +61,8 @@ type gedge struct {
 }
 
 // GraphView is a force-directed view of projects and their components.
-// Background drag pans, scroll zooms, nodes can be dragged; double-click a
+// Background drag pans, scroll zooms, nodes can be dragged (right-drag a
+// project to move it with all its sub-projects and components); double-click a
 // component for its actions modal, right-click for a quick menu.
 //
 // Clicking a node once selects it: a ring marks it and a bar of action
@@ -98,6 +101,15 @@ type GraphView struct {
 	dragNode   *gnode // node being dragged, or nil
 	haloTarget *gnode // project whose halo the dragged node is in, or nil
 
+	// Right-button drag of a project node moves it with its whole subtree
+	// (sub-projects and all their components). Fyne only reports drags for
+	// the primary button, so this is tracked from mouse down/move/up.
+	rdrag      *gnode        // project node pressed with the right button, or nil
+	rdragGroup []*gnode      // the nodes that move with it, rdrag included
+	rdragStart fyne.Position // absolute position of the press
+	rdragLast  fyne.Position // absolute position of the last move
+	rdragMoved bool          // it moved: the release is not a right-click
+
 	hints    bool              // key hints showing (Space toggles; graphhints.go)
 	hintBuf  string            // hint keys typed so far
 	hintKeys map[string]*gnode // hint code -> node
@@ -127,6 +139,7 @@ func (g *GraphView) Rebuild(projects []*Project, comps []*Component) {
 	g.nodes, g.edges = nil, nil
 	g.follow = nil // its node is about to be replaced
 	g.dragNode, g.haloTarget = nil, nil
+	g.endRightDrag() // its nodes are about to be replaced
 	byProject := map[string]*gnode{}
 
 	abs := g.absolute()
@@ -348,7 +361,7 @@ func keyButton(a keyAction, press func()) fyne.CanvasObject {
 	if label == "" {
 		label = a.label
 	}
-	b := widget.NewButtonWithIcon(label, a.icon, press)
+	b := newIconButton(label, a.icon, press)
 	b.Importance = widget.LowImportance // the background below is the button's
 	b.Alignment = widget.ButtonAlignLeading
 	if a.disabled {
@@ -871,6 +884,114 @@ func (g *GraphView) dropOnHalo(n, target *gnode) bool {
 	return false
 }
 
+// --- right-drag: move a project with everything under it
+
+// rightDragThreshold is how far (px) the mouse must move with the right
+// button down before it counts as a drag rather than a right-click.
+const rightDragThreshold = 4
+
+// beginRightDrag starts tracking a right-button press on node n. Only
+// project nodes drag; the press on any node clears the last drag's
+// "moved" mark so its right-click menu works again.
+func (g *GraphView) beginRightDrag(n *gnode, at fyne.Position) {
+	g.endRightDrag()
+	g.rdragMoved = false
+	if n.proj == nil {
+		return
+	}
+	g.rdrag, g.rdragStart, g.rdragLast = n, at, at
+}
+
+// moveRightDrag moves the dragged project's group with the mouse. Any widget
+// of the graph the pointer is over passes its moves here. If the right
+// button is no longer down (released outside the graph, where no MouseUp
+// reaches us) the drag ends instead.
+func (g *GraphView) moveRightDrag(ev *desktop.MouseEvent) {
+	if g.rdrag == nil {
+		return
+	}
+	if ev.Button&desktop.MouseButtonSecondary == 0 {
+		g.endRightDrag()
+		return
+	}
+	if !g.rdragMoved {
+		t := ev.AbsolutePosition.Subtract(g.rdragStart)
+		if abs(t.X) < rightDragThreshold && abs(t.Y) < rightDragThreshold {
+			return
+		}
+		g.rdragMoved = true
+		g.Deselect()
+		g.follow = nil
+		g.rdragGroup = g.subtreeNodes(g.rdrag)
+		for _, n := range g.rdragGroup {
+			n.dragging = true // the physics leaves them be
+		}
+	}
+	d := ev.AbsolutePosition.Subtract(g.rdragLast)
+	g.rdragLast = ev.AbsolutePosition
+	for _, n := range g.rdragGroup {
+		n.x += d.X / g.scale
+		n.y += d.Y / g.scale
+	}
+	g.Wake()
+	g.layoutObjects()
+}
+
+// endRightDrag drops the group, if one is being dragged; in absolute mode
+// the new positions are saved. rdragMoved stays set so the release that
+// ended a drag doesn't also open the right-click menu.
+func (g *GraphView) endRightDrag() {
+	if g.rdrag == nil {
+		return
+	}
+	group := g.rdragGroup
+	g.rdrag, g.rdragGroup = nil, nil
+	for _, n := range group {
+		n.dragging = false
+	}
+	if len(group) > 0 && g.absolute() {
+		for _, n := range group {
+			g.u.board.SetGraphPos(n.id, n.x, n.y)
+		}
+		g.u.save()
+	}
+	if len(group) > 0 {
+		g.Wake()
+	}
+}
+
+// subtreeNodes returns project node p with the shown nodes of its
+// sub-projects (at any depth) and of all their components.
+func (g *GraphView) subtreeNodes(p *gnode) []*gnode {
+	b := g.u.board
+	var out []*gnode
+	for _, n := range g.nodes {
+		var pid string
+		switch {
+		case n.proj != nil:
+			pid = n.proj.ID
+		case n.comp != nil:
+			pid = n.comp.ProjectID
+		}
+		if n == p || (pid != "" && b.IsAncestor(p.proj.ID, pid)) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// The graph itself is Hoverable and Mouseable only so a right-drag keeps
+// following the mouse, and ends, when the pointer leaves the node.
+func (g *GraphView) MouseIn(*desktop.MouseEvent)       {}
+func (g *GraphView) MouseMoved(ev *desktop.MouseEvent) { g.moveRightDrag(ev) }
+func (g *GraphView) MouseOut()                         {}
+func (g *GraphView) MouseDown(*desktop.MouseEvent)     {}
+func (g *GraphView) MouseUp(ev *desktop.MouseEvent) {
+	if ev.Button == desktop.MouseButtonSecondary {
+		g.endRightDrag()
+	}
+}
+
 // --- background interaction: pan + zoom
 
 func (g *GraphView) Dragged(ev *fyne.DragEvent) {
@@ -935,6 +1056,9 @@ func (w *nodeWidget) CreateRenderer() fyne.WidgetRenderer {
 }
 
 func (w *nodeWidget) Dragged(ev *fyne.DragEvent) {
+	if !w.n.dragging {
+		w.n.fromX, w.n.fromY = w.n.x, w.n.y
+	}
 	w.n.dragging = true
 	w.moved = true
 	w.g.follow = nil // stop re-centring while a node is moved
@@ -947,7 +1071,8 @@ func (w *nodeWidget) Dragged(ev *fyne.DragEvent) {
 }
 
 // DragEnd drops the node; if it is in a project's halo it is (re)assigned
-// to that project.
+// to that project. In absolute mode a project dropped into another's halo
+// goes back to where it was dragged from: the drop only adds the link.
 func (w *nodeWidget) DragEnd() {
 	g := w.g
 	w.n.dragging = false
@@ -958,6 +1083,9 @@ func (w *nodeWidget) DragEnd() {
 	g.dragNode, g.haloTarget = nil, nil
 	g.layoutHalos()
 	changed := g.dropOnHalo(w.n, target)
+	if changed && g.absolute() && w.n.proj != nil {
+		w.n.x, w.n.y = w.n.fromX, w.n.fromY
+	}
 	if g.absolute() {
 		g.u.board.SetGraphPos(w.n.id, w.n.x, w.n.y)
 	}
@@ -976,9 +1104,18 @@ func (w *nodeWidget) DragEnd() {
 // to see whether a second click follows, which made the bar feel slow. A
 // double-click still works: the first click selects, and DoubleTapped
 // deselects before doing its thing.
-func (w *nodeWidget) MouseDown(*desktop.MouseEvent) { w.moved = false }
+func (w *nodeWidget) MouseDown(ev *desktop.MouseEvent) {
+	w.moved = false
+	if ev.Button == desktop.MouseButtonSecondary {
+		w.g.beginRightDrag(w.n, ev.AbsolutePosition)
+	}
+}
 
 func (w *nodeWidget) MouseUp(ev *desktop.MouseEvent) {
+	if ev.Button == desktop.MouseButtonSecondary {
+		w.g.endRightDrag()
+		return
+	}
 	if ev.Button != desktop.MouseButtonPrimary || w.moved {
 		return
 	}
@@ -1008,7 +1145,13 @@ func (w *nodeWidget) DoubleTapped(*fyne.PointEvent) {
 	u.selectProject(w.n.proj.ID)
 }
 
+// TappedSecondary opens the node's quick menu, unless the right button
+// was dragging a project around rather than clicking.
 func (w *nodeWidget) TappedSecondary(ev *fyne.PointEvent) {
+	if w.g.rdragMoved {
+		w.g.rdragMoved = false
+		return
+	}
 	u := w.g.u
 	w.g.Deselect()
 	var menu *fyne.Menu
@@ -1046,7 +1189,7 @@ func (w *nodeWidget) MouseIn(*desktop.MouseEvent) {
 	}
 }
 
-func (w *nodeWidget) MouseMoved(*desktop.MouseEvent) {}
+func (w *nodeWidget) MouseMoved(ev *desktop.MouseEvent) { w.g.moveRightDrag(ev) }
 
 func (w *nodeWidget) MouseOut() {
 	w.circle.StrokeWidth = 2

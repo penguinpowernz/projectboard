@@ -93,12 +93,13 @@ func (m *modalStack) closeTop() bool {
 	return true
 }
 
-// showErr and showConfirm are dialog.ShowError and dialog.ShowConfirm,
+// showErr and showConfirm are dialog.ShowError and dialog.ShowConfirm with
+// buttons that Enter can press (buttons.go),
 // tracked so Escape closes them.
-func showErr(err error, win fyne.Window) { modals.show(dialog.NewError(err, win)) }
+func showErr(err error, win fyne.Window) { modals.show(newErrorDialog(err, win)) }
 
 func showConfirm(title, msg string, cb func(bool), win fyne.Window) {
-	modals.show(dialog.NewConfirm(title, msg, cb, win))
+	modals.show(newConfirmDialog(title, msg, cb, win))
 }
 
 // escEntry is a widget.Entry on which Escape closes the topmost dialog.
@@ -191,7 +192,7 @@ func (u *ui) showActionGrid(title string, header fyne.CanvasObject, actions []ke
 			d.Hide()
 			run()
 		}
-		b := widget.NewButtonWithIcon(a.label, a.icon, press)
+		b := newIconButton(a.label, a.icon, press)
 		if a.important {
 			b.Importance = widget.HighImportance
 		}
@@ -221,7 +222,7 @@ func (u *ui) showActionGrid(title string, header fyne.CanvasObject, actions []ke
 	hint.Importance = widget.LowImportance
 	content := container.NewVBox(header, grid, hint)
 
-	d = dialog.NewCustom(title, "Close", content, u.win)
+	d = newCustomDialog(title, "Close", content, u.win)
 	if onClosed != nil {
 		d.SetOnClosed(onClosed)
 	}

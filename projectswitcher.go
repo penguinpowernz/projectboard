@@ -224,7 +224,7 @@ func (u *ui) showSwitcher(s switcher) {
 	content := container.NewBorder(newLargeField(u.app, entry), hint, nil, nil,
 		container.NewStack(sizer, list))
 
-	d = dialog.NewCustom(s.title, "Cancel", content, u.win)
+	d = newCustomDialog(s.title, "Cancel", content, u.win)
 	if s.closed != nil {
 		d.SetOnClosed(s.closed)
 	}
@@ -266,7 +266,8 @@ func (u *ui) projectSwitcher() {
 }
 
 // createProjectNamed makes a new top-level project called name, with the
-// next palette colour, and opens its page.
+// next palette colour, and opens its page; on the graph view it shows its
+// new node instead (revealNewProject).
 func (u *ui) createProjectNamed(name string) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -280,7 +281,25 @@ func (u *ui) createProjectNamed(name string) {
 	u.board.Projects = append(u.board.Projects, p)
 	u.save()
 	u.refresh()
-	u.showProjectPage(p)
+	if !u.revealNewProject(p) {
+		u.showProjectPage(p)
+	}
+}
+
+// revealNewProject, on the graph view, selects and centres a just-created
+// project's node, widening the sidebar filter to all projects if the
+// current one hides it. It reports false, doing nothing, on other views.
+func (u *ui) revealNewProject(p *Project) bool {
+	if u.view != viewGraph {
+		return false
+	}
+	id := "p:" + p.ID
+	if !u.graph.FocusNode(id) {
+		u.showAllProjects()
+		u.refreshGrid()
+		u.graph.FocusNode(id)
+	}
+	return true
 }
 
 // componentSwitcher (Ctrl+P) fuzzy-selects a component and opens its

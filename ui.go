@@ -56,12 +56,12 @@ type ui struct {
 	cardsPane fyne.CanvasObject
 	graphPane fyne.CanvasObject
 	graph     *GraphView
-	cardsBtn  *widget.Button
-	graphBtn  *widget.Button
+	cardsBtn  *kbButton
+	graphBtn  *kbButton
 
 	foldersPane *FolderGraph
-	foldersBtn  *widget.Button
-	projectsBtn *widget.Button // lit on the projects page and project pages
+	foldersBtn  *kbButton
+	projectsBtn *kbButton // lit on the projects page and project pages
 
 	pages *projectPages // projects page and project page (projectspage.go)
 
@@ -132,14 +132,14 @@ func (u *ui) save() {
 // ---------------------------------------------------------------- layout
 
 func (u *ui) build() fyne.CanvasObject {
-	addComp := widget.NewButtonWithIcon("New component", theme.ContentAddIcon(), func() { u.newComponentDialog() })
+	addComp := newIconButton("New component", theme.ContentAddIcon(), func() { u.newComponentDialog() })
 	addComp.Importance = widget.HighImportance
-	addProj := widget.NewButtonWithIcon("New project", theme.FolderNewIcon(), func() { u.projectDialog(nil) })
-	settings := widget.NewButtonWithIcon("", theme.SettingsIcon(), u.settingsDialog)
-	u.projectsBtn = widget.NewButtonWithIcon("Projects", theme.FolderNewIcon(), func() { u.setView(viewProjects) })
-	u.cardsBtn = widget.NewButtonWithIcon("Cards", theme.GridIcon(), func() { u.setView(viewCards) })
-	u.graphBtn = widget.NewButtonWithIcon("Graph", theme.ListIcon(), func() { u.setView(viewGraph) })
-	u.foldersBtn = widget.NewButtonWithIcon("Folders", theme.FolderIcon(), func() { u.setView(viewFolders) })
+	addProj := newIconButton("New project", theme.FolderNewIcon(), func() { u.projectDialog(nil) })
+	settings := newIconButton("", theme.SettingsIcon(), u.settingsDialog)
+	u.projectsBtn = newIconButton("Projects", theme.FolderNewIcon(), func() { u.setView(viewProjects) })
+	u.cardsBtn = newIconButton("Cards", theme.GridIcon(), func() { u.setView(viewCards) })
+	u.graphBtn = newIconButton("Graph", theme.ListIcon(), func() { u.setView(viewGraph) })
+	u.foldersBtn = newIconButton("Folders", theme.FolderIcon(), func() { u.setView(viewFolders) })
 	top := container.NewHBox(addComp, addProj, layout.NewSpacer(), u.projectsBtn, u.cardsBtn, u.graphBtn, u.foldersBtn, widget.NewSeparator(), settings)
 
 	u.grid = NewReorderGrid(cardSize())
@@ -154,11 +154,11 @@ func (u *ui) build() fyne.CanvasObject {
 	status.Truncation = fyne.TextTruncateEllipsis
 	status.Importance = widget.LowImportance
 	u.graph.OnHover = status.SetText
-	fit := widget.NewButtonWithIcon("Fit", theme.ZoomFitIcon(), u.graph.FitView)
+	fit := newIconButton("Fit", theme.ZoomFitIcon(), u.graph.FitView)
 	fit.Importance = widget.LowImportance
-	shake := widget.NewButtonWithIcon("Re-layout", theme.ViewRefreshIcon(), u.graph.Relayout)
+	shake := newIconButton("Re-layout", theme.ViewRefreshIcon(), u.graph.Relayout)
 	shake.Importance = widget.LowImportance
-	help := widget.NewLabel("space for key hints · drag nodes · drag background to pan · scroll to zoom · double-click for actions · right-click for menu")
+	help := widget.NewLabel("space for key hints · drag nodes · right-drag a project to move its group · drag background to pan · scroll to zoom · double-click for actions · right-click for menu")
 	help.Importance = widget.LowImportance
 	help.Truncation = fyne.TextTruncateEllipsis
 	graphBar := container.NewBorder(nil, nil, nil, container.NewHBox(fit, shake), container.NewGridWithColumns(2, status, help))
@@ -287,9 +287,9 @@ func (u *ui) buildSidebar() *widget.List {
 			icon := widget.NewIcon(theme.FolderIcon())
 			lbl := widget.NewLabel("")
 			lbl.Truncation = fyne.TextTruncateEllipsis
-			edit := widget.NewButtonWithIcon("", theme.DocumentCreateIcon(), nil)
+			edit := newIconButton("", theme.DocumentCreateIcon(), nil)
 			edit.Importance = widget.LowImportance
-			del := widget.NewButtonWithIcon("", theme.DeleteIcon(), nil)
+			del := newIconButton("", theme.DeleteIcon(), nil)
 			del.Importance = widget.LowImportance
 			left := container.NewHBox(indent, container.NewCenter(sw), icon)
 			return container.NewBorder(nil, nil, left, container.NewHBox(edit, del), lbl)
@@ -303,7 +303,7 @@ func (u *ui) buildSidebar() *widget.List {
 			sw := swBox.Objects[0].(*canvas.Rectangle)
 			icon := left.Objects[2].(*widget.Icon)
 			btns := row.Objects[2].(*fyne.Container)
-			edit, del := btns.Objects[0].(*widget.Button), btns.Objects[1].(*widget.Button)
+			edit, del := btns.Objects[0].(*kbButton), btns.Objects[1].(*kbButton)
 			if id < 0 || id >= len(u.sideRows) {
 				return
 			}
@@ -471,7 +471,7 @@ func (u *ui) setView(v string) {
 	panes := []struct {
 		view string
 		pane fyne.CanvasObject
-		btn  *widget.Button
+		btn  *kbButton
 	}{
 		{viewCards, u.cardsPane, u.cardsBtn},
 		{viewGraph, u.graphPane, u.graphBtn},
@@ -604,8 +604,8 @@ func (u *ui) card(c *Component) fyne.CanvasObject {
 	name := widget.NewLabelWithStyle(c.Name, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	name.Truncation = fyne.TextTruncateEllipsis
 
-	var menuBtn *widget.Button
-	menuBtn = widget.NewButtonWithIcon("", theme.MoreVerticalIcon(), func() {
+	var menuBtn *kbButton
+	menuBtn = newIconButton("", theme.MoreVerticalIcon(), func() {
 		menu := fyne.NewMenu("",
 			fyne.NewMenuItem("Edit…", func() { u.componentDialog(c) }),
 			fyne.NewMenuItem("Copy path", func() { u.app.Clipboard().SetContent(c.Path) }),
@@ -630,9 +630,9 @@ func (u *ui) card(c *Component) fyne.CanvasObject {
 
 	path := NewPathLabel(c.Path)
 
-	files := widget.NewButtonWithIcon("Files", theme.FolderOpenIcon(), func() { u.run(u.board.FilesCmd(c), c) })
-	term := widget.NewButtonWithIcon("Terminal", theme.ComputerIcon(), func() { u.run(u.board.TerminalCmd(c), c) })
-	custom := widget.NewButtonWithIcon(shorten(u.board.CustomLabel(c), 12), theme.MediaPlayIcon(), func() { u.run(u.board.CustomCmd(c), c) })
+	files := newIconButton("Files", theme.FolderOpenIcon(), func() { u.run(u.board.FilesCmd(c), c) })
+	term := newIconButton("Terminal", theme.ComputerIcon(), func() { u.run(u.board.TerminalCmd(c), c) })
+	custom := newIconButton(shorten(u.board.CustomLabel(c), 12), theme.MediaPlayIcon(), func() { u.run(u.board.CustomCmd(c), c) })
 	if strings.TrimSpace(u.board.CustomCmd(c)) == "" {
 		custom.Disable()
 	}
@@ -677,7 +677,7 @@ func (u *ui) newComponentDialog() {
 	swatch := canvas.NewRectangle(color.Transparent)
 	swatch.CornerRadius = 4
 	swatch.SetMinSize(fyne.NewSize(14, 14))
-	projBtn := widget.NewButton("", nil)
+	projBtn := newButton("", nil)
 	projBtn.Alignment = widget.ButtonAlignLeading
 	projBtn.Importance = widget.LowImportance
 	showProj := func() {
@@ -704,8 +704,8 @@ func (u *ui) newComponentDialog() {
 	projBtn.OnTapped = pickProject
 	picker.OnTab = pickProject
 
-	var d *dialog.FormDialog
-	d = dialog.NewForm("New component", "Add", "Cancel", []*widget.FormItem{
+	var d *formDialog
+	d = newFormDialog("New component", "Add", "Cancel", []*widget.FormItem{
 		// The fuzzy finder gets extra-large text, like the other dialog inputs.
 		widget.NewFormItem("Folder", newLargeField(u.app, picker)),
 		widget.NewFormItem("Project", projRow),
@@ -842,7 +842,7 @@ func (u *ui) componentDialog(c *Component) {
 		}
 		return nil
 	}
-	browse := widget.NewButtonWithIcon("", theme.FolderOpenIcon(), func() {
+	browse := newIconButton("", theme.FolderOpenIcon(), func() {
 		fd := dialog.NewFolderOpen(func(lu fyne.ListableURI, err error) {
 			if err != nil || lu == nil {
 				return
@@ -899,8 +899,8 @@ func (u *ui) componentDialog(c *Component) {
 		widget.NewFormItem("", help),
 	}
 
-	var d *dialog.FormDialog
-	d = dialog.NewForm("Edit component", "Save", "Cancel", items, func(confirm bool) {
+	var d *formDialog
+	d = newFormDialog("Edit component", "Save", "Cancel", items, func(confirm bool) {
 		if !confirm {
 			return
 		}
@@ -979,7 +979,7 @@ func (u *ui) projectDialogIn(p *Project, parentID string) {
 		r := canvas.NewRectangle(parseHex(hex))
 		r.CornerRadius = 4
 		r.SetMinSize(fyne.NewSize(22, 22))
-		b := widget.NewButton("", func() {
+		b := newButton("", func() {
 			chosen = hex
 			swatch.FillColor = parseHex(hex)
 			swatch.Refresh()
@@ -987,7 +987,7 @@ func (u *ui) projectDialogIn(p *Project, parentID string) {
 		b.Importance = widget.LowImportance
 		quick.Add(container.NewStack(b, container.NewPadded(r)))
 	}
-	more := widget.NewButton("More…", func() {
+	more := newButton("More…", func() {
 		cp := dialog.NewColorPicker("Project colour", "", func(col color.Color) {
 			chosen = toHex(col)
 			swatch.FillColor = parseHex(chosen)
@@ -1012,7 +1012,7 @@ func (u *ui) projectDialogIn(p *Project, parentID string) {
 	if isNew {
 		title, ok = "New project", "Create"
 	}
-	d := dialog.NewForm(title, ok, "Cancel", []*widget.FormItem{
+	d := newFormDialog(title, ok, "Cancel", []*widget.FormItem{
 		widget.NewFormItem("Name", newLargeField(u.app, nameE)),
 		widget.NewFormItem("Colour", colorRow),
 		widget.NewFormItem("Parent project", parentSel),
@@ -1038,6 +1038,9 @@ func (u *ui) projectDialogIn(p *Project, parentID string) {
 		}
 		u.save()
 		u.refresh()
+		if isNew {
+			u.revealNewProject(p) // on the graph: show its new node
+		}
 	}, u.win)
 	d.Resize(fyne.NewSize(520, 0))
 	modals.show(d)
@@ -1064,7 +1067,7 @@ func (u *ui) settingsDialog() {
 	origZoom := textZoom(u.app)
 	zoom := origZoom
 	zoomLbl := widget.NewLabel(zoomText(zoom))
-	var d *dialog.FormDialog
+	var d *formDialog
 	setZoom := func(z float64) {
 		z = clampZoom(z)
 		if math.Abs(z-zoom) < 1e-9 {
@@ -1082,7 +1085,7 @@ func (u *ui) settingsDialog() {
 	slider.Step = textZoomStep
 	slider.SetValue(zoom)
 	slider.OnChanged = setZoom
-	reset := widget.NewButton("Reset", func() { slider.SetValue(textZoomDefault) })
+	reset := newButton("Reset", func() { slider.SetValue(textZoomDefault) })
 	reset.Importance = widget.LowImportance
 	zoomRow := container.NewBorder(nil, nil, nil, container.NewHBox(zoomLbl, reset), slider)
 
@@ -1102,7 +1105,7 @@ func (u *ui) settingsDialog() {
 	help.Importance = widget.LowImportance
 	help.Wrapping = fyne.TextWrapWord
 
-	d = dialog.NewForm("Settings", "Save", "Cancel", []*widget.FormItem{
+	d = newFormDialog("Settings", "Save", "Cancel", []*widget.FormItem{
 		widget.NewFormItem("Text size", zoomRow),
 		widget.NewFormItem("Project colour on", colourSel),
 		widget.NewFormItem("Graph layout", graphSel),

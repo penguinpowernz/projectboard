@@ -48,7 +48,7 @@ type projectPages struct {
 	pageBg    *canvas.Rectangle
 	headBg    *canvas.Rectangle
 	headTitle *widget.Label
-	back      *widget.Button
+	back      *kbButton
 	subHead   *widget.Label // "Sub-projects", shown when there are any
 	subGrid   *fyne.Container
 	compHead  *widget.Label // "Components", shown with sub-projects
@@ -65,7 +65,7 @@ func (u *ui) buildProjectPages() *projectPages {
 	listHint.Alignment = fyne.TextAlignCenter
 	pp.listHint = container.NewCenter(listHint)
 	title := widget.NewLabelWithStyle("Projects", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-	newProj := widget.NewButtonWithIcon("New project", theme.ContentAddIcon(), func() { u.projectDialog(nil) })
+	newProj := newIconButton("New project", theme.ContentAddIcon(), func() { u.projectDialog(nil) })
 	newProj.Importance = widget.LowImportance
 	listHead := container.NewBorder(nil, nil, nil, newProj, title)
 	pp.listPane = container.NewBorder(container.NewPadded(listHead), nil, nil, nil,
@@ -78,7 +78,7 @@ func (u *ui) buildProjectPages() *projectPages {
 	pp.headTitle = widget.NewLabelWithStyle("", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	pp.headTitle.Truncation = fyne.TextTruncateEllipsis
 	// Back goes up to the parent project, or to the projects page.
-	back := widget.NewButtonWithIcon("Projects", theme.NavigateBackIcon(), func() {
+	back := newIconButton("Projects", theme.NavigateBackIcon(), func() {
 		if p := u.board.Project(pp.projectID); p != nil {
 			if parent := u.board.Project(p.ParentID); parent != nil {
 				u.showProjectPage(parent)
@@ -89,13 +89,13 @@ func (u *ui) buildProjectPages() *projectPages {
 	})
 	back.Importance = widget.LowImportance
 	pp.back = back
-	edit := widget.NewButtonWithIcon("", theme.DocumentCreateIcon(), func() {
+	edit := newIconButton("", theme.DocumentCreateIcon(), func() {
 		if p := u.board.Project(pp.projectID); p != nil {
 			u.projectDialog(p)
 		}
 	})
 	edit.Importance = widget.LowImportance
-	addSub := widget.NewButtonWithIcon("Sub-project", theme.ContentAddIcon(), func() {
+	addSub := newIconButton("Sub-project", theme.ContentAddIcon(), func() {
 		if u.board.Project(pp.projectID) != nil {
 			u.projectDialogIn(nil, pp.projectID)
 		}

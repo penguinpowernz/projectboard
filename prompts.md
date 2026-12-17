@@ -188,8 +188,25 @@ can be viwed by the user and optinally copied to be pasted into the agent chat.
 When you are in a component, or have a component selected, you can filter/choose various different views like tasks, agent tasks,
 reminders, notes, reminders and research tasks. for now just show a placeholder modal when these are selected.
 
-# task 36
+# --task 36--
 
-after creating a new project from he graph page it should pop up on the graph as a new node instaed of
-taking you to the project page.
+--after creating a new project from he graph page it should pop up on the graph as a new node instaed of
+taking you to the project page.--
 
+# --task 37--
+
+--if the graph mode is absolute and you drag a project node into a project halo (too add it to the group), after adding it
+the project node position should not change so it goes back to where it was, now with a new link--
+
+# --task 38--
+
+--the enter key should work on all buttons.--
+
+# task 39
+
+I should be able to select multiple nodes by dragging a selection box around them for the purpose of
+moving them around as one.
+
+# --task 40--
+
+--right click dragging on a project should move the project and all its nodes at the same time--

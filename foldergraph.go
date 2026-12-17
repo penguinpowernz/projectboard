@@ -58,12 +58,24 @@ type ageBand struct {
 	maxAge time.Duration // 0: no limit
 }
 
+const (
+	ageDay      = 24 * time.Hour
+	ageYear     = 365 * ageDay
+	ageHalfYear = ageYear / 2
+)
+
+// ageBands run from today out to three years back, in six month steps
+// after the first year; anything older shares the outermost orbit.
 var ageBands = []ageBand{
-	{"Today", 24 * time.Hour},
-	{"Past week", 7 * 24 * time.Hour},
-	{"Past month", 31 * 24 * time.Hour},
-	{"Past year", 365 * 24 * time.Hour},
-	{"Older", 0},
+	{"Today", ageDay},
+	{"Past week", 7 * ageDay},
+	{"Past month", 31 * ageDay},
+	{"Past year", ageYear},
+	{"1–1½ years ago", ageYear + ageHalfYear},
+	{"1½–2 years ago", 2 * ageYear},
+	{"2–2½ years ago", 2*ageYear + ageHalfYear},
+	{"2½–3 years ago", 3 * ageYear},
+	{"Over 3 years ago", 0},
 }
 
 // bandOf returns the index into ageBands for a modification time.

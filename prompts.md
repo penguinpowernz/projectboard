@@ -286,10 +286,10 @@ and able to be given a name.  it can then be moved and resized. it does not inte
 nodes it is just a visual device to represent some nodes as different from others. it should not
 prevent clicking on nodes that are within it. the nodes should be "on top" when you are clicking.
 
-# task 52
+# --task 52--
 
-the folder view should push back further in the timeline with 3 years the max and 1 year ago and
-and 2 years ago with 6 month bands.
+--the folder view should push back further in the timeline with 3 years the max and 1 year ago and
+and 2 years ago with 6 month bands.--
 
 
 # task 53

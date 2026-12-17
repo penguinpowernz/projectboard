@@ -236,3 +236,45 @@ a text area to edit the wiki.--
 --the context sidebar should deconflict its hotkeys with eth modal. when the modal is shown and
 has focus it should have the sidebars hotkeys on it so that the sidebar can still receive hot
 key signals while the modal is shown.--
+
+# --task 44--
+
+--the embedded terminal page should be able to have multiple tabs across the top.--
+
+
+# task 45
+
+the theme is too bright. add 3 some themes incluing one that makse the background of the app
+black, including some elements (i don't know if they just use transparent to show the bg
+throught it right now or not but that is prerfeable to making every element balck).
+
+# task 46
+
+on the modal the a button (a or SHIFT+A if it is not yet taken) should open a list of agent tasks in a modal
+and from here you can filter and select a task with the arrow keys pushing enter will start
+the configured agent (as per settings - eg.g claude-code)  and give it the WD and the text of
+the agent task. this will be spawned in a tmux session in componetns terminal page on a new tab.
+(or the user can configure in the settings to open it in a OS terminal)
+
+# task 47
+
+the graph quick selector feature with the spacebar should not use capitalized letters unless
+it is referncing that the user pushes the shift button to do a capital letter.
+
+# task 48
+
+on the components page after unlock actions with ctrl+T , andpush the hotkey (e.g. T), after that
+the things should lock again.
+
+# task 49
+
+a list of running termnals needs to be shown and if they are running something or not. pushing CTRL+T
+will open that list as a modal that is serachable and selecting the terminals. with a terminal selected
+the enter key takes you to that terminal or you can push x to kill the terminal and any process its
+running or b to start an new terminal in the same dir. the terminals in the list should show the
+pwd and the running process (if easily possible).
+
+# task 50
+
+when creating a component from the folders page, we don't need to be taken the compenents page,
+just show a toaster that says it was created.

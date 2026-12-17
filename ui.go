@@ -113,7 +113,7 @@ func newUI(a fyne.App, b *Board) *ui {
 		}
 	})
 	modals.install(u.win) // Escape closes the topmost dialog
-	u.win.SetOnDropped(u.onDropped)
+	u.win.SetOnDropped(u.dropped)
 	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyN, Modifier: fyne.KeyModifierShortcutDefault},
 		func(fyne.Shortcut) {
 			if u.view == viewProjects {
@@ -136,6 +136,7 @@ func newUI(a fyne.App, b *Board) *ui {
 		func(fyne.Shortcut) { u.graphNodeSwitcher() }) // graphfind.go
 	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyT, Modifier: fyne.KeyModifierShortcutDefault},
 		func(fyne.Shortcut) { u.info.toggleLock() }) // component page's action lock
+	u.installTerminalShortcuts() // terminal page tabs (componentpage.go)
 	u.setView(a.Preferences().StringWithFallback("view", viewCards))
 	u.refresh()
 	return u
@@ -1227,19 +1228,6 @@ func (u *ui) deleteComponent(c *Component) {
 			u.save()
 			u.refresh()
 		}, u.win)
-}
-
-// onDropped adds every dropped path straight to the board.
-func (u *ui) onDropped(_ fyne.Position, uris []fyne.URI) {
-	var paths []string
-	for _, uri := range uris {
-		if uri.Scheme() == "file" {
-			paths = append(paths, uri.Path())
-		}
-	}
-	if len(paths) > 0 {
-		u.addComponents(paths...)
-	}
 }
 
 // --------------------------------------------------------------- helpers

@@ -1,0 +1,605 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/driver/desktop"
+	"fyne.io/fyne/v2/layout"
+	"fyne.io/fyne/v2/theme"
+	"fyne.io/fyne/v2/widget"
+)
+
+// The component info page takes over the whole window for one component:
+// its name in large letters with its full path and a copy button, the
+// graph's action buttons, its context's lists (agent tasks, tasks, notes,
+// research, reminders) as cards in a 3 by 2 grid with an overview in the
+// last cell, and its wiki page rendered as markdown below. It is opened by
+// double-clicking a component card, or with p on a component's actions;
+// Esc or the Board button goes back.
+//
+// The action buttons start locked (dim, and their keys do nothing) so that
+// typing on the page can't run something by accident; Ctrl+T unlocks them,
+// and locks them again.
+//
+// The lists and wiki are the same Context the context drawer shows
+// (Board.Contexts["c:<id>"]); the drawer is hidden while the page is shown,
+// and each refreshes the other after a change.
+
+// infoSectionOrder is the order of the context's sections in the grid,
+// as indexes into ctxSections().
+var infoSectionOrder = []int{2, 1, 0, 3, 4} // agent tasks, tasks, notes, research, reminders
+
+type infoPage struct {
+	u      *ui
+	compID string // component shown, "" when the page is hidden
+
+	pane  fyne.CanvasObject
+	focus *pageFocus // takes the keyboard for the action keys
+
+	title   *canvas.Text
+	path    *widget.Label
+	copyBtn *kbButton
+
+	lockIcon *widget.Icon
+	lockNote *widget.Label
+	bar      *fyne.Container // holds the action grid
+	keys     map[rune]func()
+	unlocked bool
+
+	sections []*ctxSection
+	heads    []*widget.Label
+	adds     []*pageEntry
+	summary  *widget.Label
+
+	wikiView  *widget.RichText
+	wikiTap   *doubleTapCard
+	wikiEdit  *pageWikiEntry
+	loading   bool // setting the wiki text, not the user typing
+	dirty     bool // wiki edited since last save
+	saveTimer *time.Timer
+}
+
+func (u *ui) buildInfoPage() *infoPage {
+	p := &infoPage{u: u, keys: map[rune]func(){}}
+	k := relTextScale() / textZoomDefault
+
+	back := newIconButton("Board", theme.NavigateBackIcon(), u.hideInfoPage)
+	back.Importance = widget.LowImportance
+
+	p.title = canvas.NewText("", theme.Color(theme.ColorNameForeground))
+	p.title.TextStyle = fyne.TextStyle{Bold: true}
+	p.title.TextSize = theme.TextHeadingSize() * 1.6
+	p.path = widget.NewLabel("")
+	p.path.TextStyle = fyne.TextStyle{Monospace: true}
+	p.path.Wrapping = fyne.TextWrapBreak
+	p.copyBtn = newIconButton("Copy", theme.ContentCopyIcon(), p.copyPath)
+	p.copyBtn.Importance = widget.LowImportance
+	pathRow := container.NewBorder(nil, nil, nil, container.NewVBox(p.copyBtn), p.path)
+	head := container.NewVBox(container.NewHBox(back), p.title, pathRow)
+
+	p.lockIcon = widget.NewIcon(theme.WarningIcon())
+	p.lockNote = widget.NewLabel("")
+	p.lockNote.Importance = widget.LowImportance
+	lockRow := container.NewHBox(p.lockIcon, p.lockNote)
+	p.bar = container.NewStack()
+
+	// The context's lists, as cards.
+	all := ctxSections()
+	cells := make([]fyne.CanvasObject, 0, 6)
+	for _, i := range infoSectionOrder {
+		s := all[i]
+		s.list = container.NewVBox()
+		lbl := widget.NewLabelWithStyle(s.title, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+		add := newPageEntry(p)
+		add.SetPlaceHolder(fmt.Sprintf("Add %s…", s.noun))
+		add.OnSubmitted = func(text string) {
+			if p.addItem(s, text) {
+				add.SetText("")
+			}
+		}
+		scroll := container.NewVScroll(s.list)
+		scroll.SetMinSize(fyne.NewSize(0, 170*k))
+		p.sections = append(p.sections, s)
+		p.heads = append(p.heads, lbl)
+		p.adds = append(p.adds, add)
+		cells = append(cells, infoCard(container.NewBorder(lbl, add, nil, nil, scroll)))
+	}
+	p.summary = widget.NewLabel("")
+	p.summary.Wrapping = fyne.TextWrapWord
+	overview := widget.NewLabelWithStyle("Overview", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	cells = append(cells, infoCard(container.NewBorder(overview, nil, nil, nil, p.summary)))
+	grid := container.NewGridWithColumns(3, cells...)
+
+	// The wiki: rendered markdown, double-click to edit.
+	p.wikiView = widget.NewRichText()
+	p.wikiView.Wrapping = fyne.TextWrapWord
+	p.wikiTap = newDoubleTapCard(container.NewPadded(p.wikiView), p.editWiki)
+	p.wikiTap.onPress = p.takeKeyboard
+	p.wikiEdit = newPageWikiEntry(p)
+	p.wikiEdit.SetPlaceHolder("Freeform notes, in markdown…")
+	p.wikiEdit.OnChanged = func(string) { p.wikiChanged() }
+	p.wikiEdit.Hide()
+	wikiHead := widget.NewLabelWithStyle("Wiki page", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	wikiHint := widget.NewLabel("double-click to edit · Esc to finish")
+	wikiHint.Importance = widget.LowImportance
+	wiki := infoCard(container.NewBorder(container.NewHBox(wikiHead, wikiHint), nil, nil, nil,
+		container.NewStack(p.wikiTap, p.wikiEdit)))
+
+	body := container.NewVBox(head, widget.NewSeparator(), lockRow, p.bar, widget.NewSeparator(), grid, wiki)
+	// The focus widget sits behind everything: clicking an empty part of
+	// the page gives it the keyboard, for the action keys.
+	p.focus = newPageFocus(p)
+	pane := container.NewStack(p.focus, container.NewVScroll(container.NewPadded(body)))
+	pane.Hide()
+	p.pane = pane
+	return p
+}
+
+// infoCard puts content on a rounded card background.
+func infoCard(content fyne.CanvasObject) fyne.CanvasObject {
+	bg := canvas.NewRectangle(theme.Color(theme.ColorNameInputBackground))
+	bg.CornerRadius = 10
+	bg.StrokeWidth = 1
+	bg.StrokeColor = theme.Color(theme.ColorNameSeparator)
+	return container.NewPadded(container.NewStack(bg, container.NewPadded(content)))
+}
+
+// visible reports whether the page is showing a component.
+func (p *infoPage) visible() bool { return p != nil && p.compID != "" }
+
+func (p *infoPage) key() string { return "c:" + p.compID }
+
+// comp is the component shown, nil if none or it has been removed.
+func (p *infoPage) comp() *Component {
+	if p.compID == "" {
+		return nil
+	}
+	for _, c := range p.u.board.Components {
+		if c.ID == p.compID {
+			return c
+		}
+	}
+	return nil
+}
+
+// showInfoPage shows c's page full-window, its actions locked.
+func (u *ui) showInfoPage(c *Component) {
+	p := u.info
+	u.ctx.flush() // the drawer's wiki edits, before the page reads the wiki
+	if p.compID != c.ID {
+		p.flush()
+		p.stopEditingWiki()
+	}
+	p.compID = c.ID
+	p.unlocked = false
+	u.graph.Deselect()
+	u.graph.SetHints(false)
+	if cp := u.cpage; cp.pane.Visible() {
+		cp.compID, cp.back = "", ""
+		cp.body.Objects = nil
+		cp.body.Refresh()
+		cp.pane.Hide()
+	}
+	u.root.Hide()
+	p.pane.Show()
+	p.refresh()
+	p.takeKeyboard()
+}
+
+// hideInfoPage goes back to the board.
+func (u *ui) hideInfoPage() {
+	p := u.info
+	if !p.visible() {
+		return
+	}
+	p.leave()
+	u.root.Show()
+	u.win.Canvas().Unfocus()
+	u.ctx.refresh()
+}
+
+// leave hides the page without showing anything in its place.
+func (p *infoPage) leave() {
+	p.flush()
+	p.stopEditingWiki()
+	p.compID = ""
+	p.unlocked = false
+	p.pane.Hide()
+}
+
+// refresh redraws the page from the board, e.g. after an edit, and goes
+// back to the board if the component has gone.
+func (p *infoPage) refresh() {
+	if !p.visible() {
+		return
+	}
+	c := p.comp()
+	if c == nil {
+		p.u.hideInfoPage()
+		return
+	}
+	// canvas.Text doesn't truncate and its width would widen the window,
+	// so a very long name is cut short.
+	title := []rune(componentTitle(c))
+	if len(title) > 48 {
+		title = append(title[:47], '…')
+	}
+	p.title.Text = string(title)
+	p.title.Color = theme.Color(theme.ColorNameForeground)
+	p.title.Refresh()
+	p.path.SetText(c.Path)
+	p.buildBar(c)
+
+	ctx := p.u.board.ContextFor(p.key())
+	key := p.key()
+	for i, s := range p.sections {
+		var items []*ContextItem
+		if ctx != nil {
+			items = *s.items(ctx)
+		}
+		p.heads[i].SetText(sectionTitle(s, items))
+		s.list.Objects = s.list.Objects[:0]
+		for _, it := range items {
+			s.list.Add(p.u.ctxItemRow(key, s, it, p.changed))
+		}
+		s.list.Refresh()
+	}
+	p.summary.SetText(p.summaryText(c, ctx))
+
+	wiki := ""
+	if ctx != nil {
+		wiki = ctx.Wiki
+	}
+	if !p.wikiEdit.Visible() {
+		p.renderWiki(wiki)
+	}
+}
+
+// summaryText is the overview card: the project, what is still open and
+// the size of the wiki.
+func (p *infoPage) summaryText(c *Component, ctx *Context) string {
+	var b strings.Builder
+	proj := "none"
+	if pr := p.u.board.Project(c.ProjectID); pr != nil {
+		proj = strings.Join(p.u.board.ProjectPath(pr), " › ")
+	}
+	fmt.Fprintf(&b, "Project: %s\n", proj)
+	open, all := 0, 0
+	words := 0
+	if ctx != nil {
+		for _, s := range p.sections {
+			for _, it := range *s.items(ctx) {
+				all++
+				if s.checkable && !it.Done {
+					open++
+				}
+			}
+		}
+		words = len(strings.Fields(ctx.Wiki))
+	}
+	fmt.Fprintf(&b, "Items: %d (%d still to do)\n", all, open)
+	if words == 0 {
+		b.WriteString("Wiki: empty\n")
+	} else {
+		fmt.Fprintf(&b, "Wiki: %d words\n", words)
+	}
+	b.WriteString("\nCtrl+T unlocks the actions · Esc goes back")
+	return b.String()
+}
+
+// ------------------------------------------------------------- actions
+
+// buildBar lays out the component's actions like the graph's action bar:
+// dim and inert while locked, lit and pressable by their keys once
+// unlocked. The page's own "open component page" action is left out.
+func (p *infoPage) buildBar(c *Component) {
+	keys := map[rune]func(){}
+	var cells []fyne.CanvasObject
+	for _, a := range p.u.componentKeyActions(c) {
+		if a.key == 'p' {
+			continue
+		}
+		run := a.run
+		press := func() {
+			if p.unlocked {
+				run()
+			}
+		}
+		if !p.unlocked {
+			a.disabled = true
+		}
+		setKey(keys, a, press)
+		cells = append(cells, container.NewPadded(keyButton(a, press)))
+	}
+	p.keys = keys
+	cols := max(1, min(4, len(cells)))
+	p.bar.Objects = []fyne.CanvasObject{container.NewGridWithColumns(cols, cells...)}
+	p.bar.Refresh()
+
+	if p.unlocked {
+		p.lockIcon.SetResource(theme.ConfirmIcon())
+		p.lockNote.SetText("Unlocked · press a button's letter to use it · Ctrl+T to lock")
+	} else {
+		p.lockIcon.SetResource(theme.WarningIcon())
+		p.lockNote.SetText("Locked · press Ctrl+T to unlock the actions")
+	}
+}
+
+// toggleLock (Ctrl+T) unlocks or locks the action buttons.
+func (p *infoPage) toggleLock() {
+	if !p.visible() || modals.top() != nil {
+		return
+	}
+	c := p.comp()
+	if c == nil {
+		return
+	}
+	p.unlocked = !p.unlocked
+	p.buildBar(c)
+}
+
+// typedRune presses the action whose key is r, if the actions are
+// unlocked and no dialog is open.
+func (p *infoPage) typedRune(r rune) {
+	if !p.visible() || !p.unlocked || modals.top() != nil {
+		return
+	}
+	if f := lookupKey(p.keys, r); f != nil {
+		f()
+	}
+}
+
+// typedKey: Escape closes a dialog if one is open, else goes back.
+func (p *infoPage) typedKey(k *fyne.KeyEvent) {
+	if k.Name == fyne.KeyEscape && !modals.closeTop() {
+		p.u.hideInfoPage()
+	}
+}
+
+func (p *infoPage) copyPath() {
+	c := p.comp()
+	if c == nil {
+		return
+	}
+	p.u.app.Clipboard().SetContent(c.Path)
+	p.copyBtn.SetText("Copied")
+	time.AfterFunc(1500*time.Millisecond, func() {
+		fyne.Do(func() { p.copyBtn.SetText("Copy") })
+	})
+}
+
+// takeKeyboard focuses the page itself (not a text box), so the action
+// keys work. Not while a dialog is open.
+func (p *infoPage) takeKeyboard() {
+	if p.visible() && modals.top() == nil {
+		p.u.win.Canvas().Focus(p.focus)
+	}
+}
+
+// ------------------------------------------------------------- context
+
+// addItem adds text to section s of the component's context, reporting
+// whether it did.
+func (p *infoPage) addItem(s *ctxSection, text string) bool {
+	text = strings.TrimSpace(text)
+	if text == "" || p.comp() == nil {
+		return false
+	}
+	items := s.items(p.u.board.EnsureContext(p.key()))
+	*items = append(*items, &ContextItem{ID: newID(), Text: text})
+	p.changed()
+	return true
+}
+
+// changed saves the board and redraws the page, and the drawer, which
+// may show the same context.
+func (p *infoPage) changed() {
+	p.flush()
+	p.u.board.PruneContexts()
+	p.u.save()
+	p.refresh()
+	p.u.ctx.refresh()
+}
+
+func (p *infoPage) renderWiki(md string) {
+	if strings.TrimSpace(md) == "" {
+		md = "*No wiki page yet. Double-click here to write one.*"
+	}
+	p.wikiView.ParseMarkdown(md)
+}
+
+// editWiki swaps the rendered wiki for a text box holding its markdown.
+func (p *infoPage) editWiki() {
+	if p.comp() == nil || modals.top() != nil {
+		return
+	}
+	wiki := ""
+	if ctx := p.u.board.ContextFor(p.key()); ctx != nil {
+		wiki = ctx.Wiki
+	}
+	p.loading = true
+	p.wikiEdit.SetText(wiki)
+	p.loading = false
+	p.wikiTap.Hide()
+	p.wikiEdit.Show()
+	p.u.win.Canvas().Focus(p.wikiEdit)
+}
+
+// stopEditingWiki saves the wiki and shows it rendered again.
+func (p *infoPage) stopEditingWiki() {
+	p.flush()
+	if !p.wikiEdit.Visible() {
+		return
+	}
+	p.wikiEdit.Hide()
+	p.wikiTap.Show()
+	wiki := ""
+	if ctx := p.u.board.ContextFor(p.key()); ctx != nil {
+		wiki = ctx.Wiki
+	}
+	p.renderWiki(wiki)
+	p.u.ctx.refresh()
+}
+
+// wikiChanged keeps the typed wiki text and saves it once typing pauses.
+func (p *infoPage) wikiChanged() {
+	if p.loading || p.comp() == nil {
+		return
+	}
+	p.u.board.EnsureContext(p.key()).Wiki = p.wikiEdit.Text
+	p.dirty = true
+	if p.saveTimer != nil {
+		p.saveTimer.Stop()
+	}
+	p.saveTimer = time.AfterFunc(wikiSaveDelay, func() { fyne.Do(p.flush) })
+}
+
+// flush saves wiki edits not yet saved.
+func (p *infoPage) flush() {
+	if p.saveTimer != nil {
+		p.saveTimer.Stop()
+		p.saveTimer = nil
+	}
+	if !p.dirty {
+		return
+	}
+	p.dirty = false
+	p.u.board.PruneContexts()
+	p.u.save()
+}
+
+// stopTimer drops a pending wiki save, reporting whether there were
+// unsaved edits (main.go saves them itself on exit).
+func (p *infoPage) stopTimer() bool {
+	if p.saveTimer != nil {
+		p.saveTimer.Stop()
+		p.saveTimer = nil
+	}
+	d := p.dirty
+	p.dirty = false
+	return d
+}
+
+// ------------------------------------------------------------- widgets
+
+// pageFocus fills the page behind its contents. Clicking an empty part of
+// the page focuses it; while focused, typed keys go to the page's actions.
+type pageFocus struct {
+	widget.BaseWidget
+	p *infoPage
+}
+
+var (
+	_ fyne.Focusable = (*pageFocus)(nil)
+	_ fyne.Tappable  = (*pageFocus)(nil)
+)
+
+func newPageFocus(p *infoPage) *pageFocus {
+	f := &pageFocus{p: p}
+	f.ExtendBaseWidget(f)
+	return f
+}
+
+func (f *pageFocus) CreateRenderer() fyne.WidgetRenderer {
+	return widget.NewSimpleRenderer(layout.NewSpacer())
+}
+
+func (f *pageFocus) MinSize() fyne.Size      { return fyne.NewSize(0, 0) }
+func (f *pageFocus) Tapped(*fyne.PointEvent) { f.p.takeKeyboard() }
+func (f *pageFocus) FocusGained()            {}
+func (f *pageFocus) FocusLost()              {}
+
+// TypedRune: with a dialog open (e.g. Ctrl+P's actions grid) the page
+// keeps the keyboard, so the dialog's own keys are passed on to it.
+func (f *pageFocus) TypedRune(r rune) {
+	if top := modals.top(); top != nil {
+		if top.onRune != nil {
+			top.onRune(r)
+		}
+		return
+	}
+	f.p.typedRune(r)
+}
+func (f *pageFocus) TypedKey(k *fyne.KeyEvent) { f.p.typedKey(k) }
+
+// pageEntry is a one-line "add item" box on the page. Escape gives the
+// keyboard back to the page; Ctrl+T still toggles the lock.
+type pageEntry struct {
+	widget.Entry
+	p *infoPage
+}
+
+func newPageEntry(p *infoPage) *pageEntry {
+	e := &pageEntry{p: p}
+	e.Wrapping = fyne.TextWrap(fyne.TextTruncateClip) // as widget.NewEntry
+	e.ExtendBaseWidget(e)
+	return e
+}
+
+func (e *pageEntry) TypedKey(k *fyne.KeyEvent) {
+	if k.Name == fyne.KeyEscape {
+		if !modals.closeTop() {
+			e.p.takeKeyboard()
+		}
+		return
+	}
+	e.Entry.TypedKey(k)
+}
+
+func (e *pageEntry) TypedShortcut(s fyne.Shortcut) {
+	if isLockShortcut(s) {
+		e.p.toggleLock()
+		return
+	}
+	e.Entry.TypedShortcut(s)
+}
+
+// pageWikiEntry is the multi-line box the wiki is edited in. Losing focus
+// or Escape saves it and shows it rendered again.
+type pageWikiEntry struct {
+	widget.Entry
+	p *infoPage
+}
+
+func newPageWikiEntry(p *infoPage) *pageWikiEntry {
+	e := &pageWikiEntry{p: p}
+	e.MultiLine = true
+	e.Wrapping = fyne.TextWrapWord
+	e.SetMinRowsVisible(14)
+	e.ExtendBaseWidget(e)
+	return e
+}
+
+func (e *pageWikiEntry) FocusLost() {
+	e.Entry.FocusLost()
+	e.p.stopEditingWiki()
+}
+
+func (e *pageWikiEntry) TypedKey(k *fyne.KeyEvent) {
+	if k.Name == fyne.KeyEscape {
+		if !modals.closeTop() {
+			e.p.takeKeyboard() // FocusLost stops the editing
+		}
+		return
+	}
+	e.Entry.TypedKey(k)
+}
+
+func (e *pageWikiEntry) TypedShortcut(s fyne.Shortcut) {
+	if isLockShortcut(s) {
+		e.p.toggleLock()
+		return
+	}
+	e.Entry.TypedShortcut(s)
+}
+
+// isLockShortcut reports whether s is Ctrl+T.
+func isLockShortcut(s fyne.Shortcut) bool {
+	cs, ok := s.(*desktop.CustomShortcut)
+	return ok && cs.KeyName == fyne.KeyT && cs.Modifier == fyne.KeyModifierShortcutDefault
+}

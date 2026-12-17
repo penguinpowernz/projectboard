@@ -72,15 +72,22 @@ type contextDrawer struct {
 	saveTimer   *time.Timer
 }
 
-func (u *ui) buildContextDrawer() *contextDrawer {
-	d := &contextDrawer{u: u}
-	d.sections = []*ctxSection{
+// ctxSections makes a fresh set of the context's list sections, in the
+// drawer's order. The drawer and the component page (componentinfo.go)
+// each have their own set, as each section holds its widgets.
+func ctxSections() []*ctxSection {
+	return []*ctxSection{
 		{title: "Notes", noun: "note", key: 'n', items: func(c *Context) *[]*ContextItem { return &c.Notes }},
 		{title: "Tasks", noun: "task", key: 't', checkable: true, items: func(c *Context) *[]*ContextItem { return &c.Tasks }},
 		{title: "Agent tasks", noun: "agent task", key: 'a', checkable: true, items: func(c *Context) *[]*ContextItem { return &c.AgentTasks }},
 		{title: "Research", noun: "research task", key: 'x', checkable: true, items: func(c *Context) *[]*ContextItem { return &c.Research }},
 		{title: "Reminders", noun: "reminder", key: 'r', checkable: true, items: func(c *Context) *[]*ContextItem { return &c.Reminders }},
 	}
+}
+
+func (u *ui) buildContextDrawer() *contextDrawer {
+	d := &contextDrawer{u: u}
+	d.sections = ctxSections()
 
 	d.acc = widget.NewAccordion()
 	d.acc.MultiOpen = true
@@ -265,29 +272,34 @@ func sectionTitle(s *ctxSection, items []*ContextItem) string {
 	return fmt.Sprintf("%s (%d/%d)", s.title, open, len(items))
 }
 
-// itemRow is one item: a tick box for checkable sections, its text, and
-// edit and delete buttons.
+// itemRow is one item of the drawer's context.
 func (d *contextDrawer) itemRow(s *ctxSection, it *ContextItem) fyne.CanvasObject {
-	key := d.key
+	return d.u.ctxItemRow(d.key, s, it, d.changed)
+}
+
+// ctxItemRow is one item of key's context: a tick box for checkable
+// sections, its text, and edit and delete buttons. changed runs after the
+// item is edited, ticked or removed.
+func (u *ui) ctxItemRow(key string, s *ctxSection, it *ContextItem, changed func()) fyne.CanvasObject {
 	lbl := widget.NewLabel(it.Text)
 	lbl.Wrapping = fyne.TextWrapWord
 	if it.Done {
 		lbl.Importance = widget.LowImportance
 	}
-	edit := newIconButton("", theme.DocumentCreateIcon(), func() { d.editItem(key, s, it) })
+	edit := newIconButton("", theme.DocumentCreateIcon(), func() { u.editCtxItem(key, s, it, changed) })
 	edit.Importance = widget.LowImportance
-	del := newIconButton("", theme.DeleteIcon(), func() { d.removeItem(key, s, it) })
+	del := newIconButton("", theme.DeleteIcon(), func() { u.removeCtxItem(key, s, it, changed) })
 	del.Importance = widget.LowImportance
 	var left fyne.CanvasObject
 	if s.checkable {
 		chk := widget.NewCheck("", nil)
 		chk.SetChecked(it.Done)
 		chk.OnChanged = func(on bool) {
-			if !d.u.board.hasContextOwner(key) {
+			if !u.board.hasContextOwner(key) {
 				return
 			}
 			it.Done = on
-			d.changed()
+			changed()
 		}
 		left = chk
 	}
@@ -307,8 +319,8 @@ func (d *contextDrawer) addItem(s *ctxSection, text string) bool {
 	return true
 }
 
-// editItem changes an item's text in a dialog.
-func (d *contextDrawer) editItem(key string, s *ctxSection, it *ContextItem) {
+// editCtxItem changes an item's text in a dialog.
+func (u *ui) editCtxItem(key string, s *ctxSection, it *ContextItem, changed func()) {
 	e := newEscEntry()
 	e.SetText(it.Text)
 	e.Validator = func(t string) error {
@@ -319,23 +331,37 @@ func (d *contextDrawer) editItem(key string, s *ctxSection, it *ContextItem) {
 	}
 	var dlg *formDialog
 	dlg = newFormDialog("Edit "+s.noun, "Save", "Cancel", []*widget.FormItem{
-		widget.NewFormItem("Text", newLargeField(d.u.app, e)),
+		widget.NewFormItem("Text", newLargeField(u.app, e)),
 	}, func(ok bool) {
-		if !ok || !d.u.board.hasContextOwner(key) {
+		if !ok || !u.board.hasContextOwner(key) || !ctxHasItem(u.board.ContextFor(key), s, it) {
 			return
 		}
 		it.Text = strings.TrimSpace(e.Text)
-		d.changed()
-	}, d.u.win)
+		changed()
+	}, u.win)
 	e.OnSubmitted = func(string) { dlg.Submit() }
-	dlg.Resize(d.u.bigDialogSize(fyne.NewSize(560, 0)))
+	dlg.Resize(u.bigDialogSize(fyne.NewSize(560, 0)))
 	modals.show(dlg)
-	d.u.win.Canvas().Focus(e)
+	u.win.Canvas().Focus(e)
 }
 
-// removeItem deletes an item from key's context.
-func (d *contextDrawer) removeItem(key string, s *ctxSection, it *ContextItem) {
-	c := d.u.board.ContextFor(key)
+// ctxHasItem reports whether it is still in section s of c (it may have
+// been removed elsewhere while its edit dialog was open).
+func ctxHasItem(c *Context, s *ctxSection, it *ContextItem) bool {
+	if c == nil {
+		return false
+	}
+	for _, o := range *s.items(c) {
+		if o == it {
+			return true
+		}
+	}
+	return false
+}
+
+// removeCtxItem deletes an item from key's context.
+func (u *ui) removeCtxItem(key string, s *ctxSection, it *ContextItem, changed func()) {
+	c := u.board.ContextFor(key)
 	if c == nil {
 		return
 	}
@@ -351,14 +377,16 @@ func (d *contextDrawer) removeItem(key string, s *ctxSection, it *ContextItem) {
 		(*items)[i] = nil
 	}
 	*items = out
-	d.changed()
+	changed()
 }
 
-// changed saves the board and redraws the drawer after a list edit.
+// changed saves the board and redraws the drawer after a list edit, and
+// the component page too, which may show the same context.
 func (d *contextDrawer) changed() {
 	d.flush()
 	d.save()
 	d.refresh()
+	d.u.info.refresh()
 }
 
 func (d *contextDrawer) save() {
@@ -394,12 +422,14 @@ func (d *contextDrawer) flush() {
 
 // saveOnExit saves pending wiki edits once the app has stopped, when error
 // dialogs can no longer be shown.
+// The component page's pending wiki edits are saved here too.
 func (d *contextDrawer) saveOnExit() {
 	if d.saveTimer != nil {
 		d.saveTimer.Stop()
 		d.saveTimer = nil
 	}
-	if !d.dirty {
+	pageDirty := d.u.info != nil && d.u.info.stopTimer()
+	if !d.dirty && !pageDirty {
 		return
 	}
 	d.dirty = false
@@ -430,6 +460,9 @@ func (d *contextDrawer) toggleWikiPreview() {
 // toggleContextDrawer (Ctrl+/) shows or hides the context drawer. Shown
 // this way it takes the keyboard, so its add hotkeys work straight away.
 func (u *ui) toggleContextDrawer() {
+	if u.info.visible() {
+		return // the drawer is behind the component page, which shows the same
+	}
 	show := !u.ctx.pane.Visible()
 	u.setContextDrawer(show)
 	if show {

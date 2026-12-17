@@ -12,17 +12,19 @@ import (
 	"github.com/fyne-io/terminal"
 )
 
-// The component page takes over the whole window with an embedded terminal
-// running tmux in the component's folder. It is opened by double-clicking
-// a component card. Each component's terminal keeps running while you are
+// The component terminal page takes over the whole window with an embedded
+// terminal running tmux in the component's folder. It is opened with t on a
+// component's actions (graph bar, actions modal or component page). Each component's terminal keeps running while you are
 // back on the board, so returning to it picks up where you left off; when
-// tmux exits (the session ends or is detached) the terminal is dropped and the board shown.
+// tmux exits (the session ends or is detached) the terminal is dropped and
+// the board (or the component page it was opened from) shown.
 type componentPage struct {
 	pane   *fyne.Container
 	title  *widget.Label
 	path   *PathLabel
 	body   *fyne.Container // holds the shown component's terminal
 	compID string          // component shown, "" when the page is hidden
+	back   string          // component whose info page to go back to, "" for the board
 
 	terms map[string]*terminal.Terminal // running terminals by component ID
 }
@@ -50,6 +52,11 @@ func (u *ui) showComponentPage(c *Component) {
 		t = u.startTmux(c)
 		cp.terms[c.ID] = t
 	}
+	cp.back = ""
+	if u.info.visible() {
+		cp.back = u.info.compID
+		u.info.leave()
+	}
 	cp.compID = c.ID
 	cp.title.SetText(c.Name)
 	cp.path.SetPath(tildePath(c.Path))
@@ -60,15 +67,25 @@ func (u *ui) showComponentPage(c *Component) {
 	u.win.Canvas().Focus(t)
 }
 
-// hideComponentPage goes back to the board, leaving the terminal running.
+// hideComponentPage goes back to the board, or to the component page it
+// was opened from, leaving the terminal running.
 func (u *ui) hideComponentPage() {
 	cp := u.cpage
-	cp.compID = ""
+	back := cp.back
+	cp.compID, cp.back = "", ""
 	cp.body.Objects = nil
 	cp.body.Refresh()
 	cp.pane.Hide()
-	u.root.Show()
 	u.win.Canvas().Unfocus()
+	if back != "" {
+		for _, c := range u.board.Components {
+			if c.ID == back {
+				u.showInfoPage(c)
+				return
+			}
+		}
+	}
+	u.root.Show()
 }
 
 // startTmux makes a terminal that attaches to (or creates) the component's

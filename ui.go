@@ -70,6 +70,7 @@ type ui struct {
 
 	root  fyne.CanvasObject // the board: toolbar, sidebar and views
 	cpage *componentPage    // full-window component terminal (componentpage.go)
+	info  *infoPage         // full-window component page (componentinfo.go)
 
 	shown   bool // window is on screen rather than hidden in the tray (tray.go)
 	focused bool // app has keyboard focus
@@ -94,11 +95,19 @@ func newUI(a fyne.App, b *Board) *ui {
 	// graph (Space for key hints). Installed before modals so an open
 	// dialog gets them first.
 	u.win.Canvas().SetOnTypedRune(func(r rune) {
+		if u.info.visible() {
+			u.info.typedRune(r)
+			return
+		}
 		if u.view == viewGraph {
 			u.graph.TypedRune(r)
 		}
 	})
 	u.win.Canvas().SetOnTypedKey(func(k *fyne.KeyEvent) {
+		if u.info.visible() {
+			u.info.typedKey(k)
+			return
+		}
 		if u.view == viewGraph {
 			u.graph.TypedKey(k)
 		}
@@ -125,6 +134,8 @@ func newUI(a fyne.App, b *Board) *ui {
 		func(fyne.Shortcut) { u.toggleContextDrawer() })
 	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeySpace, Modifier: fyne.KeyModifierShortcutDefault},
 		func(fyne.Shortcut) { u.graphNodeSwitcher() }) // graphfind.go
+	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyT, Modifier: fyne.KeyModifierShortcutDefault},
+		func(fyne.Shortcut) { u.info.toggleLock() }) // component page's action lock
 	u.setView(a.Preferences().StringWithFallback("view", viewCards))
 	u.refresh()
 	return u
@@ -197,7 +208,8 @@ func (u *ui) build() fyne.CanvasObject {
 	u.split.Offset = 0.2
 	u.root = container.NewBorder(container.NewPadded(top), nil, nil, nil, u.split)
 	u.cpage = u.buildComponentPage()
-	return container.NewStack(u.root, u.cpage.pane)
+	u.info = u.buildInfoPage()
+	return container.NewStack(u.root, u.cpage.pane, u.info.pane)
 }
 
 // toggleSidebar (Ctrl+\) hides or shows the projects sidebar. The split
@@ -437,6 +449,7 @@ func (u *ui) refresh() {
 	}
 	u.refreshGrid()
 	u.ctx.refresh() // names may have changed, or the shown item gone
+	u.info.refresh()
 }
 
 // visible returns the projects and components the current filter shows.
@@ -487,6 +500,9 @@ func (u *ui) setView(v string) {
 	}
 	if v != viewGraph && v != viewFolders && v != viewProjects && v != viewProject {
 		v = viewCards
+	}
+	if u.info != nil && u.info.visible() {
+		u.hideInfoPage() // switching view goes back to the board
 	}
 	u.view = v
 	u.app.Preferences().SetString("view", v)
@@ -661,7 +677,7 @@ func (u *ui) card(c *Component) fyne.CanvasObject {
 	buttons := container.NewGridWithColumns(3, files, term, custom)
 
 	content := container.NewBorder(top, buttons, nil, nil, path)
-	card := newDoubleTapCard(container.NewStack(bg, container.NewPadded(content)), func() { u.showComponentPage(c) })
+	card := newDoubleTapCard(container.NewStack(bg, container.NewPadded(content)), func() { u.showInfoPage(c) })
 	card.onPress = func() { u.showContext("c:"+c.ID, false) } // context drawer follows the clicked card
 	return card
 }

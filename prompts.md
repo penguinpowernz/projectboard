@@ -218,9 +218,9 @@ moving them around as one.
 compentent with SHIFT+T opening the OS terminal.--
 
 
-# task 42
+# --task 42--
 
-compoentents shoudl have their own page. it should have the title at the top n large lettering
+--compoentents shoudl have their own page. it should have the title at the top n large lettering
 with the full path shown, with a copy button next to it. 
 
 it should have the style of the modal from the graph page under the title, but the buttons are 
@@ -229,7 +229,7 @@ the key binding to run the action.
 
 it should show the agents tasks, tasksl nots, reasearch taks, reminders in cards in a 2x3 grid
 with the wiki page rendered below it. double cliicking on the wiki page changes the element to
-a text area to edit the wiki.
+a text area to edit the wiki.--
 
 # task 43
 

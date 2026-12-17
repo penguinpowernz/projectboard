@@ -338,7 +338,9 @@ func (u *ui) componentSwitcher() {
 			c := comps[i]
 			for _, cur := range u.board.Components {
 				if cur == c { // not deleted meanwhile
-					if u.view == viewGraph {
+					if u.info.visible() {
+						u.showInfoPage(c) // on a component page: go to c's
+					} else if u.view == viewGraph {
 						u.showInGraph(c)
 					} else {
 						u.componentActions(c)

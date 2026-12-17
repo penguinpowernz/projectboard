@@ -102,9 +102,9 @@ pushing the corresponding key or letter will select the node.
 on these would do the action (open folder, termnal etc), but also each has a key assigned, so pushing that key while
 this menu is open will also do the associated action.--
 
-# task 21
+# --task 21--
 
-projects should be linked to subprojects in the graph mode.
+--projects should be linked to subprojects in the graph mode.--
 
 # --task 22--
 

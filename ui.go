@@ -311,6 +311,28 @@ func (u *ui) visible() (projs []*Project, comps []*Component) {
 	return projs, comps
 }
 
+// graphVisible widens a project filter for the graph view to the whole
+// project subtree, so a project shows with its sub-projects (linked to it)
+// and their components. Other filters are returned unchanged.
+func (u *ui) graphVisible(projs []*Project, comps []*Component) ([]*Project, []*Component) {
+	if u.board.Project(u.filter) == nil {
+		return projs, comps
+	}
+	in := func(id string) bool { return id != "" && u.board.IsAncestor(u.filter, id) }
+	projs, comps = nil, nil
+	for _, p := range u.board.Projects {
+		if in(p.ID) {
+			projs = append(projs, p)
+		}
+	}
+	for _, c := range u.board.Components {
+		if in(c.ProjectID) {
+			comps = append(comps, c)
+		}
+	}
+	return projs, comps
+}
+
 func (u *ui) setView(v string) {
 	if v == viewProject && u.board.Project(u.pages.projectID) == nil {
 		v = viewProjects // no project chosen (e.g. at startup)
@@ -396,6 +418,7 @@ func (u *ui) refreshGrid() {
 	}
 	projs, comps := u.visible()
 	if u.view == viewGraph {
+		projs, comps = u.graphVisible(projs, comps)
 		u.graph.Rebuild(projs, comps)
 	} else {
 		objs := make([]fyne.CanvasObject, 0, len(comps))

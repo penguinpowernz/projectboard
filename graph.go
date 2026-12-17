@@ -151,6 +151,17 @@ func (g *GraphView) Rebuild(projects []*Project, comps []*Component) {
 		g.addNode(n, parseHex(p.Color), p.Name, true)
 		byProject[p.ID] = n
 	}
+	// Link each shown sub-project to its shown parent project. Only the
+	// direct parent: a grandparent is reached through the parent's own link.
+	for _, p := range projects {
+		child, parent := byProject[p.ID], byProject[p.ParentID]
+		if child == nil || parent == nil || child == parent {
+			continue
+		}
+		l := canvas.NewLine(withAlpha(parseHex(p.Color), 0xd0))
+		l.StrokeWidth = 4
+		g.edges = append(g.edges, &gedge{a: parent, b: child, line: l})
+	}
 	for _, c := range comps {
 		n := &gnode{id: "c:" + c.ID, comp: c, r: componentRadius}
 		col := unassignedColor

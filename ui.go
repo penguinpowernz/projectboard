@@ -68,6 +68,14 @@ type ui struct {
 
 	pages *projectPages // projects page and project page (projectspage.go)
 
+	itemPages map[string]*itemsPage // tasks, agent tasks, research, reminders (listpages.go)
+	itemBtns  map[string]*kbButton
+	terms     *terminalsPage // running terminals page (listpages.go)
+	termsBtn  *kbButton
+
+	compactLabels map[*kbButton]string // icon-only view buttons' labels, shown while lit
+	viewBar       *container.Scroll    // the view buttons
+
 	root  fyne.CanvasObject // the board: toolbar, sidebar and views
 	cpage *componentPage    // full-window component terminal (componentpage.go)
 	info  *infoPage         // full-window component page (componentinfo.go)
@@ -177,7 +185,29 @@ func (u *ui) build() fyne.CanvasObject {
 	u.cardsBtn = newIconButton("Cards", theme.GridIcon(), func() { u.setView(viewCards) })
 	u.graphBtn = newIconButton("Graph", theme.ListIcon(), func() { u.setView(viewGraph) })
 	u.foldersBtn = newIconButton("Folders", theme.FolderIcon(), func() { u.setView(viewFolders) })
-	top := container.NewHBox(addComp, addProj, layout.NewSpacer(), u.projectsBtn, u.cardsBtn, u.graphBtn, u.foldersBtn, widget.NewSeparator(), settings)
+	viewBtns := []fyne.CanvasObject{layout.NewSpacer(), u.projectsBtn, u.cardsBtn, u.graphBtn, u.foldersBtn, widget.NewSeparator()}
+	u.itemBtns = map[string]*kbButton{}
+	u.compactLabels = map[*kbButton]string{}
+	itemIcons := map[string]fyne.Resource{viewTasks: theme.ConfirmIcon(), viewAgentTasks: theme.MediaPlayIcon(),
+		viewResearch: theme.SearchIcon(), viewReminders: theme.HistoryIcon()}
+	for _, iv := range itemViews {
+		v := iv.view
+		label := iv.title
+		if v == viewResearch {
+			label = "Research"
+		}
+		u.itemBtns[v] = newIconButton("", itemIcons[v], func() { u.setView(v) })
+		u.compactLabels[u.itemBtns[v]] = label
+		viewBtns = append(viewBtns, u.itemBtns[v])
+	}
+	u.termsBtn = newIconButton("", theme.ComputerIcon(), func() { u.setView(viewTerminals) })
+	u.compactLabels[u.termsBtn] = "Terminals"
+	viewBtns = append(viewBtns, u.termsBtn)
+	// The view buttons scroll sideways rather than widening the window
+	// when they don't all fit; while they fit the spacer keeps them right.
+	u.viewBar = container.NewHScroll(container.NewHBox(viewBtns...))
+	views := u.viewBar
+	top := container.NewBorder(nil, nil, container.NewHBox(addComp, addProj), container.NewHBox(widget.NewSeparator(), settings), views)
 
 	u.grid = NewReorderGrid(cardSize())
 	u.grid.OnReorder = u.reorderVisible
@@ -215,7 +245,12 @@ func (u *ui) build() fyne.CanvasObject {
 	u.foldersPane.OnAction = u.folderActions
 
 	u.pages = u.buildProjectPages()
-	main := container.NewStack(u.cardsPane, u.graphPane, u.foldersPane, u.empty, u.pages.listPane, u.pages.pagePane)
+	u.itemPages = u.buildItemPages()
+	u.terms = u.buildTerminalsPage()
+	main := container.NewStack(u.cardsPane, u.graphPane, u.foldersPane, u.empty, u.pages.listPane, u.pages.pagePane, u.terms.pane)
+	for _, iv := range itemViews {
+		main.Add(u.itemPages[iv.view].pane)
+	}
 
 	u.sidebar = u.buildSidebar()
 	sideHeader := widget.NewLabelWithStyle("Projects", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
@@ -523,7 +558,8 @@ func (u *ui) setView(v string) {
 	if v == viewProject && u.board.Project(u.pages.projectID) == nil {
 		v = viewProjects // no project chosen (e.g. at startup)
 	}
-	if v != viewGraph && v != viewFolders && v != viewProjects && v != viewProject {
+	if v != viewGraph && v != viewFolders && v != viewProjects && v != viewProject &&
+		v != viewTerminals && !isItemView(v) {
 		v = viewCards
 	}
 	if u.info != nil && u.info.visible() {
@@ -545,6 +581,14 @@ func (u *ui) setView(v string) {
 		{viewFolders, u.foldersPane, u.foldersBtn},
 		{viewProjects, u.pages.listPane, u.projectsBtn},
 		{viewProject, u.pages.pagePane, nil},
+		{viewTerminals, u.terms.pane, u.termsBtn},
+	}
+	for _, iv := range itemViews {
+		panes = append(panes, struct {
+			view string
+			pane fyne.CanvasObject
+			btn  *kbButton
+		}{iv.view, u.itemPages[iv.view].pane, u.itemBtns[iv.view]})
 	}
 	for _, p := range panes {
 		if p.view == v {
@@ -558,9 +602,20 @@ func (u *ui) setView(v string) {
 			if lit {
 				p.btn.Importance = widget.HighImportance
 			}
+			// The item and terminal pages' buttons show just their icon
+			// unless their page is shown, so the bar fits.
+			if label, ok := u.compactLabels[p.btn]; ok {
+				p.btn.Text = ""
+				if lit {
+					p.btn.Text = label
+				}
+			}
 			p.btn.Refresh()
 		}
 	}
+	// A button's label came or went: lay the bar out again.
+	u.viewBar.Content.Refresh()
+	u.viewBar.Refresh()
 	if v == viewGraph {
 		u.graph.Start()
 	} else {
@@ -578,6 +633,11 @@ func (u *ui) setView(v string) {
 		u.foldersPane.Start()
 	} else {
 		u.foldersPane.Stop()
+	}
+	if v == viewTerminals {
+		u.startTerminalsPage()
+	} else {
+		u.stopTerminalsPage()
 	}
 	u.refreshGrid()
 	if v == viewFolders {
@@ -612,6 +672,17 @@ func (u *ui) refreshGrid() {
 	if u.view == viewProjects || u.view == viewProject {
 		u.empty.Hide()
 		u.refreshProjectPages()
+		return
+	}
+	if isItemView(u.view) {
+		u.empty.Hide()
+		u.refreshItemsPage()
+		return
+	}
+	if u.view == viewTerminals {
+		u.empty.Hide()
+		u.terms.sig = "" // names or colours may have changed
+		u.pollTerminals()
 		return
 	}
 	projs, comps := u.visible()

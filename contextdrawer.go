@@ -452,6 +452,7 @@ func (d *contextDrawer) changed() {
 	d.save()
 	d.refresh()
 	d.u.info.refresh()
+	d.u.refreshItemsPage()
 }
 
 func (d *contextDrawer) save() {

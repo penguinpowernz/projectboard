@@ -106,10 +106,13 @@ type tmuxPane struct {
 	PWD     string // the pane's working directory
 	Command string // what is running in it, e.g. "bash" or "claude"
 	PID     int    // the pane's first process
+	// Activity is when the session last had activity (output or input),
+	// in Unix seconds; 0 if tmux didn't say.
+	Activity int64
 }
 
 // The first field is "11" for the active pane of the active window.
-const tmuxPaneFormat = "#{window_active}#{pane_active}\t#{session_name}\t#{pane_current_path}\t#{pane_current_command}\t#{pane_pid}"
+const tmuxPaneFormat = "#{window_active}#{pane_active}\t#{session_name}\t#{pane_current_path}\t#{pane_current_command}\t#{pane_pid}\t#{session_activity}"
 
 // tmuxPanes lists the active pane of every session on the tmux server,
 // none if it isn't running.
@@ -126,12 +129,13 @@ func parseTmuxPanes(out string) []tmuxPane {
 	seen := map[string]bool{}
 	for _, l := range strings.Split(out, "\n") {
 		f := strings.Split(l, "\t")
-		if len(f) != 5 || f[0] != "11" || f[1] == "" || seen[f[1]] {
+		if len(f) != 6 || f[0] != "11" || f[1] == "" || seen[f[1]] {
 			continue
 		}
 		seen[f[1]] = true
 		pid, _ := strconv.Atoi(strings.TrimSpace(f[4]))
-		panes = append(panes, tmuxPane{Session: f[1], PWD: f[2], Command: f[3], PID: pid})
+		act, _ := strconv.ParseInt(strings.TrimSpace(f[5]), 10, 64)
+		panes = append(panes, tmuxPane{Session: f[1], PWD: f[2], Command: f[3], PID: pid, Activity: act})
 	}
 	return panes
 }

@@ -387,4 +387,6 @@ the last time the terminal was active, with the newest ones at the top.
 
 # task 67
 
-there shoould be a 
+the program shoudl be able to be called from claude-code and codex hooks to
+indicate a job is done or needs help. this will help set a correct format
+or status on agent and research tasks sent to claude.

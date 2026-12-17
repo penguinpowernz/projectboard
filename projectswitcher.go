@@ -446,6 +446,11 @@ func (u *ui) viewSwitcher() {
 		{"Cards", func() { u.setView(viewCards) }},
 		{"Graph", func() { u.setView(viewGraph) }},
 		{"Folders", func() { u.setView(viewFolders) }},
+		{"Tasks", func() { u.setView(viewTasks) }},
+		{"Agent tasks", func() { u.setView(viewAgentTasks) }},
+		{"Research tasks", func() { u.setView(viewResearch) }},
+		{"Reminders", func() { u.setView(viewReminders) }},
+		{"Terminals", func() { u.setView(viewTerminals) }},
 		{"Settings", u.settingsDialog},
 	}
 	items := make([]switcherItem, len(views))

@@ -5,6 +5,7 @@ import (
 	"os"
 	"sort"
 	"strconv"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -563,21 +564,32 @@ type runningTerminal struct {
 	PWD     string   // working directory of the session's active pane
 	Command string   // what runs in that pane, e.g. "bash" or "claude"
 	PID     int
+	Active  time.Time // last activity in the session, zero if unknown
 }
 
 // RunningTerminals lists every component terminal running in tmux, by
 // component name then tab number, with what each is running and where.
 func (u *ui) RunningTerminals() []runningTerminal {
+	return u.runningTerminalsFrom(tmuxPanes())
+}
+
+// runningTerminalsFrom is RunningTerminals from panes already listed (the
+// terminals page lists them off the UI thread).
+func (u *ui) runningTerminalsFrom(panes []tmuxPane) []runningTerminal {
 	open := map[string]*termTab{}
 	for _, t := range u.TerminalTabs() {
 		open[t.Session] = t
 	}
 	var out []runningTerminal
-	for _, p := range tmuxPanes() {
+	for _, p := range panes {
 		for _, c := range u.board.Components {
 			if n, ok := parseTabSession(c.ID, p.Session); ok {
-				out = append(out, runningTerminal{Comp: c, N: n, Session: p.Session, Tab: open[p.Session],
-					PWD: p.PWD, Command: p.Command, PID: p.PID})
+				r := runningTerminal{Comp: c, N: n, Session: p.Session, Tab: open[p.Session],
+					PWD: p.PWD, Command: p.Command, PID: p.PID}
+				if p.Activity > 0 {
+					r.Active = time.Unix(p.Activity, 0)
+				}
+				out = append(out, r)
 				break
 			}
 		}

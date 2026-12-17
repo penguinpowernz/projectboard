@@ -93,7 +93,12 @@ func (u *ui) buildInfoPage() *infoPage {
 	p.lockIcon = widget.NewIcon(theme.WarningIcon())
 	p.lockNote = widget.NewLabel("")
 	p.lockNote.Importance = widget.LowImportance
-	lockRow := container.NewHBox(p.lockIcon, p.lockNote)
+	// The keys the overview card used to list (task 64), wrapping so a
+	// narrow window doesn't widen the page.
+	keyHint := widget.NewLabel("Ctrl+T unlocks the actions for one use · Ctrl+R research tasks · Esc goes back · " + ctxHotkeyHint())
+	keyHint.Importance = widget.LowImportance
+	keyHint.Wrapping = fyne.TextWrapWord
+	lockRow := container.NewVBox(container.NewHBox(p.lockIcon, p.lockNote), keyHint)
 	p.bar = container.NewStack()
 
 	// The context's lists, as cards stacked in the third column.
@@ -208,6 +213,7 @@ func (u *ui) hideInfoPage() {
 	u.root.Show()
 	u.win.Canvas().Unfocus()
 	u.ctx.refresh()
+	u.refreshItemsPage() // items may have changed on the page
 }
 
 // leave hides the page without showing anything in its place.
@@ -324,7 +330,7 @@ func (p *infoPage) buildBar(c *Component) {
 		p.lockNote.SetText("Unlocked for one action · press a button's letter to use it · Ctrl+T or Esc to lock")
 	} else {
 		p.lockIcon.SetResource(theme.WarningIcon())
-		p.lockNote.SetText("Locked · Ctrl+T unlocks the actions for one use · Ctrl+R research tasks · Esc goes back · " + ctxHotkeyHint())
+		p.lockNote.SetText("Locked · press Ctrl+T to unlock the actions")
 	}
 }
 

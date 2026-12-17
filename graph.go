@@ -5,7 +5,6 @@ import (
 	"math"
 	"math/rand"
 	"time"
-	"unicode"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -334,9 +333,7 @@ func (g *GraphView) actionBar(actions []keyAction) (fyne.CanvasObject, map[rune]
 			g.Select(nil)
 			run()
 		}
-		if !a.disabled {
-			keys[unicode.ToLower(a.key)] = press
-		}
+		setKey(keys, a, press)
 		cells = append(cells, container.NewPadded(keyButton(a, press)))
 	}
 	cols := 3
@@ -383,7 +380,7 @@ func keyButton(a keyAction, press func()) fyne.CanvasObject {
 	if a.disabled {
 		letterCol = keyTextDimColor
 	}
-	letter := canvas.NewText(string(unicode.ToUpper(a.key)), letterCol)
+	letter := canvas.NewText(keyLabel(a.key), letterCol)
 	letter.TextStyle = fyne.TextStyle{Monospace: true, Bold: true}
 	letter.TextSize = theme.TextSize()
 	cell := canvas.NewRectangle(keyCellColor)
@@ -434,7 +431,7 @@ func (g *GraphView) TypedRune(r rune) {
 	if g.sel == nil {
 		return
 	}
-	if f := g.barKeys[unicode.ToLower(r)]; f != nil {
+	if f := lookupKey(g.barKeys, r); f != nil {
 		f()
 	}
 }

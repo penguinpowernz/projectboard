@@ -210,3 +210,29 @@ moving them around as one.
 # --task 40--
 
 --right click dragging on a project should move the project and all its nodes at the same time--
+
+
+# --task 41--
+
+--on the graph page the modal should change so that T opens the embedded terminal page for the
+compentent with SHIFT+T opening the OS terminal.--
+
+
+# task 42
+
+compoentents shoudl have their own page. it should have the title at the top n large lettering
+with the full path shown, with a copy button next to it. 
+
+it should have the style of the modal from the graph page under the title, but the buttons are 
+dim with a note saying push CTRL+T to unlock, at which point they light up and you can push
+the key binding to run the action.
+
+it should show the agents tasks, tasksl nots, reasearch taks, reminders in cards in a 2x3 grid
+with the wiki page rendered below it. double cliicking on the wiki page changes the element to
+a text area to edit the wiki.
+
+# task 43
+
+the context sidebar should deconflict its hotkeys with eth modal. when the modal is shown and
+has focus it should have the sidebars hotkeys on it so that the sidebar can still receive hot
+key signals while the modal is shown.

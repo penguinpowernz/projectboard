@@ -165,9 +165,11 @@ func (s *escSlider) TypedKey(k *fyne.KeyEvent) {
 // ------------------------------------------------------------ action grid
 
 // keyAction is one button of an action grid, triggered by tapping it or by
-// typing its key.
+// typing its key. A lowercase key is pressed by its letter in either case
+// (so Caps Lock doesn't matter) unless an uppercase key for the same letter
+// exists, in which case the uppercase one is Shift plus the letter.
 type keyAction struct {
-	key       rune
+	key       rune // lowercase for the plain letter, uppercase for Shift+letter
 	label     string
 	short     string // compact label, for the graph's action bar; optional
 	icon      fyne.Resource
@@ -202,10 +204,10 @@ func (u *ui) showActionGrid(title string, header fyne.CanvasObject, actions []ke
 			}
 			b.Disable()
 		} else {
-			byKey[unicode.ToLower(a.key)] = press
 		}
+		setKey(byKey, a, press)
 
-		letter := canvas.NewText(string(unicode.ToUpper(a.key)), theme.Color(theme.ColorNameDisabled))
+		letter := canvas.NewText(keyLabel(a.key), theme.Color(theme.ColorNameDisabled))
 		letter.TextSize = theme.CaptionTextSize()
 		letter.TextStyle = fyne.TextStyle{Monospace: true}
 		corner := container.NewVBox(container.NewHBox(layout.NewSpacer(), container.NewPadded(letter)))
@@ -228,10 +230,39 @@ func (u *ui) showActionGrid(title string, header fyne.CanvasObject, actions []ke
 	}
 	d.Resize(u.bigDialogSize(fyne.NewSize(640, 0)))
 	modals.showWithRunes(d, func(r rune) bool {
-		if f := byKey[unicode.ToLower(r)]; f != nil {
+		if f := lookupKey(byKey, r); f != nil {
 			f()
 			return true
 		}
 		return false
 	})
+}
+
+// setKey records press as what typing a's key does, or reserves the key
+// with a nil entry if a is disabled, so a disabled Shift+letter action
+// doesn't fall through to the plain letter's.
+func setKey(keys map[rune]func(), a keyAction, press func()) {
+	if a.disabled {
+		press = nil
+	}
+	keys[a.key] = press
+}
+
+// lookupKey finds what typing r does in a map filled by setKey: the action
+// with exactly that key, else (for an uppercase r with no Shift action of
+// its own, e.g. under Caps Lock) the lowercase letter's. It gives nil if
+// there is none or it is disabled.
+func lookupKey(keys map[rune]func(), r rune) func() {
+	if f, ok := keys[r]; ok {
+		return f
+	}
+	return keys[unicode.ToLower(r)]
+}
+
+// keyLabel is how a key is shown on its button: "T" for 't', "⇧T" for 'T'.
+func keyLabel(key rune) string {
+	if unicode.IsUpper(key) {
+		return "⇧" + string(key)
+	}
+	return string(unicode.ToUpper(key))
 }

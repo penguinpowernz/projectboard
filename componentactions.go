@@ -25,7 +25,8 @@ func (u *ui) componentActions(c *Component) {
 
 // componentKeyActions lists what can be done with c, each with its key. The
 // actions modal and the graph's floating action bar both use it, so a key
-// does the same thing in each.
+// does the same thing in each. t opens the embedded terminal page and
+// Shift+T the configured OS terminal.
 func (u *ui) componentKeyActions(c *Component) []keyAction {
 	cmd := func(key rune, label, short string, icon fyne.Resource, cmdline string) keyAction {
 		return keyAction{
@@ -39,7 +40,8 @@ func (u *ui) componentKeyActions(c *Component) []keyAction {
 		custom = "Editor"
 	}
 	return []keyAction{
-		cmd('t', "Open terminal", "Terminal", theme.ComputerIcon(), u.board.TerminalCmd(c)),
+		{key: 't', label: "Open embedded terminal", short: "Terminal", icon: theme.ComputerIcon(), run: func() { u.showComponentPage(c) }},
+		cmd('T', "Open OS terminal", "OS terminal", theme.ComputerIcon(), u.board.TerminalCmd(c)),
 		cmd('f', "Open folder", "Folder", theme.FolderOpenIcon(), u.board.FilesCmd(c)),
 		cmd('o', openInLabel(u.board.CustomLabel(c)), custom, theme.MediaPlayIcon(), u.board.CustomCmd(c)),
 		{key: 'e', label: "Edit…", short: "Edit", icon: theme.DocumentCreateIcon(), run: func() { u.componentDialog(c) }},

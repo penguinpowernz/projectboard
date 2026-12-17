@@ -85,6 +85,14 @@ type switcher struct {
 	onTab       func()      // optional; Tab closes the modal and calls it
 	start       int         // row selected at first (with an empty filter)
 	closed      func()      // optional; runs however the modal closes, before choose
+
+	// create, if set, adds a last row offering to create an item named
+	// after the filter text, whenever that text isn't already exactly (case
+	// aside) an item's match text. Choosing the row closes the modal and
+	// calls create with the trimmed text. createWhat names the kind of item
+	// for the row and hint, e.g. "project".
+	create     func(name string)
+	createWhat string
 }
 
 // showSwitcher opens a modal list with a fuzzy filter. Typing filters,
@@ -99,10 +107,17 @@ func (u *ui) showSwitcher(s switcher) {
 		d       dialog.Dialog
 		matches = fuzzyFilter(texts, "")
 		sel     = -1
+		newName string // non-empty: the last row offers to create this
 	)
+	rows := func() int {
+		if newName != "" {
+			return len(matches) + 1
+		}
+		return len(matches)
+	}
 
 	list := widget.NewList(
-		func() int { return len(matches) },
+		func() int { return rows() },
 		func() fyne.CanvasObject {
 			sw := canvas.NewRectangle(color.Transparent)
 			sw.CornerRadius = 4
@@ -112,10 +127,15 @@ func (u *ui) showSwitcher(s switcher) {
 			return container.NewBorder(nil, nil, container.NewCenter(sw), nil, lbl)
 		},
 		func(id widget.ListItemID, o fyne.CanvasObject) {
-			if id < 0 || id >= len(matches) {
+			if id < 0 || id >= rows() {
 				return
 			}
-			it := s.items[matches[id]]
+			var it switcherItem
+			if id < len(matches) {
+				it = s.items[matches[id]]
+			} else {
+				it = switcherItem{label: "＋ Create " + s.createWhat + " “" + newName + "”", color: color.Transparent}
+			}
 			row := o.(*fyne.Container)
 			row.Objects[0].(*widget.Label).SetText(it.label)
 			sw := row.Objects[1].(*fyne.Container).Objects[0].(*canvas.Rectangle)
@@ -129,6 +149,12 @@ func (u *ui) showSwitcher(s switcher) {
 	entry.SetPlaceHolder(s.placeholder)
 
 	choose := func() {
+		if sel >= len(matches) && sel < rows() {
+			name := newName
+			d.Hide()
+			s.create(name)
+			return
+		}
 		if sel < 0 || sel >= len(matches) {
 			return
 		}
@@ -137,12 +163,12 @@ func (u *ui) showSwitcher(s switcher) {
 		s.choose(i)
 	}
 	selectRow := func(i int) {
-		if len(matches) == 0 {
+		if rows() == 0 {
 			sel = -1
 			list.UnselectAll()
 			return
 		}
-		sel = max(0, min(len(matches)-1, i))
+		sel = max(0, min(rows()-1, i))
 		list.Select(sel)
 		list.ScrollTo(sel)
 	}
@@ -150,8 +176,34 @@ func (u *ui) showSwitcher(s switcher) {
 		sel = id
 		u.win.Canvas().Focus(entry)
 	}
+	hint := widget.NewLabel(s.hint)
+	hint.Importance = widget.LowImportance
+	if len(s.items) == 0 {
+		hint.SetText(s.empty)
+	}
+
 	entry.OnChanged = func(q string) {
 		matches = fuzzyFilter(texts, q)
+		newName = ""
+		if name := strings.TrimSpace(q); s.create != nil && name != "" {
+			newName = name
+			for _, t := range texts {
+				if strings.EqualFold(strings.TrimSpace(t), name) {
+					newName = "" // already exists
+					break
+				}
+			}
+		}
+		switch {
+		case newName != "" && len(matches) == 0:
+			hint.SetText("No " + s.createWhat + " called “" + newName + "” · Enter to create it · Esc to close")
+		case newName != "":
+			hint.SetText(s.hint + " · last row creates “" + newName + "”")
+		case len(s.items) == 0:
+			hint.SetText(s.empty)
+		default:
+			hint.SetText(s.hint)
+		}
 		list.UnselectAll()
 		list.Refresh()
 		list.ScrollToTop()
@@ -165,12 +217,6 @@ func (u *ui) showSwitcher(s switcher) {
 			d.Hide()
 			s.onTab()
 		}
-	}
-
-	hint := widget.NewLabel(s.hint)
-	hint.Importance = widget.LowImportance
-	if len(s.items) == 0 {
-		hint.SetText(s.empty)
 	}
 
 	sizer := canvas.NewRectangle(nil)
@@ -188,7 +234,9 @@ func (u *ui) showSwitcher(s switcher) {
 }
 
 // projectSwitcher (Ctrl+K) fuzzy-selects a project: Enter opens the
-// selected project's page, Tab goes to the projects page instead.
+// selected project's page, Tab goes to the projects page instead. Typing a
+// name no project has offers to create it (the last row; the only row, and
+// so Enter's choice, when nothing matches).
 func (u *ui) projectSwitcher() {
 	projects := append([]*Project(nil), u.board.Projects...)
 	items := make([]switcherItem, len(projects))
@@ -203,9 +251,11 @@ func (u *ui) projectSwitcher() {
 	u.showSwitcher(switcher{
 		title:       "Switch project",
 		placeholder: "type to filter projects…",
-		empty:       "No projects yet. Tab for the projects page.",
+		empty:       "No projects yet. Type a name and Enter to create one, or Tab for the projects page.",
 		hint:        "↑/↓ to select · Enter to open · Tab for all projects · Esc to close",
 		items:       items,
+		createWhat:  "project",
+		create:      u.createProjectNamed,
 		choose: func(i int) {
 			if p := projects[i]; u.board.Project(p.ID) != nil { // not deleted meanwhile
 				u.showProjectPage(p) // project page (projectspage.go)
@@ -213,6 +263,24 @@ func (u *ui) projectSwitcher() {
 		},
 		onTab: func() { u.setView(viewProjects) },
 	})
+}
+
+// createProjectNamed makes a new top-level project called name, with the
+// next palette colour, and opens its page.
+func (u *ui) createProjectNamed(name string) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return
+	}
+	p := &Project{
+		ID:    newID(),
+		Name:  name,
+		Color: palette[len(u.board.Projects)%len(palette)],
+	}
+	u.board.Projects = append(u.board.Projects, p)
+	u.save()
+	u.refresh()
+	u.showProjectPage(p)
 }
 
 // componentSwitcher (Ctrl+P) fuzzy-selects a component and opens its

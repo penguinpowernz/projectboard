@@ -96,20 +96,20 @@ I should be able to drag cards onto a project in order to change the project of 
 When on the graph view you should be able to push space to toggle a letter appear inside the node. while in this mode
 pushing the corresponding number or letter will select the node.
 
-# task 20
+# --task 20--
 
-when a node is selected (clicking it once can select it) it should get action buttons appear floating above it, clikcing 
+--when a node is selected (clicking it once can select it) it should get action buttons appear floating above it, clikcing 
 on these would do the action (open folder, termnal etc), but also each has a key assigned, so pushing that key while
-this menu is open will also do the associated action.
+this menu is open will also do the associated action.--
 
 # task 21
 
 projects should be linked to subprojects in the graph mode.
 
-# task 22
+# --task 22--
 
-On CTRL+K projets menu it if you enter a projcet that doesn't exist, it should indicate that pushng enter
-would create a new project with that name. and pushing enter should create a project with that name.
+--On CTRL+K projets menu it if you enter a projcet that doesn't exist, it should indicate that pushng enter
+would create a new project with that name. and pushing enter should create a project with that name.--
 
 # task 23
 

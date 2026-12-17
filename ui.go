@@ -878,6 +878,12 @@ func (u *ui) projectDialogIn(p *Project, parentID string) {
 	u.win.Canvas().Focus(nameE)
 }
 
+// graphLayoutOptions are the choices for Settings.GraphAbsolute.
+var graphLayoutOptions = []string{
+	"Automatic: nodes arrange themselves",
+	"Absolute: nodes stay where you put them",
+}
+
 func (u *ui) settingsDialog() {
 	s := &u.board.Settings
 	filesE := newEscEntry()
@@ -914,6 +920,12 @@ func (u *ui) settingsDialog() {
 	reset.Importance = widget.LowImportance
 	zoomRow := container.NewBorder(nil, nil, nil, container.NewHBox(zoomLbl, reset), slider)
 
+	graphSel := newEscSelect(graphLayoutOptions)
+	graphSel.SetSelectedIndex(0)
+	if s.GraphAbsolute {
+		graphSel.SetSelectedIndex(1)
+	}
+
 	colourSel := newEscSelect(projectColourOptions)
 	colourSel.SetSelectedIndex(0)
 	if projectColourMode(u.app) == projectColourPage {
@@ -927,6 +939,7 @@ func (u *ui) settingsDialog() {
 	d = dialog.NewForm("Settings", "Save", "Cancel", []*widget.FormItem{
 		widget.NewFormItem("Text size", zoomRow),
 		widget.NewFormItem("Project colour on", colourSel),
+		widget.NewFormItem("Graph layout", graphSel),
 		widget.NewFormItem("Files command", filesE),
 		widget.NewFormItem("Terminal command", termE),
 		widget.NewFormItem("Custom label", labelE),
@@ -950,6 +963,10 @@ func (u *ui) settingsDialog() {
 		s.TerminalCmd = strings.TrimSpace(termE.Text)
 		s.CustomLabel = strings.TrimSpace(labelE.Text)
 		s.CustomCmd = strings.TrimSpace(customE.Text)
+		if abs := graphSel.SelectedIndex() == 1; abs != s.GraphAbsolute {
+			s.GraphAbsolute = abs
+			u.graph.SetAbsolute(abs)
+		}
 		u.save()
 		u.refresh()
 	}, u.win)

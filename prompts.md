@@ -86,3 +86,62 @@ enter will open the component modal.--
 --the compoentnt modal should be better. it should be a grid with larger buttons on it. each button has a (muted, small) letter on
 it so pushing the key  will trigger that button.--
 
+# task 18
+
+I should be able to drag cards onto a project in order to change the project of a card to that project. 
+
+
+# task 19
+
+When on the graph view you should be able to push space to toggle a letter appear inside the node. while in this mode
+pushing the corresponding number or letter will select the node.
+
+# task 20
+
+when a node is selected (clicking it once can select it) it should get action buttons appear floating above it, clikcing 
+on these would do the action (open folder, termnal etc), but also each has a key assigned, so pushing that key while
+this menu is open will also do the associated action.
+
+# task 21
+
+projects should be linked to subprojects in the graph mode.
+
+# task 22
+
+On CTRL+K projets menu it if you enter a projcet that doesn't exist, it should indicate that pushng enter
+would create a new project with that name. and pushing enter should create a project with that name.
+
+# task 23
+
+the terminal should not use zellij, it should insted spawn tmux
+
+# task 23
+
+the terminal should not use zellij, it should insted spawn tmux but it should name the tmux session with a unique ID
+and then it will always use that ID so as long as we dont reboot the tmux session is persisent.
+
+# task 24
+the compoentents should be show on the left sidebar in alphabetical oredr and correct heirarcy.
+
+# task 25
+
+there should be a right hand menu that is like the context bar. it shoudl be togglable with CTRL+/ and it should show
+notes, tasks, reminders and a markdown page. if you are on the project page it shows it for the project. until you click
+on a card then ti shows the one for the card. when a node is clicked once or selected the right sidebar could change to
+be context for that node and pop out.
+
+# task 26
+
+on the graph view pushing ctrl+space should open a modal with a text field that filters thru the nodes and pushing enter
+selectss and centers it
+
+# --task 27--
+
+--on the graph page it should have an absolute mode settable in teh settings. this mean each node does not move by itself.
+it can be moved by the mouse to a coordinate and it should always be at that coordinate, even across program restarts.--
+
+# task 28
+
+in the graph mode double clicking a project shows just that project so double clicking on empty sapce should show all
+projects again
+

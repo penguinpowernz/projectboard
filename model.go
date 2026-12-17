@@ -42,6 +42,16 @@ type Settings struct {
 	TerminalCmd string `json:"terminal_cmd"`
 	CustomLabel string `json:"custom_label"`
 	CustomCmd   string `json:"custom_cmd"`
+
+	// GraphAbsolute turns off the graph's physics: nodes stay exactly where
+	// they were put, at the positions kept in Board.GraphPos.
+	GraphAbsolute bool `json:"graph_absolute,omitempty"`
+}
+
+// GraphPoint is a node's position on the graph, in world units.
+type GraphPoint struct {
+	X float32 `json:"x"`
+	Y float32 `json:"y"`
 }
 
 // Board is everything that gets persisted.
@@ -49,6 +59,10 @@ type Board struct {
 	Settings   Settings     `json:"settings"`
 	Projects   []*Project   `json:"projects"`
 	Components []*Component `json:"components"`
+
+	// GraphPos is where each graph node sits, keyed by node id ("p:<id>"
+	// for a project, "c:<id>" for a component). Used in absolute mode.
+	GraphPos map[string]GraphPoint `json:"graph_positions,omitempty"`
 
 	path string
 }
@@ -252,6 +266,7 @@ func (b *Board) RemoveProject(id string) {
 		}
 	}
 	b.Projects = out
+	delete(b.GraphPos, "p:"+id)
 	for _, c := range b.Components {
 		if c.ProjectID == id {
 			c.ProjectID = ""
@@ -267,6 +282,15 @@ func (b *Board) RemoveComponent(id string) {
 		}
 	}
 	b.Components = out
+	delete(b.GraphPos, "c:"+id)
+}
+
+// SetGraphPos records where graph node id sits.
+func (b *Board) SetGraphPos(id string, x, y float32) {
+	if b.GraphPos == nil {
+		b.GraphPos = map[string]GraphPoint{}
+	}
+	b.GraphPos[id] = GraphPoint{x, y}
 }
 
 // The order of Components and Projects in the saved board is their display

@@ -50,6 +50,12 @@ type gedge struct {
 // GraphView is a force-directed view of projects and their components.
 // Background drag pans, scroll zooms, nodes can be dragged; double-click a
 // component for its actions modal, right-click for a quick menu.
+//
+// In absolute mode (Settings.GraphAbsolute) there is no physics: every node
+// stays where it is put, and its position is saved in the board so it is
+// there again after a restart. New nodes are dropped in a free spot near
+// their project and pinned there; Re-layout runs the physics once and pins
+// the result.
 type GraphView struct {
 	widget.BaseWidget
 	u *ui
@@ -64,6 +70,7 @@ type GraphView struct {
 	offset   fyne.Position // pan, in screen px
 	userView bool          // user has panned/zoomed: stop auto-fitting
 	settled  bool
+	laying   bool // absolute mode: a one-off Re-layout is running
 
 	stop    chan struct{}
 	OnHover func(text string)
@@ -84,9 +91,22 @@ func (g *GraphView) Rebuild(projects []*Project, comps []*Component) {
 	g.nodes, g.edges = nil, nil
 	byProject := map[string]*gnode{}
 
+	abs := g.absolute()
+	pinned := false // absolute mode placed a new node: save the board
 	place := func(n *gnode, nearX, nearY, spread float32) {
-		if p, ok := g.saved[n.id]; ok {
+		bp, onBoard := g.u.board.GraphPos[n.id]
+		if p, ok := g.saved[n.id]; ok && !abs {
 			n.x, n.y = p[0], p[1]
+			return
+		}
+		if onBoard {
+			n.x, n.y = bp.X, bp.Y
+			return
+		}
+		if abs {
+			n.x, n.y = g.freeSpot(n.r, nearX, nearY, spread)
+			g.u.board.SetGraphPos(n.id, n.x, n.y)
+			pinned = true
 			return
 		}
 		n.x = nearX + (rand.Float32()-0.5)*spread
@@ -129,8 +149,61 @@ func (g *GraphView) Rebuild(projects []*Project, comps []*Component) {
 	for _, n := range g.nodes {
 		g.objs = append(g.objs, n.label)
 	}
+	if pinned {
+		g.u.save()
+	}
 	g.Wake()
+	if !g.userView {
+		g.fit() // absolute mode doesn't tick, so fit here
+	}
 	g.Refresh()
+}
+
+// absolute reports whether nodes are pinned rather than simulated.
+func (g *GraphView) absolute() bool { return g.u.board.Settings.GraphAbsolute }
+
+// freeSpot picks a point near (nx, ny) where a node of radius r doesn't
+// overlap any node placed so far, widening the search as it goes.
+func (g *GraphView) freeSpot(r, nx, ny, spread float32) (float32, float32) {
+	x, y := nx, ny
+	for try := 0; try < 60; try++ {
+		s := spread + float32(try)*r
+		x = nx + (rand.Float32()-0.5)*s
+		y = ny + (rand.Float32()-0.5)*s
+		clear := true
+		for _, o := range g.nodes {
+			dx, dy := o.x-x, o.y-y
+			gap := o.r + r + 24 // room for a label between them
+			if dx*dx+dy*dy < gap*gap {
+				clear = false
+				break
+			}
+		}
+		if clear {
+			break
+		}
+	}
+	return x, y
+}
+
+// PinAll saves every node's current position, so turning absolute mode on
+// keeps the graph looking as it does now.
+func (g *GraphView) PinAll() {
+	for _, n := range g.nodes {
+		g.u.board.SetGraphPos(n.id, n.x, n.y)
+	}
+}
+
+// SetAbsolute is called after the absolute setting changes.
+func (g *GraphView) SetAbsolute(on bool) {
+	g.laying = false
+	for _, n := range g.nodes {
+		n.vx, n.vy = 0, 0
+	}
+	if on {
+		g.PinAll()
+	}
+	g.Wake()
 }
 
 func (g *GraphView) addNode(n *gnode, col color.NRGBA, name string, bold bool) {
@@ -146,8 +219,9 @@ func (g *GraphView) addNode(n *gnode, col color.NRGBA, name string, bold bool) {
 	g.nodes = append(g.nodes, n)
 }
 
-// Wake restarts the simulation after something changed.
-func (g *GraphView) Wake() { g.settled = false }
+// Wake restarts the simulation after something changed. In absolute mode
+// nothing moves by itself, so it only runs during a Re-layout.
+func (g *GraphView) Wake() { g.settled = g.absolute() && !g.laying }
 
 // Relayout scatters the nodes and lets them settle again.
 func (g *GraphView) Relayout() {
@@ -158,6 +232,7 @@ func (g *GraphView) Relayout() {
 		n.vx, n.vy = 0, 0
 	}
 	g.userView = false
+	g.laying = g.absolute()
 	g.Wake()
 }
 
@@ -205,6 +280,12 @@ func (g *GraphView) tick() {
 		g.fit()
 	}
 	g.layoutObjects()
+	if g.settled && g.laying {
+		// Absolute mode's one-off Re-layout is done: pin the result.
+		g.laying = false
+		g.PinAll()
+		g.u.save()
+	}
 }
 
 // step advances the simulation one frame (Fruchterman–Reingold-ish).
@@ -395,6 +476,10 @@ func (w *nodeWidget) Dragged(ev *fyne.DragEvent) {
 
 func (w *nodeWidget) DragEnd() {
 	w.n.dragging = false
+	if w.g.absolute() {
+		w.g.u.board.SetGraphPos(w.n.id, w.n.x, w.n.y)
+		w.g.u.save()
+	}
 	w.g.Wake()
 }
 

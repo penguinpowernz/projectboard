@@ -1269,13 +1269,18 @@ func (u *ui) deleteComponent(c *Component) {
 	showConfirm("Remove component",
 		fmt.Sprintf("Remove %q from the board?\n(Nothing on disk is touched.)", c.Name),
 		func(ok bool) {
-			if !ok {
-				return
+			if ok {
+				u.removeComponent(c)
 			}
-			u.board.RemoveComponent(c.ID)
-			u.save()
-			u.refresh()
 		}, u.win)
+}
+
+// removeComponent takes c off the board without asking (the graph's action
+// bar and the actions grid ask in place first). Nothing on disk is touched.
+func (u *ui) removeComponent(c *Component) {
+	u.board.RemoveComponent(c.ID)
+	u.save()
+	u.refresh()
 }
 
 // --------------------------------------------------------------- helpers

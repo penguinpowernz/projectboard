@@ -29,7 +29,8 @@ func (u *ui) componentActions(c *Component) {
 // which opens that page). t opens the embedded terminal page and
 // Shift+T the configured OS terminal. Shift+A picks one of c's agent tasks
 // to start the agent on (agent.go); it is Shift because plain a adds an
-// agent task in the context drawer (ctxSections).
+// agent task in the context drawer (ctxSections). Remove asks in place
+// (confirm) where the bar or grid can, and with a dialog elsewhere (run).
 func (u *ui) componentKeyActions(c *Component) []keyAction {
 	cmd := func(key rune, label, short string, icon fyne.Resource, cmdline string) keyAction {
 		return keyAction{
@@ -51,7 +52,8 @@ func (u *ui) componentKeyActions(c *Component) []keyAction {
 		cmd('o', openInLabel(u.board.CustomLabel(c)), custom, theme.MediaPlayIcon(), u.board.CustomCmd(c)),
 		{key: 'e', label: "Edit…", short: "Edit", icon: theme.DocumentCreateIcon(), run: func() { u.componentDialog(c) }},
 		{key: 'c', label: "Copy path", short: "Copy path", icon: theme.ContentCopyIcon(), run: func() { u.app.Clipboard().SetContent(c.Path) }},
-		{key: 'r', label: "Remove…", short: "Remove", icon: theme.DeleteIcon(), run: func() { u.deleteComponent(c) }},
+		{key: 'r', label: "Remove…", short: "Remove", icon: theme.DeleteIcon(), run: func() { u.deleteComponent(c) },
+			confirm: func() { u.removeComponent(c) }},
 	}
 }
 

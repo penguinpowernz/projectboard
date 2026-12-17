@@ -281,7 +281,8 @@ just show a toaster that says it was created.--
 
 # task 51
 
-should be able to draw and resize boxes on the graph mode. they could just be transparent and white
+should be able to draw and resize boxes on the graph mode. they should only have a 4px stroke 
+transparent and white
 and able to be given a name.  it can then be moved and resized. it does not interact with the
 nodes it is just a visual device to represent some nodes as different from others. it should not
 prevent clicking on nodes that are within it. the nodes should be "on top" when you are clicking.
@@ -292,10 +293,10 @@ prevent clicking on nodes that are within it. the nodes should be "on top" when 
 and 2 years ago with 6 month bands.--
 
 
-# task 53
+# --task 53--
 
-the remove button on the graph modal should turn red and say Really? when it is actioned.
-push enter confirm or escape or backspace to cacnel. this is instaed of the confirm dialog.
+--the remove button on the graph modal should turn red and say Really? when it is actioned.
+push enter confirm or escape or backspace to cacnel. this is instaed of the confirm dialog.--
 
 # task 54
 

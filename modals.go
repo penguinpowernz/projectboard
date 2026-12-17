@@ -26,7 +26,8 @@ type modalStack struct {
 
 type modal struct {
 	d      dialog.Dialog
-	onRune func(r rune) bool // optional; true if the rune was used
+	onRune func(r rune) bool           // optional; true if the rune was used
+	onKey  func(k *fyne.KeyEvent) bool // optional; true if the key was used
 }
 
 var modals modalStack
@@ -36,6 +37,9 @@ func (m *modalStack) install(win fyne.Window) {
 	cv := win.Canvas()
 	prevKey := cv.OnTypedKey()
 	cv.SetOnTypedKey(func(k *fyne.KeyEvent) {
+		if top := m.top(); top != nil && top.onKey != nil && top.onKey(k) {
+			return
+		}
 		if k.Name == fyne.KeyEscape && m.closeTop() {
 			return
 		}
@@ -60,7 +64,13 @@ func (m *modalStack) show(d dialog.Dialog) { m.showWithRunes(d, nil) }
 // showWithRunes tracks d, sends it the runes typed while it is on top and
 // nothing in it has focus, and shows it.
 func (m *modalStack) showWithRunes(d dialog.Dialog, onRune func(rune) bool) {
-	e := &modal{d: d, onRune: onRune}
+	m.showWithKeys(d, onRune, nil)
+}
+
+// showWithKeys is showWithRunes that also sends d the keys typed while it
+// is on top and nothing in it has focus, before Escape closes it.
+func (m *modalStack) showWithKeys(d dialog.Dialog, onRune func(rune) bool, onKey func(*fyne.KeyEvent) bool) {
+	e := &modal{d: d, onRune: onRune, onKey: onKey}
 	m.open = append(m.open, e)
 	d.SetOnClosed(func() { m.remove(e) }) // chains with any existing callback
 	d.Show()
@@ -177,6 +187,11 @@ type keyAction struct {
 	disabled  bool
 	important bool
 	text      string // replaces label when disabled, e.g. why; optional
+	// confirm, if set, is the action without its own confirm dialog: the
+	// graph's action bar and the action grid run it after confirming in
+	// place (armButton) instead of running run, which asks with a dialog
+	// for the places that can't.
+	confirm func()
 }
 
 // showActionGrid opens a dialog with a grid of large buttons. Each shows its
@@ -190,6 +205,7 @@ type keyAction struct {
 // the drawer shows). See ctxHotkey.
 func (u *ui) showActionGrid(title, ctxKey string, header fyne.CanvasObject, actions []keyAction, onClosed func()) {
 	var d *dialog.CustomDialog
+	var armed *armButton // the button waiting for "Really?", if any
 	byKey := map[rune]func(){}
 	cells := make([]fyne.CanvasObject, 0, len(actions))
 	k := relTextScale() / textZoomDefault
@@ -199,7 +215,30 @@ func (u *ui) showActionGrid(title, ctxKey string, header fyne.CanvasObject, acti
 			d.Hide()
 			run()
 		}
+		var ab *armButton
+		if a.confirm != nil && !a.disabled {
+			confirm := a.confirm
+			press = func() {
+				if !ab.armed {
+					if armed != nil {
+						armed.disarm()
+					}
+					ab.arm()
+					armed = ab
+					// Keys must reach the dialog's handlers (Enter,
+					// Escape, Backspace), not a button that took focus.
+					u.win.Canvas().Unfocus()
+					return
+				}
+				d.Hide()
+				confirm()
+			}
+		}
 		b := newIconButton(a.label, a.icon, press)
+		if a.confirm != nil && !a.disabled {
+			ab = newArmButton(b, nil, a.key)
+			ab.press = press
+		}
 		if a.important {
 			b.Importance = widget.HighImportance
 		}
@@ -236,7 +275,11 @@ func (u *ui) showActionGrid(title, ctxKey string, header fyne.CanvasObject, acti
 		d.SetOnClosed(onClosed)
 	}
 	d.Resize(u.bigDialogSize(fyne.NewSize(640, 0)))
-	modals.showWithRunes(d, func(r rune) bool {
+	modals.showWithKeys(d, func(r rune) bool {
+		if armed != nil && !armed.isKey(byKey, r) {
+			armed.disarm() // another key: not confirmed
+			armed = nil
+		}
 		if f := lookupKey(byKey, r); f != nil {
 			f()
 			return true
@@ -246,6 +289,21 @@ func (u *ui) showActionGrid(title, ctxKey string, header fyne.CanvasObject, acti
 			return u.ctxHotkey(ctxKey, r)
 		}
 		return false
+	}, func(k *fyne.KeyEvent) bool {
+		if armed == nil {
+			return false
+		}
+		confirm, cancel := armKey(k.Name)
+		switch {
+		case confirm:
+			armed.press()
+		case cancel: // Escape only disarms; it doesn't close the grid
+			armed.disarm()
+			armed = nil
+		default:
+			return false
+		}
+		return true
 	})
 }
 

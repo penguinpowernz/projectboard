@@ -96,6 +96,7 @@ type GraphView struct {
 	selRing *canvas.Circle    // drawn around the selected node
 	bar     fyne.CanvasObject // floating action buttons for sel
 	barKeys map[rune]func()   // key -> action, for the bar
+	armed   *armButton        // the bar's button waiting for "Really?", if any
 	follow  *gnode            // kept centred while the layout settles
 
 	dragNode   *gnode // node being dragged, or nil
@@ -302,7 +303,7 @@ func (g *GraphView) Deselect() {
 // setSelection records n as selected and builds its action bar, without
 // touching the draw list.
 func (g *GraphView) setSelection(n *gnode) {
-	g.sel, g.bar, g.barKeys = n, nil, nil
+	g.sel, g.bar, g.barKeys, g.armed = n, nil, nil, nil
 	if n == nil {
 		g.selRing.Hide()
 		return
@@ -326,6 +327,11 @@ func (g *GraphView) setSelection(n *gnode) {
 // node first, so the bar never outlives what it was for (e.g. a removed
 // component). A muted line below lists the context drawer's add hotkeys,
 // which also work while the bar has the keyboard (TypedRune).
+//
+// An action with confirm set asks in place (armButton): its first press
+// turns the button red and says "Really?", and only a second press, its
+// key again or Enter removes; Escape or Backspace (TypedKey), or any other
+// key, puts it back.
 func (g *GraphView) actionBar(actions []keyAction) (fyne.CanvasObject, map[rune]func()) {
 	keys := map[rune]func(){}
 	cells := make([]fyne.CanvasObject, 0, len(actions))
@@ -335,8 +341,28 @@ func (g *GraphView) actionBar(actions []keyAction) (fyne.CanvasObject, map[rune]
 			g.Select(nil)
 			run()
 		}
+		var ab *armButton
+		if a.confirm != nil && !a.disabled {
+			confirm := a.confirm
+			press = func() {
+				if !ab.armed {
+					g.disarm()
+					ab.arm()
+					g.armed = ab
+					g.TakeKeyboard() // a clicked button may have taken it
+					return
+				}
+				g.Select(nil)
+				confirm()
+			}
+		}
 		setKey(keys, a, press)
-		cells = append(cells, container.NewPadded(keyButton(a, press)))
+		cell, b, bg := keyButtonParts(a, press)
+		if a.confirm != nil && !a.disabled {
+			ab = newArmButton(b, bg, a.key)
+			ab.press = press
+		}
+		cells = append(cells, container.NewPadded(cell))
 	}
 	cols := 3
 	if len(cells) > 6 {
@@ -367,6 +393,13 @@ func keyColors(disabled bool) (cell, letter color.Color) {
 // the action's letter on the left, and a flat button with the action's icon
 // and label on the right, over a rounded, shadowed background.
 func keyButton(a keyAction, press func()) fyne.CanvasObject {
+	o, _, _ := keyButtonParts(a, press)
+	return o
+}
+
+// keyButtonParts is keyButton that also gives its button and the
+// background behind it, so they can be restyled (armButton).
+func keyButtonParts(a keyAction, press func()) (fyne.CanvasObject, *kbButton, *canvas.Rectangle) {
 	label := a.short
 	if label == "" {
 		label = a.label
@@ -403,7 +436,7 @@ func keyButton(a keyAction, press func()) fyne.CanvasObject {
 	key := container.NewStack(cell, container.NewCenter(letter))
 
 	row := container.New(keyButtonLayout{}, key, b)
-	return container.NewStack(bg, row)
+	return container.NewStack(bg, row), b, bg
 }
 
 // keyButtonLayout puts objects[0] (the key cell) at its minimum width on the
@@ -435,6 +468,9 @@ func (g *GraphView) TypedRune(r rune) {
 	if !g.Visible() || modals.top() != nil {
 		return
 	}
+	if g.armed != nil && !g.armed.isKey(g.barKeys, r) {
+		g.disarm() // another key: not confirmed
+	}
 	if r == ' ' {
 		g.SetHints(!g.hints)
 		return
@@ -454,6 +490,18 @@ func (g *GraphView) TypedRune(r rune) {
 }
 
 func (g *GraphView) TypedKey(k *fyne.KeyEvent) {
+	if g.armed != nil && modals.top() == nil {
+		// An armed button takes Enter, Escape and Backspace: Escape only
+		// disarms it, leaving the node selected and the bar open.
+		switch confirm, cancel := armKey(k.Name); {
+		case confirm:
+			g.armed.press()
+			return
+		case cancel:
+			g.disarm()
+			return
+		}
+	}
 	if k.Name == fyne.KeyEscape {
 		if modals.closeTop() {
 			return
@@ -463,6 +511,14 @@ func (g *GraphView) TypedKey(k *fyne.KeyEvent) {
 			return
 		}
 		g.Deselect()
+	}
+}
+
+// disarm puts the bar's armed button, if any, back to normal.
+func (g *GraphView) disarm() {
+	if g.armed != nil {
+		g.armed.disarm()
+		g.armed = nil
 	}
 }
 

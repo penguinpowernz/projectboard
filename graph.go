@@ -5,9 +5,11 @@ import (
 	"math"
 	"math/rand"
 	"time"
+	"unicode"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
@@ -51,6 +53,11 @@ type gedge struct {
 // Background drag pans, scroll zooms, nodes can be dragged; double-click a
 // component for its actions modal, right-click for a quick menu.
 //
+// Clicking a node once selects it: a ring marks it and a bar of action
+// buttons floats above it. Each button shows a key; while the graph has the
+// keyboard, typing that key does the same as clicking the button. Escape,
+// or clicking empty space, deselects.
+//
 // In absolute mode (Settings.GraphAbsolute) there is no physics: every node
 // stays where it is put, and its position is saved in the board so it is
 // there again after a restart. New nodes are dropped in a free spot near
@@ -72,12 +79,20 @@ type GraphView struct {
 	settled  bool
 	laying   bool // absolute mode: a one-off Re-layout is running
 
+	sel     *gnode            // selected node, or nil
+	selRing *canvas.Circle    // drawn around the selected node
+	bar     fyne.CanvasObject // floating action buttons for sel
+	barKeys map[rune]func()   // key -> action, for the bar
+
 	stop    chan struct{}
 	OnHover func(text string)
 }
 
 func NewGraphView(u *ui) *GraphView {
 	g := &GraphView{u: u, saved: map[string][2]float32{}, scale: 1}
+	g.selRing = canvas.NewCircle(color.Transparent)
+	g.selRing.StrokeWidth = 3
+	g.selRing.Hide()
 	g.ExtendBaseWidget(g)
 	return g
 }
@@ -138,17 +153,20 @@ func (g *GraphView) Rebuild(projects []*Project, comps []*Component) {
 		}
 	}
 
-	// Draw order: edges, then nodes, then labels on top.
-	g.objs = g.objs[:0]
-	for _, e := range g.edges {
-		g.objs = append(g.objs, e.line)
+	// Keep the selection if its node is still there; its project or
+	// component may be a new value, so rebuild the bar for it.
+	var sel *gnode
+	if g.sel != nil {
+		for _, n := range g.nodes {
+			if n.id == g.sel.id {
+				sel = n
+				break
+			}
+		}
 	}
-	for _, n := range g.nodes {
-		g.objs = append(g.objs, n.w)
-	}
-	for _, n := range g.nodes {
-		g.objs = append(g.objs, n.label)
-	}
+	g.sel = nil
+	g.setSelection(sel)
+	g.rebuildObjs()
 	if pinned {
 		g.u.save()
 	}
@@ -158,6 +176,124 @@ func (g *GraphView) Rebuild(projects []*Project, comps []*Component) {
 	}
 	g.Refresh()
 }
+
+// rebuildObjs sets the draw order: edges, the selection ring, nodes,
+// labels, then the action bar on top of everything.
+func (g *GraphView) rebuildObjs() {
+	g.objs = g.objs[:0]
+	for _, e := range g.edges {
+		g.objs = append(g.objs, e.line)
+	}
+	g.objs = append(g.objs, g.selRing)
+	for _, n := range g.nodes {
+		g.objs = append(g.objs, n.w)
+	}
+	for _, n := range g.nodes {
+		g.objs = append(g.objs, n.label)
+	}
+	if g.bar != nil {
+		g.objs = append(g.objs, g.bar)
+	}
+}
+
+// Select selects n (nil deselects), showing its floating action bar, and
+// takes the keyboard so the bar's keys work.
+func (g *GraphView) Select(n *gnode) {
+	g.setSelection(n)
+	g.rebuildObjs()
+	if n != nil && g.Visible() {
+		g.u.win.Canvas().Focus(g)
+	}
+	g.Refresh()
+}
+
+// Deselect clears the selection, if any.
+func (g *GraphView) Deselect() {
+	if g.sel != nil {
+		g.Select(nil)
+	}
+}
+
+// setSelection records n as selected and builds its action bar, without
+// touching the draw list.
+func (g *GraphView) setSelection(n *gnode) {
+	g.sel, g.bar, g.barKeys = n, nil, nil
+	if n == nil {
+		g.selRing.Hide()
+		return
+	}
+	var actions []keyAction
+	if n.comp != nil {
+		actions = g.u.componentKeyActions(n.comp)
+	} else {
+		actions = g.u.projectKeyActions(n.proj)
+	}
+	g.bar, g.barKeys = g.actionBar(actions)
+	g.selRing.StrokeColor = theme.Color(theme.ColorNameFocus)
+	g.selRing.Show()
+}
+
+// actionBar builds the floating row of buttons for actions, each preceded
+// by its key in small muted text, and the key -> action map. Using an
+// action deselects the node first, so the bar never outlives what it was
+// for (e.g. a removed component).
+func (g *GraphView) actionBar(actions []keyAction) (fyne.CanvasObject, map[rune]func()) {
+	keys := map[rune]func(){}
+	row := container.NewHBox()
+	muted := theme.Color(theme.ColorNamePlaceHolder) // readable on the bar, still quieter than the labels
+	for _, a := range actions {
+		run := a.run
+		press := func() {
+			g.Select(nil)
+			run()
+		}
+		label := a.short
+		if label == "" {
+			label = a.label
+		}
+		b := widget.NewButtonWithIcon(label, a.icon, press)
+		if a.disabled {
+			b.Disable()
+		} else {
+			keys[unicode.ToLower(a.key)] = press
+		}
+		letter := canvas.NewText(string(unicode.ToUpper(a.key)), muted)
+		letter.TextSize = theme.CaptionTextSize()
+		letter.TextStyle = fyne.TextStyle{Monospace: true}
+		row.Add(container.NewHBox(container.NewCenter(letter), b))
+	}
+	bg := canvas.NewRectangle(theme.Color(theme.ColorNameOverlayBackground))
+	bg.CornerRadius = 8
+	bg.StrokeColor = theme.Color(theme.ColorNameSeparator)
+	bg.StrokeWidth = 1
+	return container.NewStack(bg, container.NewPadded(row)), keys
+}
+
+// --- keyboard, for the selection's action bar
+
+func (g *GraphView) FocusGained() {}
+func (g *GraphView) FocusLost()   {}
+
+func (g *GraphView) TypedRune(r rune) {
+	if g.sel == nil || !g.Visible() {
+		return
+	}
+	if f := g.barKeys[unicode.ToLower(r)]; f != nil {
+		f()
+	}
+}
+
+func (g *GraphView) TypedKey(k *fyne.KeyEvent) {
+	if k.Name == fyne.KeyEscape {
+		if modals.closeTop() {
+			return
+		}
+		g.Deselect()
+	}
+}
+
+// Tapped on empty space deselects.
+func (g *GraphView) Tapped(*fyne.PointEvent) { g.Deselect() }
 
 // absolute reports whether nodes are pinned rather than simulated.
 func (g *GraphView) absolute() bool { return g.u.board.Settings.GraphAbsolute }
@@ -389,6 +525,7 @@ func (g *GraphView) layoutObjects() {
 		n.label.Refresh()
 		n.w.Refresh()
 	}
+	g.layoutSelection()
 	for _, e := range g.edges {
 		// Stop the line at each circle's edge so it doesn't show through
 		// the translucent component fill.
@@ -404,6 +541,33 @@ func (g *GraphView) layoutObjects() {
 		e.line.Position2 = g.toScreen(e.b.x-ux*e.b.r, e.b.y-uy*e.b.r)
 		e.line.Refresh()
 	}
+}
+
+// layoutSelection places the selection ring around the selected node and
+// its action bar just above it (below its label if there's no room above),
+// kept inside the view.
+func (g *GraphView) layoutSelection() {
+	n := g.sel
+	if n == nil {
+		return
+	}
+	p := g.toScreen(n.x, n.y)
+	r := n.r*g.scale + 6
+	g.selRing.Resize(fyne.NewSize(2*r, 2*r))
+	g.selRing.Move(fyne.NewPos(p.X-r, p.Y-r))
+	g.selRing.Refresh()
+	if g.bar == nil {
+		return
+	}
+	sz := g.bar.MinSize()
+	x := p.X - sz.Width/2
+	x = max(0, min(x, g.size.Width-sz.Width))
+	y := p.Y - r - sz.Height - 6
+	if y < 0 {
+		y = n.label.Position().Y + n.label.Size().Height + 6
+	}
+	g.bar.Resize(sz)
+	g.bar.Move(fyne.NewPos(x, y))
 }
 
 // --- background interaction: pan + zoom
@@ -483,10 +647,14 @@ func (w *nodeWidget) DragEnd() {
 	w.g.Wake()
 }
 
+// A single click selects the node, showing its action bar.
+func (w *nodeWidget) Tapped(*fyne.PointEvent) { w.g.Select(w.n) }
+
 // Double-click: component opens its actions modal; project filters the
 // board to it.
 func (w *nodeWidget) DoubleTapped(*fyne.PointEvent) {
 	u := w.g.u
+	w.g.Deselect()
 	if c := w.n.comp; c != nil {
 		u.componentActions(c)
 		return
@@ -496,6 +664,7 @@ func (w *nodeWidget) DoubleTapped(*fyne.PointEvent) {
 
 func (w *nodeWidget) TappedSecondary(ev *fyne.PointEvent) {
 	u := w.g.u
+	w.g.Deselect()
 	var menu *fyne.Menu
 	if c := w.n.comp; c != nil {
 		menu = fyne.NewMenu("",

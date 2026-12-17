@@ -15,27 +15,49 @@ import (
 // command line in $COMP_PATH/$PWD rather than splicing it into the shell
 // string, so odd characters in a path can't inject shell code.
 func (u *ui) componentActions(c *Component) {
-	cmd := func(key rune, label string, icon fyne.Resource, cmdline string) keyAction {
-		return keyAction{
-			key: key, label: label, icon: icon,
-			run:      func() { u.run(cmdline, c) },
-			disabled: strings.TrimSpace(cmdline) == "",
-		}
-	}
-	actions := []keyAction{
-		cmd('t', "Open terminal", theme.ComputerIcon(), u.board.TerminalCmd(c)),
-		cmd('f', "Open folder", theme.FolderOpenIcon(), u.board.FilesCmd(c)),
-		cmd('o', openInLabel(u.board.CustomLabel(c)), theme.MediaPlayIcon(), u.board.CustomCmd(c)),
-		{key: 'e', label: "Edit…", icon: theme.DocumentCreateIcon(), run: func() { u.componentDialog(c) }},
-		{key: 'c', label: "Copy path", icon: theme.ContentCopyIcon(), run: func() { u.app.Clipboard().SetContent(c.Path) }},
-		{key: 'r', label: "Remove…", icon: theme.DeleteIcon(), run: func() { u.deleteComponent(c) }},
-	}
-
+	actions := u.componentKeyActions(c)
 	title := c.Name
 	if strings.TrimSpace(title) == "" {
 		title = "Component"
 	}
 	u.showActionGrid(title, NewPathLabel(tildePath(c.Path)), actions, nil)
+}
+
+// componentKeyActions lists what can be done with c, each with its key. The
+// actions modal and the graph's floating action bar both use it, so a key
+// does the same thing in each.
+func (u *ui) componentKeyActions(c *Component) []keyAction {
+	cmd := func(key rune, label, short string, icon fyne.Resource, cmdline string) keyAction {
+		return keyAction{
+			key: key, label: label, short: short, icon: icon,
+			run:      func() { u.run(cmdline, c) },
+			disabled: strings.TrimSpace(cmdline) == "",
+		}
+	}
+	custom := strings.TrimSpace(u.board.CustomLabel(c))
+	if custom == "" {
+		custom = "Editor"
+	}
+	return []keyAction{
+		cmd('t', "Open terminal", "Terminal", theme.ComputerIcon(), u.board.TerminalCmd(c)),
+		cmd('f', "Open folder", "Folder", theme.FolderOpenIcon(), u.board.FilesCmd(c)),
+		cmd('o', openInLabel(u.board.CustomLabel(c)), custom, theme.MediaPlayIcon(), u.board.CustomCmd(c)),
+		{key: 'e', label: "Edit…", short: "Edit", icon: theme.DocumentCreateIcon(), run: func() { u.componentDialog(c) }},
+		{key: 'c', label: "Copy path", short: "Copy path", icon: theme.ContentCopyIcon(), run: func() { u.app.Clipboard().SetContent(c.Path) }},
+		{key: 'r', label: "Remove…", short: "Remove", icon: theme.DeleteIcon(), run: func() { u.deleteComponent(c) }},
+	}
+}
+
+// projectKeyActions lists what can be done with project p, each with its
+// key, for the graph's floating action bar.
+func (u *ui) projectKeyActions(p *Project) []keyAction {
+	return []keyAction{
+		{key: 's', label: "Show only this project", short: "Show only", icon: theme.VisibilityIcon(), run: func() { u.selectProject(p.ID) }},
+		{key: 'p', label: "Open project page", short: "Page", icon: theme.FolderOpenIcon(), run: func() { u.showProjectPage(p) }},
+		{key: 'n', label: "New sub-project…", short: "Sub-project", icon: theme.ContentAddIcon(), run: func() { u.projectDialogIn(nil, p.ID) }},
+		{key: 'e', label: "Edit…", short: "Edit", icon: theme.DocumentCreateIcon(), run: func() { u.projectDialog(p) }},
+		{key: 'd', label: "Delete…", short: "Delete", icon: theme.DeleteIcon(), run: func() { u.deleteProject(p) }},
+	}
 }
 
 // openInLabel turns a custom command label into a button caption,

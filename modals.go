@@ -168,6 +168,7 @@ func (s *escSlider) TypedKey(k *fyne.KeyEvent) {
 type keyAction struct {
 	key       rune
 	label     string
+	short     string // compact label, for the graph's action bar; optional
 	icon      fyne.Resource
 	run       func()
 	disabled  bool

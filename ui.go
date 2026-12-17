@@ -350,6 +350,12 @@ func (u *ui) setView(v string) {
 		u.graph.Start()
 	} else {
 		u.graph.Stop()
+		// Drop the graph's selection and the keyboard with it, so its
+		// action keys can't fire while another view is showing.
+		u.graph.Deselect()
+		if u.win.Canvas().Focused() == fyne.Focusable(u.graph) {
+			u.win.Canvas().Unfocus()
+		}
 	}
 	if v == viewFolders {
 		u.foldersPane.Start()

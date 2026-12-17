@@ -85,6 +85,19 @@ func newUI(a fyne.App, b *Board) *ui {
 	u.win = a.NewWindow("Project Board")
 	u.win.Resize(fyne.NewSize(1200, 760))
 	u.win.SetContent(u.build())
+	// With nothing focused, keys typed on the graph view still go to the
+	// graph (Space for key hints). Installed before modals so an open
+	// dialog gets them first.
+	u.win.Canvas().SetOnTypedRune(func(r rune) {
+		if u.view == viewGraph {
+			u.graph.TypedRune(r)
+		}
+	})
+	u.win.Canvas().SetOnTypedKey(func(k *fyne.KeyEvent) {
+		if u.view == viewGraph {
+			u.graph.TypedKey(k)
+		}
+	})
 	modals.install(u.win) // Escape closes the topmost dialog
 	u.win.SetOnDropped(u.onDropped)
 	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyN, Modifier: fyne.KeyModifierShortcutDefault},
@@ -143,7 +156,7 @@ func (u *ui) build() fyne.CanvasObject {
 	fit.Importance = widget.LowImportance
 	shake := widget.NewButtonWithIcon("Re-layout", theme.ViewRefreshIcon(), u.graph.Relayout)
 	shake.Importance = widget.LowImportance
-	help := widget.NewLabel("drag nodes · drag background to pan · scroll to zoom · double-click for actions · right-click for menu")
+	help := widget.NewLabel("space for key hints · drag nodes · drag background to pan · scroll to zoom · double-click for actions · right-click for menu")
 	help.Importance = widget.LowImportance
 	help.Truncation = fyne.TextTruncateEllipsis
 	graphBar := container.NewBorder(nil, nil, nil, container.NewHBox(fit, shake), container.NewGridWithColumns(2, status, help))
@@ -375,6 +388,7 @@ func (u *ui) setView(v string) {
 		// Drop the graph's selection and the keyboard with it, so its
 		// action keys can't fire while another view is showing.
 		u.graph.Deselect()
+		u.graph.SetHints(false)
 		if u.win.Canvas().Focused() == fyne.Focusable(u.graph) {
 			u.win.Canvas().Unfocus()
 		}
@@ -387,6 +401,9 @@ func (u *ui) setView(v string) {
 	u.refreshGrid()
 	if v == viewFolders {
 		u.win.Canvas().Focus(u.foldersPane.Focusable())
+	}
+	if v == viewGraph {
+		u.graph.TakeKeyboard() // Space for key hints
 	}
 }
 

@@ -48,6 +48,9 @@ type gnode struct {
 	label *canvas.Text
 	halo  *canvas.Circle // project nodes: drop target shown while dragging
 	col   color.NRGBA
+
+	hintBg   *canvas.Rectangle // key hint badge, while hints show (graphhints.go)
+	hintText *canvas.Text
 }
 
 type gedge struct {
@@ -94,6 +97,10 @@ type GraphView struct {
 
 	dragNode   *gnode // node being dragged, or nil
 	haloTarget *gnode // project whose halo the dragged node is in, or nil
+
+	hints    bool              // key hints showing (Space toggles; graphhints.go)
+	hintBuf  string            // hint keys typed so far
+	hintKeys map[string]*gnode // hint code -> node
 
 	lastTap    time.Time     // last background click, for double-click detection
 	lastTapPos fyne.Position // where it was
@@ -193,6 +200,8 @@ func (g *GraphView) Rebuild(projects []*Project, comps []*Component) {
 	}
 	g.sel = nil
 	g.setSelection(sel)
+	g.hintBuf = ""
+	g.assignHints() // the old nodes' hints went with them
 	g.rebuildObjs()
 	if pinned {
 		g.u.save()
@@ -205,7 +214,7 @@ func (g *GraphView) Rebuild(projects []*Project, comps []*Component) {
 }
 
 // rebuildObjs sets the draw order: drop halos, edges, the selection ring, nodes,
-// labels, then the action bar on top of everything.
+// labels, key hints, then the action bar on top of everything.
 func (g *GraphView) rebuildObjs() {
 	g.objs = g.objs[:0]
 	for _, n := range g.nodes {
@@ -222,6 +231,11 @@ func (g *GraphView) rebuildObjs() {
 	}
 	for _, n := range g.nodes {
 		g.objs = append(g.objs, n.label)
+	}
+	for _, n := range g.nodes {
+		if n.hintBg != nil {
+			g.objs = append(g.objs, n.hintBg, n.hintText)
+		}
 	}
 	if g.bar != nil {
 		g.objs = append(g.objs, g.bar)
@@ -389,8 +403,21 @@ func (keyButtonLayout) MinSize(objs []fyne.CanvasObject) fyne.Size {
 func (g *GraphView) FocusGained() {}
 func (g *GraphView) FocusLost()   {}
 
+// TypedRune: Space toggles the key hints; while they show, keys pick a
+// node by its hint. Otherwise keys press the selected node's action bar.
 func (g *GraphView) TypedRune(r rune) {
-	if g.sel == nil || !g.Visible() {
+	if !g.Visible() || modals.top() != nil {
+		return
+	}
+	if r == ' ' {
+		g.SetHints(!g.hints)
+		return
+	}
+	if g.hints {
+		g.hintRune(r)
+		return
+	}
+	if g.sel == nil {
 		return
 	}
 	if f := g.barKeys[unicode.ToLower(r)]; f != nil {
@@ -401,6 +428,10 @@ func (g *GraphView) TypedRune(r rune) {
 func (g *GraphView) TypedKey(k *fyne.KeyEvent) {
 	if k.Name == fyne.KeyEscape {
 		if modals.closeTop() {
+			return
+		}
+		if g.hints {
+			g.SetHints(false)
 			return
 		}
 		g.Deselect()
@@ -418,6 +449,8 @@ func (g *GraphView) TypedKey(k *fyne.KeyEvent) {
 // counts as a click.
 func (g *GraphView) Tapped(ev *fyne.PointEvent) {
 	g.Deselect()
+	g.SetHints(false)
+	g.TakeKeyboard()
 	now := time.Now()
 	d := ev.AbsolutePosition.Subtract(g.lastTapPos)
 	if !g.lastTap.IsZero() && now.Sub(g.lastTap) <= doubleTapDelay() &&
@@ -441,6 +474,13 @@ func doubleTapDelay() time.Duration {
 		}
 	}
 	return 300 * time.Millisecond
+}
+
+// TakeKeyboard focuses the graph, so Space and the hint keys reach it.
+func (g *GraphView) TakeKeyboard() {
+	if g.Visible() && modals.top() == nil {
+		g.u.win.Canvas().Focus(g)
+	}
 }
 
 // absolute reports whether nodes are pinned rather than simulated.
@@ -682,6 +722,7 @@ func (g *GraphView) layoutObjects() {
 	}
 	g.layoutSelection()
 	g.layoutHalos()
+	g.layoutHints()
 	for _, e := range g.edges {
 		// Stop the line at each circle's edge so it doesn't show through
 		// the translucent component fill.

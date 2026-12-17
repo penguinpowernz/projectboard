@@ -91,10 +91,10 @@ it so pushing the key  will trigger that button.--
 I should be able to drag cards onto a project in order to change the project of a card to that project. 
 
 
-# task 19
+# --task 19--
 
-When on the graph view you should be able to push space to toggle a letter appear inside the node. while in this mode
-pushing the corresponding key or letter will select the node.
+--When on the graph view you should be able to push space to toggle a letter appear inside the node. while in this mode
+pushing the corresponding key or letter will select the node.--
 
 # --task 20--
 

@@ -195,10 +195,15 @@ func (u *ui) build() fyne.CanvasObject {
 	fit.Importance = widget.LowImportance
 	shake := newIconButton("Re-layout", theme.ViewRefreshIcon(), u.graph.Relayout)
 	shake.Importance = widget.LowImportance
-	help := widget.NewLabel("space for key hints · drag nodes · right-drag a project to move its group · drag background to pan · scroll to zoom · double-click for actions · right-click for menu")
+	boxBtn := newIconButton("Box", theme.ContentAddIcon(), func() {
+		u.graph.SetBoxMode(true)
+		u.graph.TakeKeyboard() // so Escape can cancel it
+	})
+	boxBtn.Importance = widget.LowImportance
+	help := widget.NewLabel("space for key hints · b or shift-drag draws a box · drag nodes · right-drag a project to move its group · drag background to pan · scroll to zoom · double-click for actions · right-click for menu")
 	help.Importance = widget.LowImportance
 	help.Truncation = fyne.TextTruncateEllipsis
-	graphBar := container.NewBorder(nil, nil, nil, container.NewHBox(fit, shake), container.NewGridWithColumns(2, status, help))
+	graphBar := container.NewBorder(nil, nil, nil, container.NewHBox(boxBtn, fit, shake), container.NewGridWithColumns(2, status, help))
 	u.graphPane = container.NewBorder(nil, graphBar, nil, nil, u.graph)
 
 	startDir := u.app.Preferences().String(foldersDirPref)
@@ -564,6 +569,7 @@ func (u *ui) setView(v string) {
 		// action keys can't fire while another view is showing.
 		u.graph.Deselect()
 		u.graph.SetHints(false)
+		u.graph.SetBoxMode(false)
 		if u.win.Canvas().Focused() == fyne.Focusable(u.graph) {
 			u.win.Canvas().Unfocus()
 		}

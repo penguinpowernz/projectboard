@@ -279,13 +279,13 @@ pwd and the running process (if easily possible).--
 --when creating a component from the folders page, we don't need to be taken the compenents page,
 just show a toaster that says it was created.--
 
-# task 51
+# --task 51--
 
-should be able to draw and resize boxes on the graph mode. they should only have a 4px stroke 
+--should be able to draw and resize boxes on the graph mode. they should only have a 4px stroke 
 transparent and white
 and able to be given a name.  it can then be moved and resized. it does not interact with the
 nodes it is just a visual device to represent some nodes as different from others. it should not
-prevent clicking on nodes that are within it. the nodes should be "on top" when you are clicking.
+prevent clicking on nodes that are within it. the nodes should be "on top" when you are clicking.--
 
 # --task 52--
 
@@ -346,3 +346,9 @@ research task.
 agent and research taks could also try to determine if they are complete by the presence one
 of the reasearch artifacts or perhaps by getting the agent to stroke a specifically named UDS
 in /tmp.
+
+# task 62
+
+dragging a folder onto a project in the graph page doesn't not work.
+
+

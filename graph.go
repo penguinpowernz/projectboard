@@ -118,6 +118,13 @@ type GraphView struct {
 	lastTap    time.Time     // last background click, for double-click detection
 	lastTapPos fyne.Position // where it was
 
+	boxes    []*gbox           // named boxes drawn on the graph (graphboxes.go)
+	boxMode  bool              // the next background drag draws a box
+	drawing  *GraphBox         // box being drawn, not yet on the board, or nil
+	drawRect *canvas.Rectangle // shows drawing
+	bgDrag   bool              // a background drag is under way
+	panning  bool              // ... and it pans (rather than draws a box)
+
 	stop    chan struct{}
 	OnHover func(text string)
 }
@@ -127,6 +134,10 @@ func NewGraphView(u *ui) *GraphView {
 	g.selRing = canvas.NewCircle(color.Transparent)
 	g.selRing.StrokeWidth = 3
 	g.selRing.Hide()
+	g.drawRect = canvas.NewRectangle(color.Transparent)
+	g.drawRect.StrokeColor = boxStrokeColor
+	g.drawRect.StrokeWidth = boxStroke
+	g.drawRect.Hide()
 	g.ExtendBaseWidget(g)
 	return g
 }
@@ -216,6 +227,7 @@ func (g *GraphView) Rebuild(projects []*Project, comps []*Component) {
 	g.setSelection(sel)
 	g.hintBuf = ""
 	g.assignHints() // the old nodes' hints went with them
+	g.rebuildBoxes()
 	g.rebuildObjs()
 	if pinned {
 		g.u.save()
@@ -227,10 +239,11 @@ func (g *GraphView) Rebuild(projects []*Project, comps []*Component) {
 	g.Refresh()
 }
 
-// rebuildObjs sets the draw order: drop halos, edges, the selection ring, nodes,
+// rebuildObjs sets the draw order: boxes (so nodes are on top of them, and
+// get the clicks), drop halos, edges, the selection ring, nodes,
 // labels, key hints, then the action bar on top of everything.
 func (g *GraphView) rebuildObjs() {
-	g.objs = g.objs[:0]
+	g.objs = append(g.objs[:0], g.boxObjs()...)
 	for _, n := range g.nodes {
 		if n.halo != nil {
 			g.objs = append(g.objs, n.halo)
@@ -471,6 +484,10 @@ func (g *GraphView) TypedRune(r rune) {
 	if g.armed != nil && !g.armed.isKey(g.barKeys, r) {
 		g.disarm() // another key: not confirmed
 	}
+	if r == 'b' && g.sel == nil && !g.hints {
+		g.SetBoxMode(!g.boxMode)
+		return
+	}
 	if r == ' ' {
 		g.SetHints(!g.hints)
 		return
@@ -504,6 +521,10 @@ func (g *GraphView) TypedKey(k *fyne.KeyEvent) {
 	}
 	if k.Name == fyne.KeyEscape {
 		if modals.closeTop() {
+			return
+		}
+		if g.boxMode {
+			g.SetBoxMode(false)
 			return
 		}
 		if g.hints {
@@ -762,7 +783,7 @@ func (g *GraphView) toScreen(x, y float32) fyne.Position {
 }
 
 func (g *GraphView) fit() {
-	if len(g.nodes) == 0 || g.size.Width <= 0 {
+	if len(g.nodes)+len(g.boxes) == 0 || g.size.Width <= 0 {
 		g.scale, g.offset = 1, fyne.Position{}
 		return
 	}
@@ -771,6 +792,10 @@ func (g *GraphView) fit() {
 	for _, n := range g.nodes {
 		minX, maxX = min(minX, n.x-n.r-40), max(maxX, n.x+n.r+40) // room for labels
 		minY, maxY = min(minY, n.y-n.r), max(maxY, n.y+n.r+24)
+	}
+	for _, b := range g.boxes {
+		minX, maxX = min(minX, b.b.X), max(maxX, b.b.X+b.b.W)
+		minY, maxY = min(minY, b.b.Y), max(maxY, b.b.Y+b.b.H)
 	}
 	w, h := maxX-minX, maxY-minY
 	s := min(g.size.Width/w, g.size.Height/h) * 0.92
@@ -804,6 +829,7 @@ func (g *GraphView) layoutObjects() {
 		n.label.Refresh()
 		n.w.Refresh()
 	}
+	g.layoutBoxes()
 	g.layoutSelection()
 	g.layoutHalos()
 	g.layoutHints()
@@ -1063,16 +1089,43 @@ func (g *GraphView) MouseUp(ev *desktop.MouseEvent) {
 	}
 }
 
-// --- background interaction: pan + zoom
+// --- background interaction: pan + zoom, or draw a box
 
+// Dragged pans the view, unless the drag began with Shift held or box mode
+// armed: then it draws a box (graphboxes.go).
 func (g *GraphView) Dragged(ev *fyne.DragEvent) {
+	if !g.bgDrag {
+		g.bgDrag = true
+		g.panning = !(g.boxMode || shiftHeld())
+		if !g.panning {
+			g.startBoxDraw(ev)
+		}
+	}
+	if g.drawing != nil {
+		g.dragBoxDraw(ev)
+		return
+	}
+	if !g.panning {
+		return // a rebuild or view change dropped the box being drawn
+	}
 	g.userView = true
 	g.follow = nil
 	g.offset = g.offset.Add(ev.Dragged)
 	g.layoutObjects()
 }
 
-func (g *GraphView) DragEnd() {}
+func (g *GraphView) DragEnd() {
+	g.bgDrag, g.panning = false, false
+	g.endBoxDraw()
+}
+
+// Cursor is a crosshair while a box is waiting to be drawn.
+func (g *GraphView) Cursor() desktop.Cursor {
+	if g.boxMode || g.drawing != nil {
+		return desktop.CrosshairCursor
+	}
+	return desktop.DefaultCursor
+}
 
 func (g *GraphView) Scrolled(ev *fyne.ScrollEvent) {
 	g.userView = true

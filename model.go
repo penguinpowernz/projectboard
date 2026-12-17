@@ -75,6 +75,17 @@ type GraphPoint struct {
 	Y float32 `json:"y"`
 }
 
+// GraphBox is a named rectangle drawn on the graph (graphboxes.go), in
+// world units: (X, Y) is its top-left corner.
+type GraphBox struct {
+	ID   string  `json:"id"`
+	Name string  `json:"name,omitempty"`
+	X    float32 `json:"x"`
+	Y    float32 `json:"y"`
+	W    float32 `json:"w"`
+	H    float32 `json:"h"`
+}
+
 // Board is everything that gets persisted.
 type Board struct {
 	Settings   Settings     `json:"settings"`
@@ -84,6 +95,9 @@ type Board struct {
 	// GraphPos is where each graph node sits, keyed by node id ("p:<id>"
 	// for a project, "c:<id>" for a component). Used in absolute mode.
 	GraphPos map[string]GraphPoint `json:"graph_positions,omitempty"`
+
+	// GraphBoxes are the named boxes drawn on the graph.
+	GraphBoxes []*GraphBox `json:"graph_boxes,omitempty"`
 
 	// Contexts holds the context drawer's notes, tasks, wiki page etc. for
 	// each project and component, keyed like GraphPos ("p:<id>" or
@@ -383,6 +397,18 @@ func (b *Board) hasContextOwner(key string) bool {
 		}
 	}
 	return false
+}
+
+// RemoveGraphBox takes the graph box with the given id off the board.
+func (b *Board) RemoveGraphBox(id string) {
+	out := b.GraphBoxes[:0]
+	for _, x := range b.GraphBoxes {
+		if x.ID != id {
+			out = append(out, x)
+		}
+	}
+	clear(b.GraphBoxes[len(out):])
+	b.GraphBoxes = out
 }
 
 // SetGraphPos records where graph node id sits.

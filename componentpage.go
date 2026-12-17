@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"fyne.io/fyne/v2"
@@ -14,10 +13,10 @@ import (
 )
 
 // The component page takes over the whole window with an embedded terminal
-// running zellij in the component's folder. It is opened by double-clicking
+// running tmux in the component's folder. It is opened by double-clicking
 // a component card. Each component's terminal keeps running while you are
 // back on the board, so returning to it picks up where you left off; when
-// zellij exits (quit or detach) the terminal is dropped and the board shown.
+// tmux exits (the session ends or is detached) the terminal is dropped and the board shown.
 type componentPage struct {
 	pane   *fyne.Container
 	title  *widget.Label
@@ -42,13 +41,13 @@ func (u *ui) buildComponentPage() *componentPage {
 	return cp
 }
 
-// showComponentPage shows c's terminal full-window, starting zellij for it
+// showComponentPage shows c's terminal full-window, starting tmux for it
 // if it isn't already running.
 func (u *ui) showComponentPage(c *Component) {
 	cp := u.cpage
 	t := cp.terms[c.ID]
 	if t == nil {
-		t = u.startZellij(c)
+		t = u.startTmux(c)
 		cp.terms[c.ID] = t
 	}
 	cp.compID = c.ID
@@ -72,19 +71,31 @@ func (u *ui) hideComponentPage() {
 	u.win.Canvas().Unfocus()
 }
 
-// startZellij makes a terminal that attaches to (or creates) the
-// component's zellij session in its folder. The terminal has to be on the
-// canvas before the pty opens, which the caller does straight away; the
-// terminal waits for its first layout before starting zellij.
-func (u *ui) startZellij(c *Component) *terminal.Terminal {
+// startTmux makes a terminal that attaches to (or creates) the component's
+// tmux session in its folder. The terminal has to be on the canvas before
+// the pty opens, which the caller does straight away; the terminal waits for
+// its first layout before starting tmux.
+//
+// The session lives in the tmux server, not in the board, so closing the
+// board or detaching (prefix d) leaves it running and the next open picks up
+// where it left off, until the machine reboots.
+func (u *ui) startTmux(c *Component) *terminal.Terminal {
 	t := terminal.New()
+	dir := ""
 	if st, err := os.Stat(c.Path); err == nil && st.IsDir() {
-		t.SetStartDir(c.Path)
+		dir = c.Path
+		t.SetStartDir(dir)
 	}
 	id := c.ID
-	session := zellijSession(c)
+	session := tmuxSession(c)
+	args := []string{"new-session", "-A", "-s", session}
+	if dir != "" {
+		// -c only applies when the session is created. The path is its
+		// own argv entry (no shell), taken as -c's value whatever it holds.
+		args = append(args, "-c", dir)
+	}
 	go func() {
-		err := t.RunLocalCommand("zellij", "attach", "--create", session)
+		err := t.RunLocalCommand("tmux", args...)
 		fyne.Do(func() {
 			cp := u.cpage
 			if cp.terms[id] == t {
@@ -94,42 +105,30 @@ func (u *ui) startZellij(c *Component) *terminal.Terminal {
 				u.hideComponentPage()
 			}
 			if err != nil {
-				showErr(fmt.Errorf("starting zellij: %w", err), u.win)
+				showErr(fmt.Errorf("starting tmux: %w", err), u.win)
 			}
 		})
 	}()
 	return t
 }
 
-// zellijSession names a component's zellij session after the component
-// (or its folder), so an existing session of that name is reattached,
-// keeping to characters that are safe in a session name
-// and short enough for zellij's socket path.
-func zellijSession(c *Component) string {
-	name := c.Name
-	if strings.TrimSpace(name) == "" {
-		name = filepath.Base(c.Path)
-	}
+// tmuxSession names a component's tmux session after its unique,
+// never-changing ID, so renaming or moving the component still reattaches
+// the same session. Component IDs are hex, but anything other than
+// [A-Za-z0-9_-] is dropped anyway, since tmux treats "." and ":" in a
+// session name as target separators.
+func tmuxSession(c *Component) string {
 	var b strings.Builder
-	dash := false
-	for _, r := range strings.ToLower(name) {
+	for _, r := range c.ID {
 		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '_':
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-':
 			b.WriteRune(r)
-			dash = false
-		case !dash && b.Len() > 0:
-			b.WriteRune('-')
-			dash = true
 		}
 	}
-	s := strings.Trim(b.String(), "-")
-	if len(s) > 32 {
-		s = strings.TrimRight(s[:32], "-")
+	if b.Len() == 0 {
+		b.WriteString("component")
 	}
-	if s == "" {
-		s = "component"
-	}
-	return s
+	return "pb-" + b.String()
 }
 
 // doubleTapCard wraps a card so double-clicking it (anywhere but on its

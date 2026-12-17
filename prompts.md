@@ -94,7 +94,7 @@ I should be able to drag cards onto a project in order to change the project of 
 # task 19
 
 When on the graph view you should be able to push space to toggle a letter appear inside the node. while in this mode
-pushing the corresponding number or letter will select the node.
+pushing the corresponding key or letter will select the node.
 
 # --task 20--
 
@@ -111,14 +111,10 @@ projects should be linked to subprojects in the graph mode.
 --On CTRL+K projets menu it if you enter a projcet that doesn't exist, it should indicate that pushng enter
 would create a new project with that name. and pushing enter should create a project with that name.--
 
-# task 23
+# --task 23--
 
-the terminal should not use zellij, it should insted spawn tmux
-
-# task 23
-
-the terminal should not use zellij, it should insted spawn tmux but it should name the tmux session with a unique ID
-and then it will always use that ID so as long as we dont reboot the tmux session is persisent.
+--the terminal should not use zellij, it should insted spawn tmux but it should name the tmux session with a unique ID
+and then it will always use that ID so as long as we dont reboot the tmux session is persisent.--
 
 # task 24
 the compoentents should be show on the left sidebar in alphabetical oredr and correct heirarcy.

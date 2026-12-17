@@ -266,13 +266,13 @@ it is referncing that the user pushes the shift button to do a capital letter.
 on the components page after unlock actions with ctrl+T , andpush the hotkey (e.g. T), after that
 the things should lock again.
 
-# task 49
+# --task 49--
 
-a list of running termnals needs to be shown and if they are running something or not. pushing CTRL+T
+--a list of running termnals needs to be shown and if they are running something or not. pushing CTRL+T
 will open that list as a modal that is serachable and selecting the terminals. with a terminal selected
 the enter key takes you to that terminal or you can push x to kill the terminal and any process its
 running or b to start an new terminal in the same dir. the terminals in the list should show the
-pwd and the running process (if easily possible).
+pwd and the running process (if easily possible).--
 
 # task 50
 

@@ -9,6 +9,7 @@ import (
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/widget"
 )
 
@@ -93,11 +94,28 @@ type switcher struct {
 	// for the row and hint, e.g. "project".
 	create     func(name string)
 	createWhat string
+
+	// keys are extra actions on the selected item, e.g. x to kill a
+	// terminal. reload, if set, gives the items afresh after an action
+	// that keeps the modal open.
+	keys   []switcherKey
+	reload func() []switcherItem
+}
+
+// switcherKey is an action on a switcher's selected item. Typing filters,
+// so the plain key only acts while the filter is empty; Ctrl with the key
+// acts always.
+type switcherKey struct {
+	r     rune         // plain key, while the filter is empty
+	name  fyne.KeyName // with Ctrl (Cmd on macOS)
+	close bool         // close the modal before fn; otherwise reload after it
+	fn    func(i int)  // i indexes the items
 }
 
 // showSwitcher opens a modal list with a fuzzy filter. Typing filters,
 // Up/Down move the selection, Enter chooses the selected item, Tab (if the
-// switcher has an onTab) runs onTab and Escape closes it.
+// switcher has an onTab) runs onTab, the switcher's keys act on the
+// selected item and Escape closes it.
 func (u *ui) showSwitcher(s switcher) {
 	texts := make([]string, len(s.items))
 	for i, it := range s.items {
@@ -210,6 +228,51 @@ func (u *ui) showSwitcher(s switcher) {
 		selectRow(0)
 	}
 	entry.onMove = func(delta int) { selectRow(sel + delta) }
+	act := func(k switcherKey) {
+		if sel < 0 || sel >= len(matches) {
+			return
+		}
+		i := matches[sel]
+		if k.close {
+			d.Hide()
+			k.fn(i)
+			return
+		}
+		k.fn(i)
+		u.win.Canvas().Focus(entry) // fn may have moved focus (e.g. to a terminal)
+		if s.reload == nil {
+			return
+		}
+		s.items = s.reload()
+		texts = make([]string, len(s.items))
+		for j, it := range s.items {
+			texts[j] = it.match
+		}
+		keep := sel
+		entry.OnChanged(entry.Text) // re-filters and selects the first row
+		selectRow(keep)
+	}
+	entry.onRune = func(r rune) bool {
+		if entry.Text != "" {
+			return false
+		}
+		for _, k := range s.keys {
+			if k.r != 0 && k.r == r {
+				act(k)
+				return true
+			}
+		}
+		return false
+	}
+	entry.onShortcut = func(name fyne.KeyName) bool {
+		for _, k := range s.keys {
+			if k.name != "" && k.name == name {
+				act(k)
+				return true
+			}
+		}
+		return false
+	}
 	entry.onEnter = choose
 	entry.onEscape = func() { d.Hide() }
 	if s.onTab != nil {
@@ -405,6 +468,38 @@ type switcherEntry struct {
 	onEnter  func()
 	onEscape func()
 	onTab    func() // nil leaves Tab to move focus as usual
+
+	onRune     func(r rune) bool         // optional; true if it used r
+	onShortcut func(k fyne.KeyName) bool // optional; Ctrl+k, true if used
+}
+
+func (e *switcherEntry) TypedRune(r rune) {
+	if e.onRune != nil && e.onRune(r) {
+		return
+	}
+	e.Entry.TypedRune(r)
+}
+
+// TypedShortcut offers Ctrl+<key> to onShortcut first. Ctrl+X arrives as
+// the cut shortcut, so it is offered as X.
+func (e *switcherEntry) TypedShortcut(s fyne.Shortcut) {
+	if e.onShortcut != nil {
+		var name fyne.KeyName
+		switch sh := s.(type) {
+		case *fyne.ShortcutCut:
+			if !sh.Secondary {
+				name = fyne.KeyX
+			}
+		case *desktop.CustomShortcut:
+			if sh.Modifier == fyne.KeyModifierShortcutDefault {
+				name = sh.KeyName
+			}
+		}
+		if name != "" && e.onShortcut(name) {
+			return
+		}
+	}
+	e.Entry.TypedShortcut(s)
 }
 
 // AcceptsTab makes Tab reach TypedKey rather than moving focus, when the

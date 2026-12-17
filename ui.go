@@ -135,7 +135,14 @@ func newUI(a fyne.App, b *Board) *ui {
 	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeySpace, Modifier: fyne.KeyModifierShortcutDefault},
 		func(fyne.Shortcut) { u.graphNodeSwitcher() }) // graphfind.go
 	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyT, Modifier: fyne.KeyModifierShortcutDefault},
-		func(fyne.Shortcut) { u.info.toggleLock() }) // component page's action lock
+		func(fyne.Shortcut) {
+			if u.info.visible() {
+				u.info.toggleLock() // component page's action lock (task 42)
+				return
+			}
+			u.terminalList() // running terminals (terminallist.go)
+		})
+	u.win.Canvas().AddShortcut(terminalListShortcut, func(fyne.Shortcut) { u.terminalList() })
 	u.installTerminalShortcuts() // terminal page tabs (componentpage.go)
 	u.setView(a.Preferences().StringWithFallback("view", viewCards))
 	u.refresh()

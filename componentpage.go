@@ -113,7 +113,7 @@ func (u *ui) installTerminalShortcuts() {
 func (u *ui) showComponentPage(c *Component) {
 	set := u.termSet(c)
 	if len(set.list) == 0 {
-		u.addTerminalTab(c, set, 1, "", nil)
+		u.addTerminalTab(c, set, 1, "", "", nil)
 		set.tabs.SelectIndex(0)
 	}
 	u.showTermSet(c, set)
@@ -195,7 +195,7 @@ func (u *ui) termSet(c *Component) *termSet {
 	}
 	cp.sets[id] = set
 	for _, n := range componentTabNumbers(id, tmuxSessions()) {
-		u.addTerminalTab(c, set, n, "", nil)
+		u.addTerminalTab(c, set, n, "", "", nil)
 	}
 	if len(set.list) > 0 {
 		set.tabs.SelectIndex(0)
@@ -233,8 +233,14 @@ func (s *termSet) nextTabNumber(sessions []string) int {
 // is interpreted by a shell) and the tab closes when the program exits.
 // The title, if given, labels the tab.
 func (u *ui) OpenTerminalTab(c *Component, title string, argv ...string) *termTab {
+	return u.openTerminalTabIn(c, "", title, argv...)
+}
+
+// openTerminalTabIn is OpenTerminalTab starting in dir rather than c's
+// folder; an empty dir, or one that isn't a directory, means c's folder.
+func (u *ui) openTerminalTabIn(c *Component, dir, title string, argv ...string) *termTab {
 	set := u.termSet(c)
-	t := u.addTerminalTab(c, set, set.nextTabNumber(tmuxSessions()), title, argv)
+	t := u.addTerminalTab(c, set, set.nextTabNumber(tmuxSessions()), title, dir, argv)
 	set.tabs.Select(t.item)
 	u.showTermSet(c, set)
 	return t
@@ -248,14 +254,15 @@ func (u *ui) newTerminalTabHere() {
 }
 
 // addTerminalTab makes tab n on c's page, a terminal that attaches to (or
-// creates) the tab's tmux session in c's folder. The terminal has to be on
+// creates) the tab's tmux session in c's folder (or in startDir, if that
+// is a directory; it only applies when the session is created). The terminal has to be on
 // the canvas before the pty opens; it waits for its first layout before
 // starting tmux.
 //
 // The session lives in the tmux server, not in the board, so closing the
 // board or detaching (prefix d) leaves it running and the next open picks up
 // where it left off, until the machine reboots.
-func (u *ui) addTerminalTab(c *Component, set *termSet, n int, title string, argv []string) *termTab {
+func (u *ui) addTerminalTab(c *Component, set *termSet, n int, title, startDir string, argv []string) *termTab {
 	t := &termTab{CompID: c.ID, N: n, Session: tabSession(c.ID, n), Title: title, Term: terminal.New()}
 	label := strconv.Itoa(n)
 	if title != "" {
@@ -266,11 +273,17 @@ func (u *ui) addTerminalTab(c *Component, set *termSet, n int, title string, arg
 		fn := sc.fn
 		t.Term.AddShortcut(sc.s, func(fyne.Shortcut) { fn() })
 	}
+	// The running-terminals list: Ctrl+T itself is left to the program in
+	// the terminal (the terminal would get ^T as well as the shortcut).
+	t.Term.AddShortcut(terminalListShortcut, func(fyne.Shortcut) { u.terminalList() })
 
 	dir := ""
-	if st, err := os.Stat(c.Path); err == nil && st.IsDir() {
-		dir = c.Path
-		t.Term.SetStartDir(dir)
+	for _, d := range []string{startDir, c.Path} {
+		if st, err := os.Stat(d); d != "" && err == nil && st.IsDir() {
+			dir = d
+			t.Term.SetStartDir(dir)
+			break
+		}
 	}
 	// Every value is its own argv entry (no shell between us and tmux).
 	args := []string{"new-session", "-A", "-s", t.Session}

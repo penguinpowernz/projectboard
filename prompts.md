@@ -261,10 +261,10 @@ the agent task. this will be spawned in a tmux session in componetns terminal pa
 --the graph quick selector feature with the spacebar should not use capitalized letters unless
 it is referncing that the user pushes the shift button to do a capital letter.--
 
-# task 48
+# --task 48--
 
-on the components page after unlock actions with ctrl+T , andpush the hotkey (e.g. T), after that
-the things should lock again.
+--on the components page after unlock actions with ctrl+T , andpush the hotkey (e.g. T), after that
+the things should lock again.--
 
 # --task 49--
 

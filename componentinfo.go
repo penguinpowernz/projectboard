@@ -25,7 +25,8 @@ import (
 //
 // The action buttons start locked (dim, and their keys do nothing) so that
 // typing on the page can't run something by accident; Ctrl+T unlocks them,
-// and locks them again.
+// and locks them again. Running an action (by its key or a click) locks
+// them again too, as does Esc while they are unlocked.
 //
 // The lists and wiki are the same Context the context drawer shows
 // (Board.Contexts["c:<id>"]); the drawer is hidden while the page is shown,
@@ -286,7 +287,7 @@ func (p *infoPage) summaryText(c *Component, ctx *Context) string {
 	} else {
 		fmt.Fprintf(&b, "Wiki: %d words\n", words)
 	}
-	b.WriteString("\nCtrl+T unlocks the actions · Esc goes back\n")
+	b.WriteString("\nCtrl+T unlocks the actions for one use · Esc goes back\n")
 	b.WriteString(ctxHotkeyHint())
 	return b.String()
 }
@@ -306,6 +307,9 @@ func (p *infoPage) buildBar(c *Component) {
 		run := a.run
 		press := func() {
 			if p.unlocked {
+				// Lock first: the action may open a dialog, go to another
+				// view or remove the component.
+				p.lock()
 				run()
 			}
 		}
@@ -322,7 +326,7 @@ func (p *infoPage) buildBar(c *Component) {
 
 	if p.unlocked {
 		p.lockIcon.SetResource(theme.ConfirmIcon())
-		p.lockNote.SetText("Unlocked · press a button's letter to use it · Ctrl+T to lock")
+		p.lockNote.SetText("Unlocked for one action · press a button's letter to use it · Ctrl+T or Esc to lock")
 	} else {
 		p.lockIcon.SetResource(theme.WarningIcon())
 		p.lockNote.SetText("Locked · press Ctrl+T to unlock the actions")
@@ -340,6 +344,17 @@ func (p *infoPage) toggleLock() {
 	}
 	p.unlocked = !p.unlocked
 	p.buildBar(c)
+}
+
+// lock locks the action buttons if they are unlocked.
+func (p *infoPage) lock() {
+	if !p.unlocked {
+		return
+	}
+	p.unlocked = false
+	if c := p.comp(); c != nil {
+		p.buildBar(c)
+	}
 }
 
 // typedRune presses the action whose key is r, if the actions are
@@ -379,11 +394,17 @@ func (p *infoPage) hotkey(r rune) bool {
 	return false
 }
 
-// typedKey: Escape closes a dialog if one is open, else goes back.
+// typedKey: Escape closes a dialog if one is open, else locks the
+// actions if they are unlocked, else goes back.
 func (p *infoPage) typedKey(k *fyne.KeyEvent) {
-	if k.Name == fyne.KeyEscape && !modals.closeTop() {
-		p.u.hideInfoPage()
+	if k.Name != fyne.KeyEscape || modals.closeTop() {
+		return
 	}
+	if p.unlocked {
+		p.lock()
+		return
+	}
+	p.u.hideInfoPage()
 }
 
 func (p *infoPage) copyPath() {

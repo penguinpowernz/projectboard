@@ -364,26 +364,26 @@ the first two columns. all the cards currently in the 2x3 grid should
 move to be veritcally stacked in the 3rd column. reminders should be at 
 the top. then notes. the overiew card can go.--
 
-# task 65
+# --task 65--
 
-there should be a agent tasks page, resarch tasks page, tasks page and
+--there should be a agent tasks page, resarch tasks page, tasks page and
 reminders page linked by the CTRL+SHIFT+P menu and as buttons in the top right.
 these should show the tasks/remidners etc across all components in a table.
-each should show the project and component its in, with the correct coloring.
+each should show the project and component its in, with the correct coloring.--
 
-# task 66
+# --task 66--
 
-there should be a terminals page, linked to from the top right buttons 
+--there should be a terminals page, linked to from the top right buttons 
 and the ctrl+shift+p menu. this should show all running embedded terminals 
 along with the component and project. if its currently active. ordered by
-the last time the terminal was componentve, with the newest ones at the top.
+the last time the terminal was componentve, with the newest ones at the top.--
 
-# task 66
+# --task 66--
 
-there should be a terminals page, linked to from the top right buttons 
+--there should be a terminals page, linked to from the top right buttons 
 and the ctrl+shift+p menu. this should show all running embedded terminals 
 along with the component and project. if its currently active. ordered by
-the last time the terminal was active, with the newest ones at the top.
+the last time the terminal was active, with the newest ones at the top.--
 
 # task 67
 

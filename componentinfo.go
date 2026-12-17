@@ -143,10 +143,7 @@ func (u *ui) buildInfoPage() *infoPage {
 
 // infoCard puts content on a rounded card background.
 func infoCard(content fyne.CanvasObject) fyne.CanvasObject {
-	bg := canvas.NewRectangle(theme.Color(theme.ColorNameInputBackground))
-	bg.CornerRadius = 10
-	bg.StrokeWidth = 1
-	bg.StrokeColor = theme.Color(theme.ColorNameSeparator)
+	bg := newThemeRect(theme.ColorNameInputBackground, theme.ColorNameSeparator, 10, 1)
 	return container.NewPadded(container.NewStack(bg, container.NewPadded(content)))
 }
 

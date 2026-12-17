@@ -86,7 +86,7 @@ const (
 
 func newUI(a fyne.App, b *Board) *ui {
 	u := &ui{app: a, board: b}
-	applyTextZoom(a, textZoom(a))
+	applyTheme(a, textZoom(a), themeName(a))
 	homeIndex.Refresh() // warm the path picker's folder index
 	u.win = a.NewWindow("Project Board")
 	u.win.Resize(fyne.NewSize(1200, 760))
@@ -1138,9 +1138,14 @@ func (u *ui) settingsDialog() {
 	if s.AgentInOSTerminal {
 		agentWhere.SetSelectedIndex(1)
 	}
-	// Text size: applied live while sliding, saved on Save, undone on Cancel.
+	// Text size and colour theme: applied live while changing, saved on
+	// Save, undone on Cancel.
 	origZoom := textZoom(u.app)
 	zoom := origZoom
+	origTheme := themeName(u.app)
+	themeSel := newEscSelect(themeLabels)
+	themeSel.SetSelectedIndex(themeIndex(origTheme))
+	chosenTheme := func() string { return themeNames[max(0, themeSel.SelectedIndex())] }
 	zoomLbl := widget.NewLabel(zoomText(zoom))
 	var d *formDialog
 	setZoom := func(z float64) {
@@ -1150,7 +1155,7 @@ func (u *ui) settingsDialog() {
 		}
 		zoom = z
 		zoomLbl.SetText(zoomText(z))
-		applyTextZoom(u.app, z)
+		applyTheme(u.app, z, chosenTheme())
 		u.refreshGrid()
 		if d != nil {
 			d.Resize(fyne.NewSize(640, 0)) // grow to fit the new text size
@@ -1163,6 +1168,10 @@ func (u *ui) settingsDialog() {
 	reset := newButton("Reset", func() { slider.SetValue(textZoomDefault) })
 	reset.Importance = widget.LowImportance
 	zoomRow := container.NewBorder(nil, nil, nil, container.NewHBox(zoomLbl, reset), slider)
+	themeSel.OnChanged = func(string) {
+		applyTheme(u.app, zoom, chosenTheme())
+		u.refresh()
+	}
 
 	graphSel := newEscSelect(graphLayoutOptions)
 	graphSel.SetSelectedIndex(0)
@@ -1181,6 +1190,7 @@ func (u *ui) settingsDialog() {
 	help.Wrapping = fyne.TextWrapWord
 
 	d = newFormDialog("Settings", "Save", "Cancel", []*widget.FormItem{
+		widget.NewFormItem("Theme", themeSel),
 		widget.NewFormItem("Text size", zoomRow),
 		widget.NewFormItem("Project colour on", colourSel),
 		widget.NewFormItem("Graph layout", graphSel),
@@ -1194,13 +1204,14 @@ func (u *ui) settingsDialog() {
 		widget.NewFormItem("", help),
 	}, func(confirm bool) {
 		if !confirm {
-			if zoom != origZoom {
-				applyTextZoom(u.app, origZoom)
-				u.refreshGrid()
+			if zoom != origZoom || chosenTheme() != origTheme {
+				applyTheme(u.app, origZoom, origTheme)
+				u.refresh()
 			}
 			return
 		}
 		u.app.Preferences().SetFloat(textZoomPref, zoom)
+		u.app.Preferences().SetString(themePref, chosenTheme())
 		mode := projectColourHeader
 		if colourSel.SelectedIndex() == 1 {
 			mode = projectColourPage

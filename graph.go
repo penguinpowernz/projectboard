@@ -347,12 +347,20 @@ func (g *GraphView) actionBar(actions []keyAction) (fyne.CanvasObject, map[rune]
 	return container.NewVBox(container.NewGridWithColumns(cols, cells...), hint), keys
 }
 
-var (
-	keyCellColor    = color.NRGBA{0xd6, 0xd6, 0xd6, 0xff} // light grey key cell
-	keyTextColor    = color.NRGBA{0x2a, 0x2a, 0x2a, 0xff} // dark letter on it
-	keyTextDimColor = color.NRGBA{0x8a, 0x8a, 0x8a, 0xff} // letter of a disabled action
-	barShadowColor  = color.NRGBA{0, 0, 0, 0x70}
-)
+var barShadowColor = color.NRGBA{0, 0, 0, 0x70}
+
+// keyColors are the key cell's fill and its letter's colour (dimmed for a
+// disabled action), from the theme: a muted key cap in the theme's text
+// colour with the letter in its background colour, rather than a fixed
+// light grey that glares on the dark themes.
+func keyColors(disabled bool) (cell, letter color.Color) {
+	letterCol := toNRGBA(theme.Color(theme.ColorNameBackground))
+	letterCol.A = 0xff // a translucent background would wash the letter out
+	if disabled {
+		letterCol = withAlpha(letterCol, 0x80)
+	}
+	return withAlpha(toNRGBA(theme.Color(theme.ColorNameForeground)), 0xb0), letterCol
+}
 
 // keyButton is one action in the graph's action bar: a small key cell with
 // the action's letter on the left, and a flat button with the action's icon
@@ -371,6 +379,11 @@ func keyButton(a keyAction, press func()) fyne.CanvasObject {
 
 	radius := theme.InputRadiusSize()
 	bg := canvas.NewRectangle(theme.Color(theme.ColorNameButton))
+	if bc := toNRGBA(bg.FillColor); bc.A < 0xff {
+		// Translucent theme buttons (the dimmer themes) would show the
+		// graph's edges through the bar: lay them over the background.
+		bg.FillColor = over(bc, toNRGBA(theme.Color(theme.ColorNameBackground)))
+	}
 	bg.CornerRadius = radius
 	bg.Shadow = canvas.Shadow{
 		Color:      barShadowColor,
@@ -379,14 +392,11 @@ func keyButton(a keyAction, press func()) fyne.CanvasObject {
 		Variant:    canvas.DropShadow,
 	}
 
-	letterCol := keyTextColor
-	if a.disabled {
-		letterCol = keyTextDimColor
-	}
+	cellCol, letterCol := keyColors(a.disabled)
 	letter := canvas.NewText(keyLabel(a.key), letterCol)
 	letter.TextStyle = fyne.TextStyle{Monospace: true, Bold: true}
 	letter.TextSize = theme.TextSize()
-	cell := canvas.NewRectangle(keyCellColor)
+	cell := canvas.NewRectangle(cellCol)
 	cell.TopLeftCornerRadius, cell.BottomLeftCornerRadius = radius, radius
 	cell.SetMinSize(fyne.NewSize(letter.MinSize().Width+3*theme.Padding(), 0))
 	key := container.NewStack(cell, container.NewCenter(letter))

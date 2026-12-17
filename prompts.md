@@ -242,11 +242,11 @@ key signals while the modal is shown.--
 --the embedded terminal page should be able to have multiple tabs across the top.--
 
 
-# task 45
+# --task 45--
 
-the theme is too bright. add 3 some themes incluing one that makse the background of the app
+--the theme is too bright. add 3 some themes incluing one that makse the background of the app
 black, including some elements (i don't know if they just use transparent to show the bg
-throught it right now or not but that is prerfeable to making every element balck).
+throught it right now or not but that is prerfeable to making every element balck).--
 
 # --task 46--
 

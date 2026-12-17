@@ -71,6 +71,7 @@ type ui struct {
 	root  fyne.CanvasObject // the board: toolbar, sidebar and views
 	cpage *componentPage    // full-window component terminal (componentpage.go)
 	info  *infoPage         // full-window component page (componentinfo.go)
+	toast *toaster          // short self-dismissing messages (toast.go)
 
 	shown   bool // window is on screen rather than hidden in the tray (tray.go)
 	focused bool // app has keyboard focus
@@ -217,7 +218,8 @@ func (u *ui) build() fyne.CanvasObject {
 	u.root = container.NewBorder(container.NewPadded(top), nil, nil, nil, u.split)
 	u.cpage = u.buildComponentPage()
 	u.info = u.buildInfoPage()
-	return container.NewStack(u.root, u.cpage.pane, u.info.pane)
+	u.toast = newToaster()
+	return container.NewStack(u.root, u.cpage.pane, u.info.pane, u.toast.layer)
 }
 
 // toggleSidebar (Ctrl+\) hides or shows the projects sidebar. The split
@@ -840,8 +842,9 @@ func (u *ui) folderKeyActions(path string) []keyAction {
 		{key: 'n', label: "Create component here", icon: theme.ContentAddIcon(), important: true,
 			disabled: u.hasComponentAt(path), text: "Already on the board",
 			run: func() {
+				// Stay on the folders page; just say it was created.
 				u.addComponents(path)
-				u.setView(viewCards)
+				u.toast.show("Created component " + filepath.Base(path))
 			}},
 		cmd('t', "Open terminal", theme.ComputerIcon(), settings.TerminalCmd),
 		cmd('f', "Open folder", theme.FolderOpenIcon(), settings.FilesCmd),

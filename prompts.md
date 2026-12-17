@@ -159,11 +159,11 @@ The right hand side of the button should show the normal button text and icon, a
 --when the right hnad context drawer/pane is selected you sould be able to push a hot key to add things, eg. n to add a note. r
 to add a reminder, t to add a task, x to add research, a to add agent task.--
 
-# task 31
+# --task 31--
 
-allow drag and drop of folders from things like cosmic-files into the app. detect where it is dropped, if it is dropped onto
+--allow drag and drop of folders from things like cosmic-files into the app. detect where it is dropped, if it is dropped onto
 a project node in the graph view, then it should be created and assigned to that project. if it is dropped onto empty space in
-the graph view then it should be created with no projcet assigned.
+the graph view then it should be created with no projcet assigned.--
 
 # --task 32--
 
@@ -274,7 +274,74 @@ the enter key takes you to that terminal or you can push x to kill the terminal 
 running or b to start an new terminal in the same dir. the terminals in the list should show the
 pwd and the running process (if easily possible).--
 
-# task 50
+# --task 50--
 
-when creating a component from the folders page, we don't need to be taken the compenents page,
-just show a toaster that says it was created.
+--when creating a component from the folders page, we don't need to be taken the compenents page,
+just show a toaster that says it was created.--
+
+# task 51
+
+should be able to draw and resize boxes on the graph mode. they could just be transparent and white
+and able to be given a name.  it can then be moved and resized. it does not interact with the
+nodes it is just a visual device to represent some nodes as different from others. it should not
+prevent clicking on nodes that are within it. the nodes should be "on top" when you are clicking.
+
+# task 52
+
+the folder view should push back further in the timeline with 3 years the max and 1 year ago and
+and 2 years ago with 6 month bands.
+
+
+# task 53
+
+the remove button on the graph modal should turn red and say Really? when it is actioned.
+push enter confirm or escape or backspace to cacnel. this is instaed of the confirm dialog.
+
+# task 54
+
+when i selcet to the go to the embedded terminal it grabs my cursor straight away. would be
+better to require me to push TAB to jump into the terimnal. i may just be going to check on
+terminal progress and want to keep CTRL+SHIFT+P so i go back to a different view. we could
+also make it so while TAB jumps you into the terminal, b goes back to the page you came from.
+
+# task 55
+
+need to deal with the task of renaming folders. thus we should be able to rename a compoenetns path
+to the new folders name and have everything still work.
+
+# task 56
+
+there shoudl be another view called Terminals in the buttons at the top right. this should go to
+a new page called terminals and shows all running terminals on it.
+
+# task 57
+
+if possible to pass a model and effort to the claude-code when doing an agent task. we should
+allow that. have sonnet 4.8 and 5.5 and opus 4.8 and 5.5, with the effort slider. the available
+models and effort levels including default should be configurable in the settings. bear in mind
+we will add support for chatgpt and local models later.
+
+# task 58
+
+should be able to detach an embedded terminal and then spawn an OS terminal that attaches to
+that session.
+
+# task 59
+
+pushing CTRL+R should open a list of research tasks like we do for agent tasks. these are to be
+provided to an agent with some surrounding context.  Pushing enter on these will give a pre-run
+dialog that has checkboxes that tell the agent to save the results to a dark mode PDF slideshow
+and/or a markdown document.  completing this dialog means the task is then passed to claude-code
+in an embedded terminal. the text provided to it should be "Do a research task. ${TEXT}. Provide
+the results in a markdown file and in a dark mode PDF slideshow."
+
+# task 60
+
+the reasearch task should be able to link directly to the markdown and/or pdf created by the
+research task.
+
+# task 61
+
+agent and research taks could also try to determine if they are complete by the presence one
+of the reasearch artifacts or perhaps by getting the agent to stroke a specifically named UDS
+in /tmp.

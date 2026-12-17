@@ -145,10 +145,10 @@ the modal as normal.--
 --on the graph page it should have an absolute mode settable in teh settings. this mean each node does not move by itself.
 it can be moved by the mouse to a coordinate and it should always be at that coordinate, even across program restarts.--
 
-# task 28
+# --task 28--
 
-in the graph mode double clicking a project shows just that project so double clicking on empty sapce should show all
-projects again
+--in the graph mode double clicking a project shows just that project so double clicking on empty sapce should show all
+projects again--
 
 # --task 29--
 

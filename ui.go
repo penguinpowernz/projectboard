@@ -377,6 +377,13 @@ func (u *ui) selectProject(id string) {
 	}
 }
 
+// showAllProjects clears the sidebar filter back to "All".
+func (u *ui) showAllProjects() {
+	if u.filter != filterAll {
+		u.sidebar.Select(0)
+	}
+}
+
 func (u *ui) refreshGrid() {
 	if u.view == viewFolders {
 		u.empty.Hide()

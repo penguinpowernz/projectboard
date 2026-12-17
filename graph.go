@@ -56,7 +56,8 @@ type gedge struct {
 // Clicking a node once selects it: a ring marks it and a bar of action
 // buttons floats above it. Each button shows a key; while the graph has the
 // keyboard, typing that key does the same as clicking the button. Escape,
-// or clicking empty space, deselects.
+// or clicking empty space, deselects. Double-clicking a project node shows
+// only that project; double-clicking empty space shows all projects again.
 //
 // In absolute mode (Settings.GraphAbsolute) there is no physics: every node
 // stays where it is put, and its position is saved in the board so it is
@@ -84,6 +85,9 @@ type GraphView struct {
 	bar     fyne.CanvasObject // floating action buttons for sel
 	barKeys map[rune]func()   // key -> action, for the bar
 	follow  *gnode            // kept centred while the layout settles
+
+	lastTap    time.Time     // last background click, for double-click detection
+	lastTapPos fyne.Position // where it was
 
 	stop    chan struct{}
 	OnHover func(text string)
@@ -377,8 +381,41 @@ func (g *GraphView) TypedKey(k *fyne.KeyEvent) {
 	}
 }
 
-// Tapped on empty space deselects.
-func (g *GraphView) Tapped(*fyne.PointEvent) { g.Deselect() }
+// Tapped on empty space deselects; a second click soon after, close to the
+// first, is a double-click and shows all projects again (undoing a project
+// node's double-click filter).
+//
+// The double-click is detected here by timing rather than by implementing
+// fyne.DoubleTappable: Fyne would then hold every background Tapped back for
+// the double-tap delay, making deselect feel slow. Fyne only sends Tapped for
+// a press and release on the background without a drag, so panning never
+// counts as a click.
+func (g *GraphView) Tapped(ev *fyne.PointEvent) {
+	g.Deselect()
+	now := time.Now()
+	d := ev.AbsolutePosition.Subtract(g.lastTapPos)
+	if !g.lastTap.IsZero() && now.Sub(g.lastTap) <= doubleTapDelay() &&
+		abs(d.X) <= doubleTapSlop && abs(d.Y) <= doubleTapSlop {
+		g.lastTap = time.Time{} // a third click starts afresh
+		g.u.showAllProjects()
+		return
+	}
+	g.lastTap, g.lastTapPos = now, ev.AbsolutePosition
+}
+
+// doubleTapSlop is how far (px) the second click of a double-click may be
+// from the first.
+const doubleTapSlop = 6
+
+// doubleTapDelay is the platform's double-click interval.
+func doubleTapDelay() time.Duration {
+	if a := fyne.CurrentApp(); a != nil {
+		if d := a.Driver().DoubleTapDelay(); d > 0 {
+			return d
+		}
+	}
+	return 300 * time.Millisecond
+}
 
 // absolute reports whether nodes are pinned rather than simulated.
 func (g *GraphView) absolute() bool { return g.u.board.Settings.GraphAbsolute }

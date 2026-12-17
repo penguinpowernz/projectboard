@@ -256,10 +256,10 @@ the configured agent (as per settings - eg.g claude-code)  and give it the WD an
 the agent task. this will be spawned in a tmux session in componetns terminal page on a new tab.
 (or the user can configure in the settings to open it in a OS terminal)--
 
-# task 47
+# --task 47--
 
-the graph quick selector feature with the spacebar should not use capitalized letters unless
-it is referncing that the user pushes the shift button to do a capital letter.
+--the graph quick selector feature with the spacebar should not use capitalized letters unless
+it is referncing that the user pushes the shift button to do a capital letter.--
 
 # task 48
 

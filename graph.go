@@ -52,6 +52,7 @@ type gnode struct {
 
 	hintBg   *canvas.Rectangle // key hint badge, while hints show (graphhints.go)
 	hintText *canvas.Text
+	hintCode string // keys that select this node while hints show
 }
 
 type gedge struct {

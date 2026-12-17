@@ -18,6 +18,8 @@ import (
 // more, every node gets a code of the same length, typed one key at a time.
 
 // hintAlphabet is the keys hints are made from: letters first, then digits.
+// They are all unshifted keys, so badges show them in lowercase, just as
+// they are typed; a capital in a badge would mean Shift (see hintLabel).
 const hintAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
 
 var (
@@ -50,6 +52,20 @@ func hintCodes(n int) []string {
 	return out
 }
 
+// hintLabel is how a code is shown in its badge: unshifted keys as they are
+// typed (lowercase), and any capital letter as ⇧ plus the letter, the same
+// way Shift is shown elsewhere (⇧T), so a capital always means Shift.
+func hintLabel(code string) string {
+	var b strings.Builder
+	for _, r := range code {
+		if unicode.IsUpper(r) {
+			b.WriteString("⇧")
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 // HintsShown reports whether the key hints are on.
 func (g *GraphView) HintsShown() bool { return g.hints }
 
@@ -72,7 +88,7 @@ func (g *GraphView) SetHints(on bool) {
 func (g *GraphView) assignHints() {
 	g.hintKeys = nil
 	for _, n := range g.nodes {
-		n.hintBg, n.hintText = nil, nil
+		n.hintBg, n.hintText, n.hintCode = nil, nil, ""
 	}
 	if !g.hints || len(g.nodes) == 0 {
 		return
@@ -95,17 +111,17 @@ func (g *GraphView) assignHints() {
 		bg.CornerRadius = 4
 		bg.StrokeColor = color.NRGBA{0, 0, 0, 0x80}
 		bg.StrokeWidth = 1
-		t := canvas.NewText(strings.ToUpper(code), hintTextColor)
+		t := canvas.NewText(hintLabel(code), hintTextColor)
 		t.TextStyle = fyne.TextStyle{Bold: true, Monospace: true}
-		n.hintBg, n.hintText = bg, t
+		n.hintBg, n.hintText, n.hintCode = bg, t, code
 	}
 }
 
 // hintRune handles a key typed while hints show: it extends the typed code
 // and selects the node once a code is complete. A key that can't start or
-// continue any code starts the code over.
+// continue any code starts the code over. Keys match exactly as shown: a
+// shifted (capital) letter is not the same key as its lowercase badge.
 func (g *GraphView) hintRune(r rune) {
-	r = unicode.ToLower(r)
 	if !strings.ContainsRune(hintAlphabet, r) {
 		return
 	}
@@ -137,8 +153,7 @@ func (g *GraphView) layoutHints() {
 		if n.hintText == nil {
 			continue
 		}
-		code := strings.ToLower(n.hintText.Text)
-		if !strings.HasPrefix(code, g.hintBuf) {
+		if !strings.HasPrefix(n.hintCode, g.hintBuf) {
 			n.hintBg.Hide()
 			n.hintText.Hide()
 			continue

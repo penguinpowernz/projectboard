@@ -96,6 +96,10 @@ func newUI(a fyne.App, b *Board) *ui {
 	// graph (Space for key hints). Installed before modals so an open
 	// dialog gets them first.
 	u.win.Canvas().SetOnTypedRune(func(r rune) {
+		if u.cpage.compID != "" {
+			u.cpage.typedRune(u, r) // terminal page, no terminal focused
+			return
+		}
 		if u.info.visible() {
 			u.info.typedRune(r)
 			return
@@ -105,6 +109,10 @@ func newUI(a fyne.App, b *Board) *ui {
 		}
 	})
 	u.win.Canvas().SetOnTypedKey(func(k *fyne.KeyEvent) {
+		if u.cpage.compID != "" {
+			u.cpage.typedKey(u, k)
+			return
+		}
 		if u.info.visible() {
 			u.info.typedKey(k)
 			return
@@ -125,8 +133,7 @@ func newUI(a fyne.App, b *Board) *ui {
 		})
 	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyP, Modifier: fyne.KeyModifierShortcutDefault},
 		func(fyne.Shortcut) { u.componentSwitcher() })
-	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyP, Modifier: fyne.KeyModifierShortcutDefault | fyne.KeyModifierShift},
-		func(fyne.Shortcut) { u.viewSwitcher() })
+	u.win.Canvas().AddShortcut(viewSwitcherShortcut, func(fyne.Shortcut) { u.viewSwitcher() })
 	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyK, Modifier: fyne.KeyModifierShortcutDefault},
 		func(fyne.Shortcut) { u.projectSwitcher() })
 	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyBackslash, Modifier: fyne.KeyModifierShortcutDefault},
@@ -513,6 +520,10 @@ func (u *ui) setView(v string) {
 	}
 	if u.info != nil && u.info.visible() {
 		u.hideInfoPage() // switching view goes back to the board
+	}
+	if u.cpage != nil && u.cpage.compID != "" {
+		u.leaveComponentPage() // so does leaving the terminal page (task 54)
+		u.root.Show()
 	}
 	u.view = v
 	u.app.Preferences().SetString("view", v)

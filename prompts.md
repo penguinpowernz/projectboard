@@ -298,12 +298,12 @@ and 2 years ago with 6 month bands.--
 --the remove button on the graph modal should turn red and say Really? when it is actioned.
 push enter confirm or escape or backspace to cacnel. this is instaed of the confirm dialog.--
 
-# task 54
+# --task 54--
 
-when i selcet to the go to the embedded terminal it grabs my cursor straight away. would be
+--when i selcet to the go to the embedded terminal it grabs my cursor straight away. would be
 better to require me to push TAB to jump into the terimnal. i may just be going to check on
 terminal progress and want to keep CTRL+SHIFT+P so i go back to a different view. we could
-also make it so while TAB jumps you into the terminal, b goes back to the page you came from.
+also make it so while TAB jumps you into the terminal, b goes back to the page you came from.--
 
 # task 55
 

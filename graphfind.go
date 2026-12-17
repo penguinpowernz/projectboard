@@ -11,7 +11,7 @@ import (
 // components). Project rows show their parent path; component rows show
 // their project's path, which the filter also matches.
 func (u *ui) graphNodeSwitcher() {
-	if u.view != viewGraph || u.graph == nil || u.info.visible() {
+	if u.view != viewGraph || u.graph == nil || u.info.visible() || u.cpage.compID != "" {
 		return
 	}
 	type target struct {

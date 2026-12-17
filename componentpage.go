@@ -9,6 +9,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/driver/desktop"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"github.com/fyne-io/terminal"
@@ -27,10 +28,20 @@ import (
 // tabs. When tmux exits in a tab (the session ends or is detached) the tab
 // is dropped; when the last one goes the board (or the component page the
 // terminal was opened from) is shown.
+//
+// Opening the page doesn't hand the terminal the keyboard (task 54): the
+// page itself has it, so a look at a terminal's progress can end with
+// Ctrl+Shift+P, Ctrl+T and the like. Tab gives the shown terminal the
+// keyboard (as does clicking it) and b goes back to where the page was
+// opened from. Inside a terminal every key is the program's, except the
+// tab keys, Ctrl+Shift+L (running terminals), Ctrl+Shift+P (views) and
+// Ctrl+Shift+B, which gives the keyboard back to the page.
 type componentPage struct {
 	pane   *fyne.Container
 	title  *widget.Label
 	path   *PathLabel
+	hint   *widget.Label
+	focus  *termPageFocus  // holds the keyboard while no terminal has it
 	body   *fyne.Container // holds the shown component's tabs
 	compID string          // component shown, "" when the page is hidden
 	back   string          // component whose info page to go back to, "" for the board
@@ -65,12 +76,30 @@ func (u *ui) buildComponentPage() *componentPage {
 	cp.title = widget.NewLabelWithStyle("", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	cp.title.Truncation = fyne.TextTruncateEllipsis
 	cp.path = NewPathLabel("")
-	head := container.NewBorder(nil, nil, back, nil, container.NewGridWithColumns(2, cp.title, cp.path))
+	cp.hint = widget.NewLabel(termPageHint)
+	cp.hint.Importance = widget.LowImportance
+	head := container.NewBorder(nil, nil, back, cp.hint, container.NewGridWithColumns(2, cp.title, cp.path))
 	cp.body = container.NewStack()
-	cp.pane = container.NewBorder(head, nil, nil, nil, cp.body)
+	cp.focus = newTermPageFocus(u)
+	// The focus widget sits behind everything, as on the component page.
+	cp.pane = container.NewStack(cp.focus, container.NewBorder(head, nil, nil, nil, cp.body))
 	cp.pane.Hide()
 	return cp
 }
+
+// termPageHint is shown in the terminal page's header.
+const termPageHint = "Tab: focus terminal · b: back · Ctrl+Shift+B: leave terminal"
+
+// terminalUnfocusShortcut (Ctrl+Shift+B), typed in a terminal, gives the
+// keyboard back to the terminal page. Like the other Ctrl+Shift keys it
+// isn't passed on to the program in the terminal.
+var terminalUnfocusShortcut = &desktop.CustomShortcut{KeyName: fyne.KeyB,
+	Modifier: fyne.KeyModifierShortcutDefault | fyne.KeyModifierShift}
+
+// viewSwitcherShortcut (Ctrl+Shift+P) opens the view switcher, from the
+// board or from inside a terminal.
+var viewSwitcherShortcut = &desktop.CustomShortcut{KeyName: fyne.KeyP,
+	Modifier: fyne.KeyModifierShortcutDefault | fyne.KeyModifierShift}
 
 // terminalShortcuts are the terminal page's tab keys. They are added to
 // every terminal, which takes all keys while it has focus, and to the
@@ -136,19 +165,14 @@ func (u *ui) showTermSet(c *Component, set *termSet) {
 	cp.body.Refresh()
 	u.root.Hide()
 	cp.pane.Show()
-	u.focusTerminalTab()
+	u.focusTerminalPage()
 }
 
-// hideComponentPage goes back to the board, or to the component page it
-// was opened from, leaving the terminals running.
+// hideComponentPage (b, or the Board button) goes back to the board, or
+// to the component page it was opened from, leaving the terminals running.
 func (u *ui) hideComponentPage() {
-	cp := u.cpage
-	back := cp.back
-	cp.compID, cp.back = "", ""
-	cp.body.Objects = nil
-	cp.body.Refresh()
-	cp.pane.Hide()
-	u.win.Canvas().Unfocus()
+	back := u.cpage.back
+	u.leaveComponentPage()
 	if back != "" {
 		if c := u.componentByID(back); c != nil {
 			u.showInfoPage(c)
@@ -156,6 +180,17 @@ func (u *ui) hideComponentPage() {
 		}
 	}
 	u.root.Show()
+}
+
+// leaveComponentPage takes the terminal page off the window (the caller
+// shows what replaces it), leaving the terminals running.
+func (u *ui) leaveComponentPage() {
+	cp := u.cpage
+	cp.compID, cp.back = "", ""
+	cp.body.Objects = nil
+	cp.body.Refresh()
+	cp.pane.Hide()
+	u.win.Canvas().Unfocus()
 }
 
 func (u *ui) componentByID(id string) *Component {
@@ -190,7 +225,7 @@ func (u *ui) termSet(c *Component) *termSet {
 	}
 	set.tabs.OnSelected = func(*container.TabItem) {
 		if u.cpage.compID == id {
-			u.focusTerminalTab()
+			u.refocusTerminalPage()
 		}
 	}
 	cp.sets[id] = set
@@ -269,13 +304,7 @@ func (u *ui) addTerminalTab(c *Component, set *termSet, n int, title, startDir s
 		label += " " + title
 	}
 	t.item = container.NewTabItemWithIcon(label, theme.ComputerIcon(), t.Term)
-	for _, sc := range u.terminalShortcuts() {
-		fn := sc.fn
-		t.Term.AddShortcut(sc.s, func(fyne.Shortcut) { fn() })
-	}
-	// The running-terminals list: Ctrl+T itself is left to the program in
-	// the terminal (the terminal would get ^T as well as the shortcut).
-	t.Term.AddShortcut(terminalListShortcut, func(fyne.Shortcut) { u.terminalList() })
+	u.addTerminalShortcuts(t.Term)
 
 	dir := ""
 	for _, d := range []string{startDir, c.Path} {
@@ -314,6 +343,20 @@ func (u *ui) addTerminalTab(c *Component, set *termSet, n int, title, startDir s
 		})
 	}()
 	return t
+}
+
+// addTerminalShortcuts gives a terminal the page's keys, which it takes
+// rather than passing them to its program.
+func (u *ui) addTerminalShortcuts(term *terminal.Terminal) {
+	for _, sc := range u.terminalShortcuts() {
+		fn := sc.fn
+		term.AddShortcut(sc.s, func(fyne.Shortcut) { fn() })
+	}
+	// The running-terminals list: Ctrl+T itself is left to the program in
+	// the terminal (the terminal would get ^T as well as the shortcut).
+	term.AddShortcut(terminalListShortcut, func(fyne.Shortcut) { u.terminalList() })
+	term.AddShortcut(viewSwitcherShortcut, func(fyne.Shortcut) { u.viewSwitcher() })
+	term.AddShortcut(terminalUnfocusShortcut, func(fyne.Shortcut) { u.focusTerminalPage() })
 }
 
 // closeTerminalTab ends a tab's tmux session, and so whatever runs in it,
@@ -366,7 +409,7 @@ func (u *ui) dropTerminalTab(t *termTab) {
 		set.tabs.SelectIndex(len(set.list) - 1)
 	}
 	if cp.compID == t.CompID {
-		u.focusTerminalTab()
+		u.refocusTerminalPage()
 	}
 }
 
@@ -378,16 +421,121 @@ func (u *ui) switchTerminalTab(delta int) {
 	}
 	n := len(set.list)
 	set.tabs.SelectIndex(((set.tabs.SelectedIndex()+delta)%n + n) % n)
-	u.focusTerminalTab()
+	u.refocusTerminalPage()
 }
 
-// focusTerminalTab gives the shown tab's terminal the keyboard.
+// focusTerminalTab (Tab on the terminal page) gives the shown tab's
+// terminal the keyboard.
 func (u *ui) focusTerminalTab() {
 	if set := u.cpage.sets[u.cpage.compID]; set != nil {
 		if t := set.selected(); t != nil {
 			u.win.Canvas().Focus(t.Term)
 		}
 	}
+}
+
+// focusTerminalPage gives the terminal page itself the keyboard, so no
+// terminal has it.
+func (u *ui) focusTerminalPage() {
+	if u.cpage.compID != "" {
+		u.win.Canvas().Focus(u.cpage.focus)
+	}
+}
+
+// terminalFocused reports whether a terminal (any tab's) has the keyboard.
+func (u *ui) terminalFocused() bool {
+	_, ok := u.win.Canvas().Focused().(*terminal.Terminal)
+	return ok
+}
+
+// refocusTerminalPage, after the shown tab changes, gives the keyboard to
+// its terminal if a terminal had it, otherwise to the page: switching
+// tabs keeps whether you are typing into the terminal or not.
+func (u *ui) refocusTerminalPage() {
+	if u.terminalFocused() {
+		u.focusTerminalTab()
+		return
+	}
+	u.focusTerminalPage()
+}
+
+// typedRune handles a rune typed on the terminal page while no terminal
+// has the keyboard: b goes back.
+func (cp *componentPage) typedRune(u *ui, r rune) {
+	if cp.compID == "" || modals.top() != nil {
+		return
+	}
+	if r == 'b' {
+		u.hideComponentPage()
+	}
+}
+
+// typedKey handles a key typed on the terminal page while no terminal has
+// the keyboard: Tab focuses the shown terminal.
+func (cp *componentPage) typedKey(u *ui, k *fyne.KeyEvent) {
+	if cp.compID == "" || modals.top() != nil {
+		return
+	}
+	if k.Name == fyne.KeyTab {
+		u.focusTerminalTab()
+	}
+}
+
+// termPageFocus fills the terminal page behind its contents and holds the
+// keyboard while no terminal has it. It takes Tab rather than letting it
+// move the focus, so Tab can focus the terminal.
+type termPageFocus struct {
+	widget.BaseWidget
+	u *ui
+}
+
+var (
+	_ fyne.Focusable = (*termPageFocus)(nil)
+	_ fyne.Tabbable  = (*termPageFocus)(nil)
+	_ fyne.Tappable  = (*termPageFocus)(nil)
+)
+
+func newTermPageFocus(u *ui) *termPageFocus {
+	f := &termPageFocus{u: u}
+	f.ExtendBaseWidget(f)
+	return f
+}
+
+func (f *termPageFocus) CreateRenderer() fyne.WidgetRenderer {
+	return widget.NewSimpleRenderer(layout.NewSpacer())
+}
+
+func (f *termPageFocus) MinSize() fyne.Size      { return fyne.NewSize(0, 0) }
+func (f *termPageFocus) AcceptsTab() bool        { return true }
+func (f *termPageFocus) Tapped(*fyne.PointEvent) { f.u.focusTerminalPage() }
+func (f *termPageFocus) FocusGained()            {}
+func (f *termPageFocus) FocusLost()              {}
+
+// TypedKey: with a dialog open while the page has the keyboard, the
+// dialog gets the keys and Escape closes it (as the canvas would).
+func (f *termPageFocus) TypedKey(k *fyne.KeyEvent) {
+	if top := modals.top(); top != nil {
+		if top.onKey != nil && top.onKey(k) {
+			return
+		}
+		if k.Name == fyne.KeyEscape {
+			modals.closeTop()
+		}
+		return
+	}
+	f.u.cpage.typedKey(f.u, k)
+}
+
+// TypedRune: with a dialog open the page may keep the keyboard, so the
+// dialog's own keys are passed on to it.
+func (f *termPageFocus) TypedRune(r rune) {
+	if top := modals.top(); top != nil {
+		if top.onRune != nil {
+			top.onRune(r)
+		}
+		return
+	}
+	f.u.cpage.typedRune(f.u, r)
 }
 
 // TerminalTabs lists the tabs open on every component's terminal page.

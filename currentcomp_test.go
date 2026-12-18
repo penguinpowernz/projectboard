@@ -113,7 +113,7 @@ func TestCtrlGShowsCurrentActions(t *testing.T) {
 }
 
 // TestCtrlGHeader checks that the glass modal's header shows the
-// component's project in big letters.
+// component's name (not its project's) in big letters.
 func TestCtrlGHeader(t *testing.T) {
 	a := test.NewApp()
 	t.Cleanup(a.Quit)
@@ -131,12 +131,12 @@ func TestCtrlGHeader(t *testing.T) {
 	}
 	found := false
 	walkObjects(t, u.win.Canvas().Overlays().Top(), func(o fyne.CanvasObject) {
-		if txt, ok := o.(*canvas.Text); ok && txt.Text == "Big Project" && txt.TextSize > theme.TextHeadingSize() {
+		if txt, ok := o.(*canvas.Text); ok && txt.Text == "one" && txt.TextSize > theme.TextHeadingSize() {
 			found = true
 		}
 	})
 	if !found {
-		t.Fatal("project name not shown in big letters")
+		t.Fatal("component name not shown in big letters")
 	}
 }
 

@@ -337,9 +337,22 @@ func sectionTitle(s *ctxSection, items []*ContextItem) string {
 	return fmt.Sprintf("%s (%d/%d)", s.title, open, len(items))
 }
 
-// itemRow is one item of the drawer's context.
+// itemRow is one item of the drawer's context. A component's agent tasks
+// end with a blue play button that starts the agent on the task, asking
+// first for the extra instructions (agentOptions), as Enter does in the
+// agent task picker.
 func (d *contextDrawer) itemRow(s *ctxSection, it *ContextItem) fyne.CanvasObject {
-	return d.u.ctxItemRow(d.key, s, it, d.changed)
+	row := d.u.ctxItemRow(d.key, s, it, d.changed)
+	if s.key != 'a' || !strings.HasPrefix(d.key, "c:") {
+		return row
+	}
+	c := d.u.componentByID(strings.TrimPrefix(d.key, "c:"))
+	if c == nil {
+		return row
+	}
+	play := d.u.agentPlayButton(c, s, it)
+	play.SetIcon(theme.NewPrimaryThemedResource(theme.MediaPlayIcon()))
+	return container.NewBorder(nil, nil, nil, play, row)
 }
 
 // ctxItemRow is one item of key's context: a tick box for checkable

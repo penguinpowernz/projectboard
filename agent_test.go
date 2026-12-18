@@ -437,3 +437,28 @@ func TestAgentPickerEnterGoesToRunningTerminal(t *testing.T) {
 		t.Fatal("Enter didn't try to go to the task's terminal")
 	}
 }
+
+func TestAgentTasksDoneMostRecentlyClosedFirst(t *testing.T) {
+	ctx := &Context{AgentTasks: []*ContextItem{
+		{ID: "old", Text: "old", Done: true, ClosedAt: 100},
+		{ID: "legacy", Text: "no time", Done: true},
+		{ID: "open", Text: "open"},
+		{ID: "new", Text: "new", Done: true, ClosedAt: 200},
+	}}
+	var ids []string
+	for _, it := range agentTasks(ctx) {
+		ids = append(ids, it.ID)
+	}
+	if want := []string{"open", "new", "old", "legacy"}; !reflect.DeepEqual(ids, want) {
+		t.Errorf("agentTasks order = %v, want %v", ids, want)
+	}
+	it := &ContextItem{Text: "x"}
+	it.setDone(true)
+	if it.ClosedAt == 0 {
+		t.Error("setDone(true) did not note the closing time")
+	}
+	it.setDone(false)
+	if it.ClosedAt != 0 || it.Done {
+		t.Error("setDone(false) did not reopen the item")
+	}
+}

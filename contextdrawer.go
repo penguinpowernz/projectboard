@@ -376,7 +376,7 @@ func (u *ui) ctxItemRow(key string, s *ctxSection, it *ContextItem, changed func
 			if !u.board.hasContextOwner(key) {
 				return
 			}
-			it.Done = on
+			it.setDone(on)
 			changed()
 		}
 		left = chk

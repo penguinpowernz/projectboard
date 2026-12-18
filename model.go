@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Project groups components together and gives them a shared colour.
@@ -351,6 +352,20 @@ type ContextItem struct {
 	ID   string `json:"id"`
 	Text string `json:"text"`
 	Done bool   `json:"done,omitempty"`
+	// ClosedAt is when the item was last ticked done (Unix seconds), so
+	// done agent tasks can be listed most recently closed first.
+	ClosedAt int64 `json:"closed_at,omitempty"`
+}
+
+// setDone ticks it done or open, noting when it was closed.
+func (it *ContextItem) setDone(done bool) {
+	if done && !it.Done {
+		it.ClosedAt = time.Now().Unix()
+	}
+	if !done {
+		it.ClosedAt = 0
+	}
+	it.Done = done
 }
 
 // empty reports whether there is nothing worth saving in c.

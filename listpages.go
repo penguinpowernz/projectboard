@@ -216,6 +216,16 @@ func (u *ui) refreshItemsPage() {
 		return
 	}
 	all := u.itemRows(p.section)
+	if p.view == viewAgentTasks {
+		// done tasks at the bottom, most recently closed first
+		sort.SliceStable(all, func(i, j int) bool {
+			a, b := all[i].item, all[j].item
+			if a.Done != b.Done {
+				return !a.Done
+			}
+			return a.Done && a.ClosedAt > b.ClosedAt
+		})
+	}
 	open := 0
 	p.rows.Objects = p.rows.Objects[:0]
 	for _, r := range all {

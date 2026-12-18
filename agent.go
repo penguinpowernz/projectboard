@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"image/color"
+	"sort"
 	"strings"
 
 	"fyne.io/fyne/v2"
@@ -136,7 +137,7 @@ func (u *ui) agentTaskPickerAt(c *Component, current string) {
 			}},
 			{r: ' ', fn: func(i int) {
 				if it := task(i); it != nil {
-					it.Done = !it.Done
+					it.setDone(!it.Done)
 					u.itemsChanged()
 				}
 			}},
@@ -179,8 +180,8 @@ func ctxSectionByKey(r rune) *ctxSection {
 	return nil
 }
 
-// agentTasks lists ctx's agent tasks with text, open ones first, each group
-// in the drawer's order.
+// agentTasks lists ctx's agent tasks with text, open ones first in the
+// drawer's order, then the done ones, most recently closed first.
 func agentTasks(ctx *Context) []*ContextItem {
 	if ctx == nil {
 		return nil
@@ -200,8 +201,8 @@ func currentFirst(items []*ContextItem, id string) []*ContextItem {
 	return items
 }
 
-// openFirst lists items with text, open ones first, each group in the
-// drawer's order.
+// openFirst lists items with text, open ones first in the drawer's order,
+// then the done ones, most recently closed first.
 func openFirst(items []*ContextItem) []*ContextItem {
 	var open, done []*ContextItem
 	for _, t := range items {
@@ -213,7 +214,14 @@ func openFirst(items []*ContextItem) []*ContextItem {
 			open = append(open, t)
 		}
 	}
+	sortDone(done)
 	return append(open, done...)
+}
+
+// sortDone orders done items most recently closed first; those with no
+// closing time keep their order after the rest.
+func sortDone(done []*ContextItem) {
+	sort.SliceStable(done, func(i, j int) bool { return done[i].ClosedAt > done[j].ClosedAt })
 }
 
 // startAgent runs the configured agent on the agent task it in c's folder.

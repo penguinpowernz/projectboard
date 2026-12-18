@@ -326,6 +326,7 @@ func (p *infoPage) comp() *Component {
 // showInfoPage shows c's page full-window, its actions locked.
 func (u *ui) showInfoPage(c *Component) {
 	p := u.info
+	u.curComp = c.ID // the current component (currentcomp.go)
 	u.docs.leave()
 	u.ctx.flush() // the drawer's wiki edits, before the page reads the wiki
 	if p.compID != c.ID {

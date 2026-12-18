@@ -15,6 +15,7 @@ import (
 // command line in $COMP_PATH/$PWD rather than splicing it into the shell
 // string, so odd characters in a path can't inject shell code.
 func (u *ui) componentActions(c *Component) {
+	u.curComp = c.ID // the current component (currentcomp.go)
 	actions := u.componentKeyActions(c)
 	title := c.Name
 	if strings.TrimSpace(title) == "" {

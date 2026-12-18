@@ -94,7 +94,8 @@ func TestAgentPickerStartsInOSTerminal(t *testing.T) {
 		t.Fatalf("focus on %T, want the picker's filter", u.win.Canvas().Focused())
 	}
 	entry.SetText("pwned")
-	entry.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
+	entry.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn}) // the task's buttons
+	entry.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn}) // send to the agent
 	// The start options dialog comes next; Enter starts with none ticked.
 	top = modals.top()
 	if top == nil || top.onKey == nil || top.onRune == nil {
@@ -208,7 +209,9 @@ func TestAgentPickerManagesTasks(t *testing.T) {
 		t.Fatal("filter lost focus after create")
 	}
 
-	// Space ticks the selected (new) task.
+	// Space ticks the selected (new) task, once Enter has activated the
+	// buttons.
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
 	e.TypedRune(' ')
 	if !tasks()[1].Done || tasks()[0].Done || e.Text != "" {
 		t.Fatalf("Space: done = %v/%v, text %q", tasks()[0].Done, tasks()[1].Done, e.Text)
@@ -240,8 +243,10 @@ func TestAgentPickerManagesTasks(t *testing.T) {
 		t.Fatal("Escape on Really? deleted or closed the picker")
 	}
 	e.TypedRune('d')
-	e.TypedRune('x') // another key cancels
-	e.SetText("")
+	e.TypedRune('q') // another key cancels
+	if len(tasks()) != 2 || e.Text != "" {
+		t.Fatalf("q after d: %d tasks, filter %q", len(tasks()), e.Text)
+	}
 	e.TypedRune('d')
 	e.TypedRune('d')
 	if n := len(tasks()); n != 1 || tasks()[0].Text != "zzz new" {
@@ -374,7 +379,8 @@ func TestAgentPickerMarkedTasks(t *testing.T) {
 	if !ok {
 		t.Fatalf("focus on %T, want the picker's filter", u.win.Canvas().Focused())
 	}
-	e.TypedRune('m') // first
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn}) // the buttons
+	e.TypedRune('m')                                 // first
 	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyDown})
 	e.TypedRune('m') // second
 	e.TypedRune('m') // second again: unmarked
@@ -429,6 +435,7 @@ func TestAgentPickerEnterGoesToRunningTerminal(t *testing.T) {
 	if !ok {
 		t.Fatalf("focus on %T, want the picker's filter", u.win.Canvas().Focused())
 	}
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn}) // the buttons
 	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
 	if top := modals.top(); top != nil && top.onRune != nil {
 		t.Fatal("Enter on a running task opened the agent options dialog")
@@ -549,6 +556,7 @@ func TestAgentPickerArmedRowRed(t *testing.T) {
 	if got := red(); len(got) != 0 {
 		t.Fatalf("red rows before arming: %v", got)
 	}
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn}) // the buttons
 	for _, r := range []rune{'d', 'x'} {
 		e.TypedRune(r)
 		if got := red(); len(got) != 1 || !strings.HasPrefix(got[0], armText) || !strings.HasSuffix(got[0], "“first”") {
@@ -577,5 +585,113 @@ func TestDoneLastKeepsBlankItems(t *testing.T) {
 	}
 	if items[0].ID != "old" {
 		t.Error("doneLast reordered the stored items")
+	}
+}
+
+// TestAgentPickerButtons checks that typing in the agent task picker
+// always filters, the hotkeys' letters included; that Enter on a task
+// activates its action buttons, whose keys then act while other letters
+// are swallowed; that Escape puts them away so typing goes on (and a
+// second Escape closes); and that Enter Enter sends the selected task to
+// the agent.
+func TestAgentPickerButtons(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	dir := t.TempDir()
+	b := &Board{
+		path:       filepath.Join(dir, "board.json"),
+		Components: []*Component{{ID: "c1", Name: "one", Path: dir}},
+	}
+	b.Settings.AgentInOSTerminal = true
+	b.Settings.AgentTerminalCmd = `printf '%s' "$AGENT_TASK" > task.tmp && mv task.tmp task`
+	b.EnsureContext("c:c1").AgentTasks = []*ContextItem{{ID: "t1", Text: "first"}, {ID: "t2", Text: "second"}}
+	tasks := func() []*ContextItem { return b.ContextFor("c:c1").AgentTasks }
+	u := newUI(a, b)
+	defer func() {
+		for modals.closeTop() {
+		}
+	}()
+	open := func() *switcherEntry {
+		u.agentTaskPicker(b.Components[0])
+		e, ok := u.win.Canvas().Focused().(*switcherEntry)
+		if !ok {
+			t.Fatalf("focus on %T, want the picker's filter", u.win.Canvas().Focused())
+		}
+		return e
+	}
+	button := func(text string) *kbButton {
+		var found *kbButton
+		walkObjects(t, u.win.Canvas().Overlays().Top(), func(o fyne.CanvasObject) {
+			if b, ok := o.(*kbButton); ok && b.Text == text {
+				found = b
+			}
+		})
+		if found == nil {
+			t.Fatalf("no %q button", text)
+		}
+		return found
+	}
+	e := open()
+	send := button("Send to Claude")
+	if !send.Disabled() || !button("Delete").Disabled() {
+		t.Fatal("buttons active before Enter")
+	}
+
+	// Typing filters, hotkey letters too.
+	for _, r := range "dmx e" {
+		e.TypedRune(r)
+	}
+	if e.Text != "dmx e" || len(tasks()) != 2 || tasks()[0].Done || modals.top() == nil {
+		t.Fatalf("typing: filter %q, %d tasks, first done %v", e.Text, len(tasks()), tasks()[0].Done)
+	}
+	e.SetText("")
+
+	// Enter activates the buttons: their keys act, other letters are
+	// swallowed.
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
+	if send.Disabled() || button("Delete").Disabled() || modals.top() == nil {
+		t.Fatal("Enter didn't activate the buttons")
+	}
+	e.TypedRune('z')
+	e.TypedRune(' ')
+	if e.Text != "" || !tasks()[0].Done {
+		t.Fatalf("active: filter %q, first done %v", e.Text, tasks()[0].Done)
+	}
+
+	// Escape puts them away and typing goes on; a second Escape closes.
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyEscape})
+	if modals.top() == nil || !send.Disabled() {
+		t.Fatal("Escape closed the picker or left the buttons active")
+	}
+	e.TypedRune(' ')
+	e.TypedRune('s')
+	if e.Text != " s" {
+		t.Fatalf("typing after Escape: %q", e.Text)
+	}
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyEscape})
+	if modals.top() != nil {
+		t.Fatal("second Escape didn't close the picker")
+	}
+
+	// Enter Enter sends the selected task to the agent.
+	e = open()
+	e.SetText("sec")
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
+	top := modals.top()
+	if top == nil || top.onKey == nil || top.onRune == nil {
+		t.Fatal("agent options dialog not open after Enter Enter")
+	}
+	top.onKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
+	var got []byte
+	for i := 0; i < 100; i++ {
+		var err error
+		if got, err = os.ReadFile(filepath.Join(dir, "task")); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if want := agentPrompt("second", agentExtras{}); string(got) != want {
+		t.Fatalf("agent got %q, want %q", got, want)
 	}
 }

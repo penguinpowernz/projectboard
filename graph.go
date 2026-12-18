@@ -292,7 +292,7 @@ func (g *GraphView) Select(n *gnode) {
 	g.rebuildObjs()
 	if n != nil && g.Visible() {
 		g.u.win.Canvas().Focus(g)
-		g.u.graphSelected(n) // the context drawer follows, popping out
+		g.u.graphSelected(n) // the context drawer follows
 	}
 	g.Refresh()
 }
@@ -362,30 +362,43 @@ func (g *GraphView) setSelection(n *gnode) {
 // key again or Enter removes; Escape or Backspace (TypedKey), or any other
 // key, puts it back.
 func (g *GraphView) actionBar(actions []keyAction) (fyne.CanvasObject, map[rune]func()) {
+	return keyBar(actions, func() { g.Select(nil) }, g.showSubBar, &g.armed, g.TakeKeyboard)
+}
+
+// keyBar builds a floating grid of action buttons (rows of at most 3, in
+// the graph bar's style: see GraphView.actionBar) and the key -> action map,
+// for the graph's action bar and the current component's actions (Ctrl+G,
+// currentcomp.go). done runs before an action does, to close whatever shows
+// the bar; sub shows a sub-menu's actions in its place; armed holds the
+// button waiting for "Really?", if any; takeKeys gives the keyboard back to
+// whatever handles the keys after a click may have taken it.
+func keyBar(actions []keyAction, done func(), sub func([]keyAction), armed **armButton, takeKeys func()) (fyne.CanvasObject, map[rune]func()) {
 	keys := map[rune]func(){}
 	cells := make([]fyne.CanvasObject, 0, len(actions))
 	for _, a := range actions {
 		run := a.run
 		press := func() {
-			g.Select(nil)
+			done()
 			run()
 		}
 		if a.sub != nil {
-			sub := a.sub
-			press = func() { g.showSubBar(sub) }
+			actions := a.sub
+			press = func() { sub(actions) }
 		}
 		var ab *armButton
 		if a.confirm != nil && !a.disabled {
 			confirm := a.confirm
 			press = func() {
 				if !ab.armed {
-					g.disarm()
+					if *armed != nil {
+						(*armed).disarm()
+					}
 					ab.arm()
-					g.armed = ab
-					g.TakeKeyboard() // a clicked button may have taken it
+					*armed = ab
+					takeKeys() // a clicked button may have taken it
 					return
 				}
-				g.Select(nil)
+				done()
 				confirm()
 			}
 		}

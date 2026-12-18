@@ -126,10 +126,22 @@ type switcher struct {
 	// that keeps the modal open.
 	keys   []switcherKey
 	reload func() []switcherItem
+
+	// buttons puts the keys behind Enter, so typing never clashes with
+	// them: every typed character filters, and Enter on an item's row
+	// activates a bar of buttons (styled like the graph's action bar) for
+	// the keys, with the Enter action (chooseLabel, chooseIcon) first.
+	// While it is active the plain keys press the buttons, Enter chooses
+	// (so Enter Enter chooses the selected item) and Escape puts it away
+	// so typing can go on. Ctrl+key acts in both modes.
+	buttons     bool
+	chooseLabel string
+	chooseIcon  fyne.Resource
 }
 
 // switcherKey is an action on a switcher's selected item. Typing filters,
-// so the plain key only acts while the filter is empty; Ctrl with the key
+// so the plain key only acts while the filter is empty (with
+// switcher.buttons, only while the buttons are active); Ctrl with the key
 // acts always.
 type switcherKey struct {
 	r     rune         // plain key, while the filter is empty
@@ -145,6 +157,9 @@ type switcherKey struct {
 	// again or Enter runs fn. Escape, Backspace, any other key or moving
 	// the selection cancels.
 	confirm string
+	// label and icon are the key's button, for a switcher with buttons.
+	label string
+	icon  fyne.Resource
 }
 
 // showSwitcher opens a modal list with a fuzzy filter. Typing filters,
@@ -166,6 +181,8 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 		armed     = -1   // index into s.keys of the action waiting for "Really?"
 		closed    bool
 		selectRow func(i int)
+		active    bool // s.buttons: the button bar has the keys (see switcher.buttons)
+		lastQ     string
 	)
 	rows := func() int {
 		if newName != "" {
@@ -278,6 +295,8 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 	setHint := func() {
 		hint.Importance = widget.LowImportance
 		switch {
+		case active:
+			hint.SetText(switcherButtonsHint(s))
 		case newName != "" && len(matches) == 0:
 			hint.SetText("No " + s.createWhat + " called “" + newName + "” · Enter to create it · Esc to close")
 		case newName != "":
@@ -319,6 +338,31 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 		setHint()
 		list.Refresh()
 		fit()
+	}
+	// The button bar (s.buttons): always shown, so the modal keeps its
+	// size, but disabled until Enter activates it. Its presses act as the
+	// keys do; they are wired up below, once act and choose exist.
+	var (
+		bar       fyne.CanvasObject
+		barEnable func(bool)
+		barPress  = make([]func(), len(s.keys)+1) // [0] is Enter's
+	)
+	setActive := func(on bool) {
+		if bar == nil || on == active {
+			return
+		}
+		active = on
+		disarm()
+		barEnable(on)
+		setHint()
+	}
+	if s.buttons {
+		bar, barEnable = switcherButtonBar(s, func(j int) {
+			if f := barPress[j]; f != nil {
+				f()
+			}
+		})
+		barEnable(false)
 	}
 	reloadItems := func() {
 		if s.reload == nil {
@@ -368,6 +412,9 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 			disarm()
 		}
 		sel = i
+		if sel >= len(matches) {
+			setActive(false) // the create row has no buttons
+		}
 		fit()
 		list.Select(sel)
 		list.ScrollTo(sel)
@@ -382,6 +429,10 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 		u.win.Canvas().Focus(entry)
 	}
 	entry.OnChanged = func(q string) {
+		if q != lastQ {
+			lastQ = q
+			setActive(false) // editing the filter: back to typing
+		}
 		matches = fuzzyFilter(texts, q)
 		newName = ""
 		if name := strings.TrimSpace(q); s.create != nil && name != "" {
@@ -456,13 +507,28 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 		}
 		armed = j
 		again := "Ctrl+" + string(k.name)
-		if entry.Text == "" && k.r != 0 {
-			again = keyLabel(k.r)
+		if (active || (entry.Text == "" && !s.buttons)) && k.r != 0 {
+			again = switcherKeyLabel(k.r)
 		}
 		hint.Importance = widget.DangerImportance
 		hint.SetText(armText + " " + again + " or Enter to " + k.confirm + " it · Esc to cancel")
 		list.Refresh()
 		fit()
+	}
+	if bar != nil {
+		barPress[0] = func() {
+			u.win.Canvas().Focus(entry)
+			choose()
+		}
+		for j := range s.keys {
+			barPress[j+1] = func() {
+				u.win.Canvas().Focus(entry) // a clicked button took it
+				if armed >= 0 && armed != j {
+					disarm()
+				}
+				act(j)
+			}
+		}
 	}
 	entry.onRune = func(r rune) bool {
 		if armed >= 0 && s.keys[armed].r == r {
@@ -470,7 +536,10 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 			return true
 		}
 		disarm() // another key: not confirmed
-		if entry.Text != "" {
+		if s.buttons && !active {
+			return false // typing filters; the keys wait for Enter
+		}
+		if !active && entry.Text != "" {
 			return false
 		}
 		for j, k := range s.keys {
@@ -479,7 +548,7 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 				return true
 			}
 		}
-		return false
+		return active // no typing while the buttons have the keys
 	}
 	entry.onShortcut = func(name fyne.KeyName) bool {
 		if armed >= 0 && s.keys[armed].name == name {
@@ -497,6 +566,10 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 	}
 	entry.onKey = func(k *fyne.KeyEvent) bool {
 		if armed < 0 {
+			if active && k.Name == fyne.KeyEscape {
+				setActive(false) // back to typing; a second Escape closes
+				return true
+			}
 			return false
 		}
 		confirm, cancel := armKey(k.Name)
@@ -511,6 +584,15 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 		return true
 	}
 	entry.onEnter = choose
+	if s.buttons {
+		entry.onEnter = func() {
+			if active || sel < 0 || sel >= len(matches) {
+				choose() // the create row creates at once
+				return
+			}
+			setActive(true)
+		}
+	}
 	entry.onEscape = func() { d.Hide() }
 	if s.onTab != nil {
 		entry.onTab = func() {
@@ -521,7 +603,11 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 
 	sizer := canvas.NewRectangle(nil)
 	sizer.SetMinSize(fyne.NewSize(max(480, hintW), 320))
-	content := container.NewBorder(newLargeField(u.app, entry), hint, nil, nil,
+	bottom := fyne.CanvasObject(hint)
+	if bar != nil {
+		bottom = container.NewVBox(bar, hint)
+	}
+	content := container.NewBorder(newLargeField(u.app, entry), bottom, nil, nil,
 		container.NewStack(sizer, list))
 
 	d = newCustomDialog(s.title, "Cancel", content, u.win)
@@ -781,4 +867,65 @@ func (e *switcherEntry) TypedKey(k *fyne.KeyEvent) {
 	default:
 		e.Entry.TypedKey(k)
 	}
+}
+
+// switcherKeyLabel is how a switcher key is shown: as keyLabel, with
+// Space spelled out.
+func switcherKeyLabel(r rune) string {
+	if r == ' ' {
+		return "Space"
+	}
+	return keyLabel(r)
+}
+
+// switcherButtonsHint is the hint of a switcher with buttons while they
+// are active: Enter's action, then the keys'.
+func switcherButtonsHint(s switcher) string {
+	parts := []string{"Enter " + strings.ToLower(s.chooseLabel)}
+	for _, k := range s.keys {
+		if k.r != 0 && k.label != "" {
+			parts = append(parts, switcherKeyLabel(k.r)+" "+strings.ToLower(k.label))
+		}
+	}
+	return strings.Join(parts, " · ") + " · ↑/↓ select · Esc back to typing"
+}
+
+// switcherButtonBar builds the button bar of a switcher with buttons
+// (switcher.buttons): Enter's action, highlighted, then a button per key
+// with a label, in rows of at most 3, each styled like the graph's action
+// bar (keyButtonParts) with its key in a cell on its left. Pressing button
+// j calls press(j), 0 being Enter's and j+1 key j's. enable turns all the
+// buttons on or off.
+func switcherButtonBar(s switcher, press func(j int)) (bar fyne.CanvasObject, enable func(bool)) {
+	var buttons []*kbButton
+	var cells []fyne.CanvasObject
+	add := func(a keyAction, j int, important bool) {
+		cell, b, _ := keyButtonParts(a, func() { press(j) })
+		if important {
+			b.Importance = widget.HighImportance
+		}
+		buttons = append(buttons, b)
+		cells = append(cells, container.NewPadded(cell))
+	}
+	add(keyAction{key: '⏎', label: s.chooseLabel, icon: s.chooseIcon}, 0, true)
+	for j, k := range s.keys {
+		if k.label == "" || k.r == 0 {
+			continue
+		}
+		key := k.r
+		if key == ' ' {
+			key = '␣'
+		}
+		add(keyAction{key: key, label: k.label, icon: k.icon}, j+1, false)
+	}
+	enable = func(on bool) {
+		for _, b := range buttons {
+			if on {
+				b.Enable()
+			} else {
+				b.Disable()
+			}
+		}
+	}
+	return container.NewGridWithColumns(min(3, len(cells)), cells...), enable
 }

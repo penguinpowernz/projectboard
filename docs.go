@@ -481,6 +481,7 @@ func (p *docsPage) visible() bool { return p != nil && p.compID != "" }
 // showDocsPage shows c's documents full-window, the divider in the middle.
 func (u *ui) showDocsPage(c *Component) {
 	p := u.docs
+	u.curComp = c.ID // the current component (currentcomp.go)
 	if !p.visible() {
 		p.back = ""
 		if u.info.visible() {

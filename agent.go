@@ -6,6 +6,8 @@ import (
 	"image/color"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/theme"
@@ -25,14 +27,19 @@ var clockIcon = fyne.NewStaticResource("clock.svg", []byte(`<svg xmlns="http://w
 // terminal (a click on it goes there), else a tick when done or a clock
 // while it waits.
 //
+// Typing always filters: Enter on a task's row activates a bar of action
+// buttons (switcher.buttons), whose letters then work as hotkeys, and
+// Enter again sends the task to the agent; Escape puts the buttons away so
+// typing can go on. So Enter Enter starts the agent on the selected task.
+//
 // The tasks can be managed from here too: typing text no task has and
 // Enter adds it (and selects it, the picker staying open), and with the
-// filter empty e edits the selected task, d deletes it after asking
+// buttons active e edits the selected task, d deletes it after asking
 // "Really?" in place, x kills every terminal the task runs in (after
 // "Really?" too), and Space ticks it done (or open again). Ctrl+E, Ctrl+D
-// and Ctrl+X do the same while filtering.
+// and Ctrl+X do the same while typing.
 //
-// m (Ctrl+M while filtering) marks the selected task, shown in blue, or
+// m (Ctrl+M while typing) marks the selected task, shown in blue, or
 // unmarks it; with tasks marked, Enter starts the agent on all of them at
 // once (see startAgentOnTasks) rather than on the selected one. With none
 // marked, Enter on a task already running in one of the component's
@@ -75,12 +82,15 @@ func (u *ui) agentTaskPickerAt(c *Component, current string) {
 		title:           "Start agent – " + componentTitle(c),
 		placeholder:     "type to filter agent tasks, or a new one…",
 		empty:           "No agent tasks for this component yet. Type one and Enter to add it · Esc to close",
-		hint:            "↑/↓ select · Enter start " + agentName(u.board) + " in " + where + " (on the marked tasks, if any), or go to a running task's terminal · m mark · e edit · d delete · x kill terminals · Space done · Esc close",
+		hint:            "↑/↓ select · Enter for the task's actions, Enter again to start " + agentName(u.board) + " in " + where + " (on the marked tasks, if any), or go to a running task's terminal · Ctrl+M mark · Ctrl+E edit · Ctrl+D delete · Ctrl+X kill terminals · Esc close",
 		items:           load(),
 		reload:          load,
 		createWhat:      "agent task",
 		createKeepsOpen: true,
 		createOnlyOver:  35, // longer text is a new task, not a search
+		buttons:         true,
+		chooseLabel:     "Send to " + capitalize(agentName(u.board)),
+		chooseIcon:      theme.MailSendIcon(),
 		create: func(text string) {
 			if u.componentByID(c.ID) != c {
 				return
@@ -107,7 +117,7 @@ func (u *ui) agentTaskPickerAt(c *Component, current string) {
 			}
 		},
 		keys: []switcherKey{
-			{r: 'm', name: fyne.KeyM, fn: func(i int) {
+			{r: 'm', name: fyne.KeyM, label: "Mark", icon: theme.CheckButtonCheckedIcon(), fn: func(i int) {
 				if it := task(i); it != nil {
 					if marked[it.ID] {
 						delete(marked, it.ID)
@@ -116,7 +126,7 @@ func (u *ui) agentTaskPickerAt(c *Component, current string) {
 					}
 				}
 			}},
-			{r: 'e', name: fyne.KeyE, dialog: true, fn: func(i int) {
+			{r: 'e', name: fyne.KeyE, label: "Edit", icon: theme.DocumentCreateIcon(), dialog: true, fn: func(i int) {
 				if it := task(i); it != nil {
 					u.editCtxItem(key, sec, it, func() {
 						u.itemsChanged()
@@ -124,19 +134,19 @@ func (u *ui) agentTaskPickerAt(c *Component, current string) {
 					})
 				}
 			}},
-			{r: 'd', name: fyne.KeyD, confirm: "delete", fn: func(i int) {
+			{r: 'd', name: fyne.KeyD, label: "Delete", icon: theme.DeleteIcon(), confirm: "delete", fn: func(i int) {
 				if it := task(i); it != nil {
 					u.removeCtxItem(key, sec, it, u.itemsChanged)
 				}
 			}},
-			{r: 'x', name: fyne.KeyX, confirm: "kill its terminals", fn: func(i int) {
+			{r: 'x', name: fyne.KeyX, label: "Kill terminals", icon: theme.CancelIcon(), confirm: "kill its terminals", fn: func(i int) {
 				if it := task(i); it != nil {
 					if u.killTaskTerminals(it.ID) == 0 {
 						u.toast.show("That task has no terminal running")
 					}
 				}
 			}},
-			{r: ' ', fn: func(i int) {
+			{r: ' ', label: "Done", icon: theme.ConfirmIcon(), fn: func(i int) {
 				if it := task(i); it != nil {
 					it.setDone(!it.Done)
 					u.itemsChanged()
@@ -350,3 +360,12 @@ func agentName(b *Board) string {
 
 // oneLine collapses text's whitespace, newlines included, to single spaces.
 func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
+
+// capitalize upper-cases s's first letter, e.g. "claude" -> "Claude".
+func capitalize(s string) string {
+	r, n := utf8.DecodeRuneInString(s)
+	if r == utf8.RuneError {
+		return s
+	}
+	return string(unicode.ToUpper(r)) + s[n:]
+}

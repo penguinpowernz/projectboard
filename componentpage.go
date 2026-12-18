@@ -164,6 +164,7 @@ func (u *ui) showComponentPage(c *Component) {
 // showTermSet puts c's tabs on the page and the page on the window.
 func (u *ui) showTermSet(c *Component, set *termSet) {
 	cp := u.cpage
+	u.curComp = c.ID // the current component (currentcomp.go)
 	u.docs.leave()
 	if cp.compID == "" {
 		cp.back = ""
@@ -406,6 +407,10 @@ func (u *ui) addTerminalShortcuts(term *terminal.Terminal) {
 	term.AddShortcut(terminalListShortcut, func(fyne.Shortcut) { u.terminalList() })
 	term.AddShortcut(viewSwitcherShortcut, func(fyne.Shortcut) { u.viewSwitcher() })
 	term.AddShortcut(terminalUnfocusShortcut, func(fyne.Shortcut) { u.focusTerminalPage() })
+	term.AddShortcut(currentComponentShortcut, func(s fyne.Shortcut) {
+		swallowTerminalCtrlKey(s) // ^G mustn't reach the program too
+		u.currentComponentActions()
+	})
 }
 
 // closeTerminalTab ends a tab's tmux session, and so whatever runs in it,

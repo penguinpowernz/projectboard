@@ -24,7 +24,13 @@ import (
 //
 // What it shows follows what was last picked: the project on the project
 // page (or picked in the sidebar), a card once one is clicked, or a node on
-// the graph once it is selected (which also pops the drawer out).
+// the graph once it is selected.
+//
+// Whether it is open is the user's choice alone (Ctrl+/ or its close
+// button), kept across restarts: picking things, changing pages and opening
+// dialogs never open or close it. The one exception is a context hotkey
+// typed on an action grid while it is closed: it peeks out for the add and
+// closes again after (see ctxHotkey), without changing the saved choice.
 //
 // Everything is kept in the board file (Board.Contexts), keyed like the
 // graph's node ids: "p:<project id>" or "c:<component id>".
@@ -72,6 +78,7 @@ type contextDrawer struct {
 	loading     bool // setting the wiki text, not the user typing
 	dirty       bool // wiki edited since last save
 	saveTimer   *time.Timer
+	peek        bool // shown just for a context hotkey's add; not the user's choice
 }
 
 // ctxSections makes a fresh set of the context's list sections, in the
@@ -129,8 +136,10 @@ func ctxHotkeyHint() string {
 // The caller closes its dialog first. With the component page shown (the
 // drawer is hidden behind it) the page's own add box gets the cursor, if
 // it shows key; otherwise the drawer switches to key's context (keeping
-// what it shows when key is ""), pops out if closed, and its add box for
-// r's section gets the cursor.
+// what it shows when key is ""), and its add box for r's section gets the
+// cursor. A closed drawer peeks out for this, closing again once the item
+// is added or Escape leaves the box, and the user's open/closed choice is
+// left as it was.
 func (u *ui) ctxHotkey(key string, r rune) bool {
 	if !isCtxHotkey(r) {
 		return false
@@ -147,7 +156,10 @@ func (u *ui) ctxHotkey(key string, r rune) bool {
 	if !u.ctx.valid() {
 		return true // nothing to add to
 	}
-	u.setContextDrawer(true)
+	if !u.ctx.pane.Visible() {
+		u.showContextPane(true)
+		u.ctx.peek = true
+	}
 	u.ctx.hotkey(r)
 	return true
 }
@@ -176,6 +188,7 @@ func (u *ui) buildContextDrawer() *contextDrawer {
 		s.add.OnSubmitted = func(text string) {
 			if d.addItem(s, text) {
 				s.add.SetText("")
+				d.endPeek()
 			}
 		}
 		d.list.add(s.id, s.title, container.NewVBox(s.list, s.add), nil)
@@ -250,6 +263,9 @@ func (d *contextDrawer) valid() bool { return d.key != "" && d.u.board.hasContex
 
 // show switches the drawer to key's context.
 func (d *contextDrawer) show(key string) {
+	if strings.HasPrefix(key, "c:") {
+		d.u.curComp = key[2:] // the current component (currentcomp.go)
+	}
 	if key == d.key {
 		d.refresh()
 		return
@@ -582,8 +598,16 @@ func (u *ui) toggleContextDrawer() {
 	}
 }
 
-// setContextDrawer shows or hides the drawer, remembering the choice.
+// setContextDrawer shows or hides the drawer, remembering the choice
+// across restarts. It is only for the user's own toggle.
 func (u *ui) setContextDrawer(show bool) {
+	u.ctx.peek = false
+	u.app.Preferences().SetBool(contextDrawerPref, show)
+	u.showContextPane(show)
+}
+
+// showContextPane shows or hides the drawer without remembering it.
+func (u *ui) showContextPane(show bool) {
 	if show == u.ctx.pane.Visible() {
 		return
 	}
@@ -597,8 +621,18 @@ func (u *ui) setContextDrawer(show bool) {
 		}
 		u.ctx.pane.Hide()
 	}
-	u.app.Preferences().SetBool(contextDrawerPref, show)
 	u.ctxSplit.Refresh()
+}
+
+// endPeek closes the drawer again if it only peeked out for a context
+// hotkey (ctxHotkey), reporting whether it did.
+func (d *contextDrawer) endPeek() bool {
+	if !d.peek {
+		return false
+	}
+	d.peek = false
+	d.u.showContextPane(false)
+	return true
 }
 
 // showContext points the drawer at key ("p:<id>" or "c:<id>"); popOut
@@ -610,22 +644,10 @@ func (u *ui) showContext(key string, popOut bool) {
 	}
 }
 
-// graphSelected shows the context of a node just selected on the graph.
-// A closed drawer pops out only once the double-click delay has passed
-// with the node still selected: opening it narrows the graph, which moves
-// the nodes, so doing it at once would make a double-click miss.
+// graphSelected shows the context of a node just selected on the graph,
+// leaving the drawer open or closed as the user left it.
 func (u *ui) graphSelected(n *gnode) {
 	u.ctx.show(n.id)
-	if u.ctx.pane.Visible() {
-		return
-	}
-	time.AfterFunc(doubleTapDelay()+50*time.Millisecond, func() {
-		fyne.Do(func() {
-			if u.view == viewGraph && u.graph.sel == n {
-				u.setContextDrawer(true)
-			}
-		})
-	})
 }
 
 // takeKeyboard focuses the drawer itself (not one of its text boxes), so
@@ -765,11 +787,12 @@ func newDrawerEntry(d *contextDrawer) *drawerEntry {
 	return e
 }
 
-// TypedKey: Escape closes a dialog if one is open, else gives the keyboard
-// back to the drawer so another hotkey can be typed.
+// TypedKey: Escape closes a dialog if one is open, else closes a drawer
+// that only peeked out for a context hotkey, else gives the keyboard back
+// to the drawer so another hotkey can be typed.
 func (e *drawerEntry) TypedKey(k *fyne.KeyEvent) {
 	if k.Name == fyne.KeyEscape {
-		if !modals.closeTop() {
+		if !modals.closeTop() && !e.d.endPeek() {
 			e.d.takeKeyboard()
 		}
 		return

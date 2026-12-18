@@ -245,3 +245,40 @@ func (u *ui) taskRowButtons(key string, it *ContextItem, edit, del fyne.CanvasOb
 	}
 	return container.NewHBox(edit, del)
 }
+
+// killTaskTerminals ends every terminal the task with the given ID runs
+// in: open tabs are closed (killing their tmux sessions), and sessions
+// tagged with the task that have no tab are killed too. It says how many
+// it ended.
+func (u *ui) killTaskTerminals(id string) int {
+	if id == "" {
+		return 0
+	}
+	sessions := map[string]bool{}
+	for _, p := range tmuxPanes() {
+		if p.Task == id {
+			sessions[p.Session] = true
+		}
+	}
+	if l, ok := u.taskTerms[id]; ok && tmuxHasSession(l.session) {
+		sessions[l.session] = true
+	}
+	n := 0
+	for _, t := range u.TerminalTabs() {
+		if t.Task == id || sessions[t.Session] {
+			delete(sessions, t.Session)
+			u.closeTerminalTab(t)
+			u.unlinkTaskTerm(t.Session)
+			n++
+		}
+	}
+	for s := range sessions {
+		if err := tmuxKill(s); err != nil {
+			fyne.LogError("killing tmux session "+s, err)
+			continue
+		}
+		u.unlinkTaskTerm(s)
+		n++
+	}
+	return n
+}

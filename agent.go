@@ -27,8 +27,9 @@ var clockIcon = fyne.NewStaticResource("clock.svg", []byte(`<svg xmlns="http://w
 // The tasks can be managed from here too: typing text no task has and
 // Enter adds it (and selects it, the picker staying open), and with the
 // filter empty e edits the selected task, d deletes it after asking
-// "Really?" in place, and Space ticks it done (or open again). Ctrl+E and
-// Ctrl+D do the same while filtering.
+// "Really?" in place, x kills every terminal the task runs in (after
+// "Really?" too), and Space ticks it done (or open again). Ctrl+E, Ctrl+D
+// and Ctrl+X do the same while filtering.
 //
 // m (Ctrl+M while filtering) marks the selected task, shown in blue, or
 // unmarks it; with tasks marked, Enter starts the agent on all of them at
@@ -71,7 +72,7 @@ func (u *ui) agentTaskPickerAt(c *Component, current string) {
 		title:           "Start agent – " + componentTitle(c),
 		placeholder:     "type to filter agent tasks, or a new one…",
 		empty:           "No agent tasks for this component yet. Type one and Enter to add it · Esc to close",
-		hint:            "↑/↓ select · Enter start " + agentName(u.board) + " in " + where + " (on the marked tasks, if any) · m mark · e edit · d delete · Space done · Esc close",
+		hint:            "↑/↓ select · Enter start " + agentName(u.board) + " in " + where + " (on the marked tasks, if any) · m mark · e edit · d delete · x kill terminals · Space done · Esc close",
 		items:           load(),
 		reload:          load,
 		createWhat:      "agent task",
@@ -118,6 +119,13 @@ func (u *ui) agentTaskPickerAt(c *Component, current string) {
 			{r: 'd', name: fyne.KeyD, confirm: "delete", fn: func(i int) {
 				if it := task(i); it != nil {
 					u.removeCtxItem(key, sec, it, u.itemsChanged)
+				}
+			}},
+			{r: 'x', name: fyne.KeyX, confirm: "kill its terminals", fn: func(i int) {
+				if it := task(i); it != nil {
+					if u.killTaskTerminals(it.ID) == 0 {
+						u.toast.show("That task has no terminal running")
+					}
 				}
 			}},
 			{r: ' ', fn: func(i int) {

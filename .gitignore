@@ -1,2 +1,3 @@
 dpkg/usr/bin/projectboard
 *.deb
+vendor

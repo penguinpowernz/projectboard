@@ -1,12 +1,12 @@
 Package: projectboard
-Version: 1.1.0
+Version: 1.3.0
 Section: misc
 Priority: optional
 Architecture: amd64
 Maintainer: Robert McLeod <robert@penguinpower.co.nz>
 Essential: no
 Homepage: https://github.com/penguinpowernz/projectboard
-Installed-Size: 35051
+Installed-Size: 35073
 Depends: libc6, libgl1, libx11-6
 Description: Desktop project board with tasks, graph view and terminals
   Fyne-based desktop app for managing projects, components and tasks, with a folder graph view, embedded terminals and a system tray toggle.

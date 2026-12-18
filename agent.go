@@ -33,7 +33,9 @@ var clockIcon = fyne.NewStaticResource("clock.svg", []byte(`<svg xmlns="http://w
 //
 // m (Ctrl+M while filtering) marks the selected task, shown in blue, or
 // unmarks it; with tasks marked, Enter starts the agent on all of them at
-// once (see startAgentOnTasks) rather than on the selected one.
+// once (see startAgentOnTasks) rather than on the selected one. With none
+// marked, Enter on a task already running in one of the component's
+// terminals goes to that terminal instead of starting the agent again.
 func (u *ui) agentTaskPicker(c *Component) { u.agentTaskPickerAt(c, "") }
 
 // agentTaskPickerAt is agentTaskPicker with the task whose ID is current
@@ -72,7 +74,7 @@ func (u *ui) agentTaskPickerAt(c *Component, current string) {
 		title:           "Start agent – " + componentTitle(c),
 		placeholder:     "type to filter agent tasks, or a new one…",
 		empty:           "No agent tasks for this component yet. Type one and Enter to add it · Esc to close",
-		hint:            "↑/↓ select · Enter start " + agentName(u.board) + " in " + where + " (on the marked tasks, if any) · m mark · e edit · d delete · x kill terminals · Space done · Esc close",
+		hint:            "↑/↓ select · Enter start " + agentName(u.board) + " in " + where + " (on the marked tasks, if any), or go to a running task's terminal · m mark · e edit · d delete · x kill terminals · Space done · Esc close",
 		items:           load(),
 		reload:          load,
 		createWhat:      "agent task",
@@ -95,7 +97,11 @@ func (u *ui) agentTaskPickerAt(c *Component, current string) {
 			if len(picked) > 0 {
 				u.startAgentOnTasks(c, picked)
 			} else if it := task(i); it != nil {
-				u.startAgent(c, it)
+				if l, running := u.taskTerms[it.ID]; running && l.compID == c.ID {
+					u.goToTaskTerminal(it.ID)
+				} else {
+					u.startAgent(c, it)
+				}
 			}
 		},
 		keys: []switcherKey{

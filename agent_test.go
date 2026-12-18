@@ -405,3 +405,35 @@ func TestAgentPickerMarkedTasks(t *testing.T) {
 		t.Fatalf("agent got %q, want %q", got, want)
 	}
 }
+
+// TestAgentPickerEnterGoesToRunningTerminal checks that Enter on a task
+// running in one of the component's terminals goes to that terminal (here
+// ended, so the stale link is dropped) rather than asking to start the
+// agent again.
+func TestAgentPickerEnterGoesToRunningTerminal(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	b := &Board{
+		path:       filepath.Join(t.TempDir(), "board.json"),
+		Components: []*Component{{ID: "c1", Name: "one", Path: t.TempDir()}},
+	}
+	b.EnsureContext("c:c1").AgentTasks = []*ContextItem{{ID: "run", Text: "running"}}
+	u := newUI(a, b)
+	u.taskTerms = map[string]taskTerm{"run": {compID: "c1", session: "pb-test-no-such-session"}}
+	u.agentTaskPicker(b.Components[0])
+	defer func() {
+		for modals.closeTop() {
+		}
+	}()
+	e, ok := u.win.Canvas().Focused().(*switcherEntry)
+	if !ok {
+		t.Fatalf("focus on %T, want the picker's filter", u.win.Canvas().Focused())
+	}
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
+	if top := modals.top(); top != nil && top.onRune != nil {
+		t.Fatal("Enter on a running task opened the agent options dialog")
+	}
+	if _, ok := u.taskTerms["run"]; ok {
+		t.Fatal("Enter didn't try to go to the task's terminal")
+	}
+}

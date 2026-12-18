@@ -275,6 +275,9 @@ func (d *contextDrawer) refresh() {
 		}
 		s.acc.Title = sectionTitle(s, items)
 		s.list.Objects = s.list.Objects[:0]
+		if s.key == 'a' {
+			items = doneLast(items)
+		}
 		for _, it := range items {
 			s.list.Add(d.itemRow(s, it))
 		}

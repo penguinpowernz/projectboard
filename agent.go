@@ -219,6 +219,22 @@ func openFirst(items []*ContextItem) []*ContextItem {
 	return append(open, done...)
 }
 
+// doneLast returns a copy of items with the open ones first in their order,
+// then the done ones, most recently closed first. Unlike openFirst it keeps
+// items with no text.
+func doneLast(items []*ContextItem) []*ContextItem {
+	var open, done []*ContextItem
+	for _, t := range items {
+		if t.Done {
+			done = append(done, t)
+		} else {
+			open = append(open, t)
+		}
+	}
+	sortDone(done)
+	return append(open, done...)
+}
+
 // sortDone orders done items most recently closed first; those with no
 // closing time keep their order after the rest.
 func sortDone(done []*ContextItem) {

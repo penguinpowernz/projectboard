@@ -561,3 +561,22 @@ func TestAgentPickerArmedRowRed(t *testing.T) {
 		}
 	}
 }
+
+func TestDoneLastKeepsBlankItems(t *testing.T) {
+	items := []*ContextItem{
+		{ID: "old", Done: true, ClosedAt: 100},
+		{ID: "blank"},
+		{ID: "new", Done: true, ClosedAt: 200},
+		{ID: "open", Text: "open"},
+	}
+	var ids []string
+	for _, it := range doneLast(items) {
+		ids = append(ids, it.ID)
+	}
+	if want := []string{"blank", "open", "new", "old"}; !reflect.DeepEqual(ids, want) {
+		t.Errorf("doneLast order = %v, want %v", ids, want)
+	}
+	if items[0].ID != "old" {
+		t.Error("doneLast reordered the stored items")
+	}
+}

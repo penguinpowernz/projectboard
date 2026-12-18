@@ -9,6 +9,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
 )
 
 func writeDocFile(t *testing.T, p, body string) {
@@ -44,6 +45,8 @@ func TestFindDocs(t *testing.T) {
 	os.Symlink(filepath.Join(root, "README.md"), filepath.Join(root, "link.md"))
 	os.Symlink("/dev/null", filepath.Join(root, "dev.md"))
 	os.Symlink(filepath.Join(root, "docs"), filepath.Join(root, "docslink"))
+	writeDocFile(t, filepath.Join(root, "run.sh"), "#!/bin/sh")
+	os.Symlink(filepath.Join(root, "run.sh"), filepath.Join(root, "notes.md")) // not a document really
 
 	docs, truncated, err := findDocs(root)
 	if err != nil || truncated {
@@ -59,11 +62,42 @@ func TestFindDocs(t *testing.T) {
 		t.Fatalf("bad name/dir: %+v", docs[3])
 	}
 
+	// A component folder that is a symlink is followed; paths stay under it.
+	alias := filepath.Join(t.TempDir(), "alias")
+	os.Symlink(root, alias)
+	docs, _, err = findDocs(alias)
+	if err != nil || len(docs) != 4 || !strings.HasPrefix(docs[0].Path, alias+"/") {
+		t.Fatalf("via symlinked folder: %v %+v", err, docs)
+	}
+
 	if _, _, err := findDocs(filepath.Join(root, "README.md")); err == nil {
 		t.Fatal("a file listed as a folder")
 	}
 	if _, _, err := findDocs(filepath.Join(root, "nope")); err == nil {
 		t.Fatal("missing folder gave no error")
+	}
+}
+
+// TestDocLinks checks that only web and mail links stay clickable.
+func TestDocLinks(t *testing.T) {
+	md := "[w](https://x.org) [f](file:///etc/passwd) [r](docs/a.md) [m](mailto:a@b.c)\n\n- [s](steam://run/1)\n"
+	var links []string
+	var walk func([]widget.RichTextSegment)
+	walk = func(segs []widget.RichTextSegment) {
+		for _, s := range segs {
+			switch t := s.(type) {
+			case *widget.HyperlinkSegment:
+				links = append(links, t.URL.String())
+			case *widget.ParagraphSegment:
+				walk(t.Texts)
+			case *widget.ListSegment:
+				walk(t.Items)
+			}
+		}
+	}
+	walk(docSegments(md, false, nil))
+	if got := strings.Join(links, " "); got != "https://x.org mailto:a@b.c" {
+		t.Fatalf("clickable links %q", got)
 	}
 }
 

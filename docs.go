@@ -47,8 +47,8 @@ const (
 	docsMaxFiles   = 2000    // listed at most, so a huge tree can't stall the page
 	docsMaxVisits  = 100000  // directory entries looked at, at most
 	docsMaxBytes   = 2 << 20 // of a markdown file read and rendered
-	docsPDFMaxPage = 40      // pages of a PDF rendered
-	docsPDFWidth   = 1200    // pixels a PDF page is rendered across
+	docsPDFMaxPage = 20      // pages of a PDF rendered (each ~5 MB in memory)
+	docsPDFSize    = 1100    // pixels a PDF page's longer side is rendered at
 	docsPDFTimeout = time.Minute
 	docsNewWithin  = 24 * time.Hour
 
@@ -107,6 +107,10 @@ func isDocName(name string) bool {
 // (truncated reports a cut). Symlinked folders aren't followed; a
 // symlinked file is listed if it names a regular file.
 func findDocs(root string) (docs []docFile, truncated bool, err error) {
+	root, err = filepath.Abs(root)
+	if err != nil {
+		return nil, false, err
+	}
 	st, err := os.Stat(root)
 	if err != nil {
 		return nil, false, err
@@ -114,11 +118,17 @@ func findDocs(root string) (docs []docFile, truncated bool, err error) {
 	if !st.IsDir() {
 		return nil, false, fmt.Errorf("%s is not a folder", root)
 	}
+	// WalkDir doesn't descend into a symlink, so a component whose folder
+	// is one is walked where it points; paths still start with root.
+	walk, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, false, err
+	}
 	visits := 0
 	stop := errors.New("stop")
-	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(walk, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			if p == root {
+			if p == walk {
 				return err
 			}
 			return nil // unreadable: skip it
@@ -129,7 +139,7 @@ func findDocs(root string) (docs []docFile, truncated bool, err error) {
 		}
 		name := d.Name()
 		if d.IsDir() {
-			if p != root && (strings.HasPrefix(name, ".") || docsSkipDirs[name]) {
+			if p != walk && (strings.HasPrefix(name, ".") || docsSkipDirs[name]) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -141,7 +151,15 @@ func findDocs(root string) (docs []docFile, truncated bool, err error) {
 		if err != nil || !info.Mode().IsRegular() {
 			return nil
 		}
-		rel, err := filepath.Rel(root, p)
+		if d.Type()&fs.ModeSymlink != 0 {
+			// o opens it by type: a link named like a document must
+			// point at one, not at a script or .desktop file.
+			target, err := filepath.EvalSymlinks(p)
+			if err != nil || !isDocName(target) {
+				return nil
+			}
+		}
+		rel, err := filepath.Rel(walk, p)
 		if err != nil {
 			return nil
 		}
@@ -149,7 +167,7 @@ func findDocs(root string) (docs []docFile, truncated bool, err error) {
 			truncated = true
 			return stop
 		}
-		docs = append(docs, docFile{Path: p, Rel: filepath.ToSlash(rel), ModTime: info.ModTime()})
+		docs = append(docs, docFile{Path: filepath.Join(root, rel), Rel: filepath.ToSlash(rel), ModTime: info.ModTime()})
 		return nil
 	})
 	if errors.Is(err, stop) {
@@ -212,12 +230,43 @@ func docSegments(md string, truncated bool, err error) []widget.RichTextSegment 
 	case truncated:
 		md += "\n\n*… (cut short: only the first 2 MiB is shown; press o to open it)*"
 	}
-	return stripImages(widget.NewRichTextFromMarkdown(md).Segments)
+	return stripLinks(stripImages(widget.NewRichTextFromMarkdown(md).Segments))
+}
+
+// stripLinks turns every link that isn't to a web page or an email
+// address into plain text: tapping a link hands it to xdg-open, and a
+// document's file:, custom-scheme or relative links could open local
+// files or start other programs.
+func stripLinks(segs []widget.RichTextSegment) []widget.RichTextSegment {
+	for i, s := range segs {
+		switch t := s.(type) {
+		case *widget.HyperlinkSegment:
+			if t.URL == nil || !safeLinkScheme(t.URL.Scheme) {
+				segs[i] = &widget.TextSegment{Text: t.Text, Style: widget.RichTextStyleInline}
+			}
+		case *widget.ParagraphSegment:
+			t.Texts = stripLinks(t.Texts)
+		case *widget.ListSegment:
+			t.Items = stripLinks(t.Items)
+		}
+	}
+	return segs
+}
+
+func safeLinkScheme(s string) bool {
+	switch strings.ToLower(s) {
+	case "http", "https", "mailto":
+		return true
+	}
+	return false
 }
 
 // renderPDF renders the first docsPDFMaxPage pages of the PDF at p with
 // pdftoppm, returning them as images; more reports pages left out.
 func renderPDF(ctx context.Context, p string) (pages []image.Image, more bool, err error) {
+	if !filepath.IsAbs(p) { // a relative path could start with "-": an option
+		return nil, false, fmt.Errorf("not an absolute path: %s", p)
+	}
 	bin, err := exec.LookPath("pdftoppm")
 	if err != nil {
 		return nil, false, errors.New("pdftoppm (poppler-utils) is needed to show PDFs")
@@ -238,7 +287,7 @@ func renderPDF(ctx context.Context, p string) (pages []image.Image, more bool, e
 	ctx, cancel := context.WithTimeout(ctx, docsPDFTimeout)
 	defer cancel()
 	// One page past the limit, to know whether there are more.
-	cmd := exec.CommandContext(ctx, bin, "-png", "-scale-to", fmt.Sprint(docsPDFWidth),
+	cmd := exec.CommandContext(ctx, bin, "-png", "-scale-to", fmt.Sprint(docsPDFSize),
 		"-f", "1", "-l", fmt.Sprint(docsPDFMaxPage+1), p, filepath.Join(dir, "page"))
 	stderr := &capped{max: 4096}
 	cmd.Stderr = stderr
@@ -282,11 +331,17 @@ func renderPDF(ctx context.Context, p string) (pages []image.Image, more bool, e
 // through the FileManager1 D-Bus API (which cosmic-files provides); if
 // that fails it opens cosmic-files (or xdg-open) on the folder.
 func showInFileManager(p string, onErr func(error)) {
+	if !filepath.IsAbs(p) {
+		onErr(fmt.Errorf("not an absolute path: %s", p))
+		return
+	}
 	go func() {
 		uri := (&url.URL{Scheme: "file", Path: p}).String()
 		if conn, err := dbus.SessionBus(); err == nil { // shared: not closed
 			obj := conn.Object("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1")
-			call := obj.Call("org.freedesktop.FileManager1.ShowItems", 0, []string{uri}, "")
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			call := obj.CallWithContext(ctx, "org.freedesktop.FileManager1.ShowItems", 0, []string{uri}, "")
+			cancel()
 			if call.Err == nil {
 				return
 			}
@@ -301,6 +356,10 @@ func showInFileManager(p string, onErr func(error)) {
 
 // openWithDefault opens p in the desktop's default application for it.
 func openWithDefault(p string, onErr func(error)) {
+	if !filepath.IsAbs(p) { // a relative path could start with "-": an option
+		onErr(fmt.Errorf("not an absolute path: %s", p))
+		return
+	}
 	startDetached(exec.Command("xdg-open", p), onErr)
 }
 
@@ -596,6 +655,7 @@ func (p *docsPage) clearDoc() {
 	p.pdfBox.Objects = nil
 	p.pdfBox.Refresh()
 	p.pdfNote.SetText("")
+	p.pdfNote.Show() // showPDF hides it when it has nothing to say
 	p.mdScroll.ScrollToTop()
 	p.pdfScrl.ScrollToTop()
 }
@@ -861,7 +921,7 @@ func newDocRow() *docRow {
 
 func (r *docRow) set(d docFile, starred, isNew bool) {
 	if starred {
-		r.star.SetResource(theme.NewColoredResource(starIcon, theme.ColorNameWarning))
+		r.star.SetResource(starredIcon)
 	} else {
 		r.star.SetResource(nil)
 	}
@@ -925,6 +985,9 @@ func newNewBadge() fyne.CanvasObject {
 // starIcon is a five-pointed star, for starred documents.
 var starIcon = fyne.NewStaticResource("star.svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">`+
 	`<path fill="#000" d="M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3 6.1 20.6l1.3-6.6-4.9-4.6 6.6-.8z"/></svg>`))
+
+// starredIcon is starIcon in the theme's warning (amber) colour.
+var starredIcon = theme.NewColoredResource(starIcon, theme.ColorNameWarning)
 
 // pdfLayout stacks PDF page images, 850 units across times the page's
 // zoom, keeping their shape.

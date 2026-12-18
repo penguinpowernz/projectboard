@@ -79,6 +79,7 @@ type ui struct {
 	root  fyne.CanvasObject // the board: toolbar, sidebar and views
 	cpage *componentPage    // full-window component terminal (componentpage.go)
 	info  *infoPage         // full-window component page (componentinfo.go)
+	docs  *docsPage         // full-window documents page (docs.go)
 	toast *toaster          // short self-dismissing messages (toast.go)
 
 	taskTerms     map[string]taskTerm // terminal each agent/research task runs in, by task ID (taskterm.go)
@@ -107,6 +108,10 @@ func newUI(a fyne.App, b *Board) *ui {
 	// graph (Space for key hints). Installed before modals so an open
 	// dialog gets them first.
 	u.win.Canvas().SetOnTypedRune(func(r rune) {
+		if u.docs.visible() {
+			u.docs.typedRune(r) // documents page, nothing focused
+			return
+		}
 		if u.cpage.compID != "" {
 			u.cpage.typedRune(u, r) // terminal page, no terminal focused
 			return
@@ -120,6 +125,10 @@ func newUI(a fyne.App, b *Board) *ui {
 		}
 	})
 	u.win.Canvas().SetOnTypedKey(func(k *fyne.KeyEvent) {
+		if u.docs.visible() {
+			u.docs.typedKey(k)
+			return
+		}
 		if u.cpage.compID != "" {
 			u.cpage.typedKey(u, k)
 			return
@@ -271,8 +280,9 @@ func (u *ui) build() fyne.CanvasObject {
 	u.root = container.NewBorder(container.NewPadded(top), nil, nil, nil, u.split)
 	u.cpage = u.buildComponentPage()
 	u.info = u.buildInfoPage()
+	u.docs = u.buildDocsPage()
 	u.toast = newToaster()
-	return container.NewStack(u.root, u.cpage.pane, u.info.pane, u.toast.layer)
+	return container.NewStack(u.root, u.cpage.pane, u.info.pane, u.docs.pane, u.toast.layer)
 }
 
 // toggleSidebar (Ctrl+\) hides or shows the projects sidebar. The split
@@ -564,6 +574,10 @@ func (u *ui) setView(v string) {
 	if v != viewGraph && v != viewFolders && v != viewProjects && v != viewProject &&
 		v != viewTerminals && !isItemView(v) {
 		v = viewCards
+	}
+	if u.docs != nil && u.docs.visible() {
+		u.docs.leave() // switching view goes back to the board
+		u.root.Show()
 	}
 	if u.info != nil && u.info.visible() {
 		u.hideInfoPage() // switching view goes back to the board

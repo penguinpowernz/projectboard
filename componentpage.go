@@ -164,6 +164,7 @@ func (u *ui) showComponentPage(c *Component) {
 // showTermSet puts c's tabs on the page and the page on the window.
 func (u *ui) showTermSet(c *Component, set *termSet) {
 	cp := u.cpage
+	u.docs.leave()
 	if cp.compID == "" {
 		cp.back = ""
 		if u.info.visible() {

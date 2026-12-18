@@ -51,6 +51,8 @@ func (u *ui) researchTarget() (c *Component, ok bool) {
 		return u.componentByID(u.cpage.compID), true
 	case u.info.visible():
 		return u.componentByID(u.info.compID), true
+	case u.docs.visible():
+		return u.componentByID(u.docs.compID), true
 	case u.view == viewGraph && u.graph.sel != nil && u.graph.sel.comp != nil:
 		return u.componentByID(u.graph.sel.comp.ID), true
 	}

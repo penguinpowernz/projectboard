@@ -187,7 +187,14 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 	entry.ExtendBaseWidget(entry)
 	entry.SetPlaceHolder(s.placeholder)
 
-	hint := widget.NewLabel(s.hint)
+	// The hint grows with the filter text ("last row creates “…”"), so it
+	// truncates; the modal is made wide enough for the plain hints, so it
+	// keeps the width it opened with as the text is typed.
+	hint := widget.NewLabel(s.empty)
+	hintW := hint.MinSize().Width
+	hint.SetText(s.hint)
+	hintW = max(hintW, hint.MinSize().Width)
+	hint.Truncation = fyne.TextTruncateEllipsis
 	hint.Importance = widget.LowImportance
 	if len(s.items) == 0 {
 		hint.SetText(s.empty)
@@ -401,7 +408,7 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 	}
 
 	sizer := canvas.NewRectangle(nil)
-	sizer.SetMinSize(fyne.NewSize(480, 320))
+	sizer.SetMinSize(fyne.NewSize(max(480, hintW), 320))
 	content := container.NewBorder(newLargeField(u.app, entry), hint, nil, nil,
 		container.NewStack(sizer, list))
 

@@ -781,6 +781,7 @@ func (u *ui) viewSwitcher() {
 		{"Research tasks", func() { u.setView(viewResearch) }},
 		{"Reminders", func() { u.setView(viewReminders) }},
 		{"Terminals", func() { u.setView(viewTerminals) }},
+		{"Debian packages", func() { u.setView(viewDebPkgs) }},
 		{"Settings", u.settingsDialog},
 	}
 	items := make([]switcherItem, len(views))

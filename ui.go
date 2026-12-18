@@ -72,6 +72,8 @@ type ui struct {
 	itemBtns  map[string]*kbButton
 	terms     *terminalsPage // running terminals page (listpages.go)
 	termsBtn  *kbButton
+	debPkgs   *debPkgsPage // Debian packages page (debpkgs.go)
+	debBtn    *kbButton
 
 	compactLabels map[*kbButton]string // icon-only view buttons' labels, shown while lit
 	viewBar       *container.Scroll    // the view buttons
@@ -218,6 +220,9 @@ func (u *ui) build() fyne.CanvasObject {
 	u.termsBtn = newIconButton("", theme.ComputerIcon(), func() { u.setView(viewTerminals) })
 	u.compactLabels[u.termsBtn] = "Terminals"
 	viewBtns = append(viewBtns, u.termsBtn)
+	u.debBtn = newIconButton("", theme.DownloadIcon(), func() { u.setView(viewDebPkgs) })
+	u.compactLabels[u.debBtn] = "Debian packages"
+	viewBtns = append(viewBtns, u.debBtn)
 	// The view buttons scroll sideways rather than widening the window
 	// when they don't all fit; while they fit the spacer keeps them right.
 	u.viewBar = container.NewHScroll(container.NewHBox(viewBtns...))
@@ -262,7 +267,8 @@ func (u *ui) build() fyne.CanvasObject {
 	u.pages = u.buildProjectPages()
 	u.itemPages = u.buildItemPages()
 	u.terms = u.buildTerminalsPage()
-	main := container.NewStack(u.cardsPane, u.graphPane, u.foldersPane, u.empty, u.pages.listPane, u.pages.pagePane, u.terms.pane)
+	u.debPkgs = u.buildDebPkgsPage()
+	main := container.NewStack(u.cardsPane, u.graphPane, u.foldersPane, u.empty, u.pages.listPane, u.pages.pagePane, u.terms.pane, u.debPkgs.pane)
 	for _, iv := range itemViews {
 		main.Add(u.itemPages[iv.view].pane)
 	}
@@ -575,7 +581,7 @@ func (u *ui) setView(v string) {
 		v = viewProjects // no project chosen (e.g. at startup)
 	}
 	if v != viewGraph && v != viewFolders && v != viewProjects && v != viewProject &&
-		v != viewTerminals && !isItemView(v) {
+		v != viewTerminals && v != viewDebPkgs && !isItemView(v) {
 		v = viewCards
 	}
 	if u.docs != nil && u.docs.visible() {
@@ -603,6 +609,7 @@ func (u *ui) setView(v string) {
 		{viewProjects, u.pages.listPane, u.projectsBtn},
 		{viewProject, u.pages.pagePane, nil},
 		{viewTerminals, u.terms.pane, u.termsBtn},
+		{viewDebPkgs, u.debPkgs.pane, u.debBtn},
 	}
 	for _, iv := range itemViews {
 		panes = append(panes, struct {
@@ -661,6 +668,9 @@ func (u *ui) setView(v string) {
 		u.stopTerminalsPage()
 	}
 	u.refreshGrid()
+	if v == viewDebPkgs {
+		u.loadDebPkgs()
+	}
 	if v == viewFolders {
 		u.win.Canvas().Focus(u.foldersPane.Focusable())
 	}
@@ -698,6 +708,10 @@ func (u *ui) refreshGrid() {
 	if isItemView(u.view) {
 		u.empty.Hide()
 		u.refreshItemsPage()
+		return
+	}
+	if u.view == viewDebPkgs {
+		u.empty.Hide()
 		return
 	}
 	if u.view == viewTerminals {

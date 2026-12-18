@@ -57,6 +57,7 @@ type infoPage struct {
 	bar      *fyne.Container // holds the action grid
 	keys     map[rune]func()
 	unlocked bool
+	sub      []keyAction // sub-menu shown in the bar (keyAction.sub), nil for the component's actions
 
 	sections []*ctxSection
 	heads    []*widget.Label
@@ -187,7 +188,7 @@ func (u *ui) showInfoPage(c *Component) {
 		p.stopEditingWiki()
 	}
 	p.compID = c.ID
-	p.unlocked = false
+	p.unlocked, p.sub = false, nil
 	p.readmePath = "" // read the README afresh each time the page opens
 	u.graph.Deselect()
 	u.graph.SetHints(false)
@@ -222,7 +223,7 @@ func (p *infoPage) leave() {
 	p.flush()
 	p.stopEditingWiki()
 	p.compID = ""
-	p.unlocked = false
+	p.unlocked, p.sub = false, nil
 	p.pane.Hide()
 }
 
@@ -302,8 +303,12 @@ func (p *infoPage) loadReadme(dir string) {
 func (p *infoPage) buildBar(c *Component) {
 	keys := map[rune]func(){}
 	var cells []fyne.CanvasObject
-	for _, a := range p.u.componentKeyActions(c) {
-		if a.key == 'p' || a.key == 'P' || a.key == 'c' {
+	actions := p.sub
+	if actions == nil {
+		actions = p.u.componentKeyActions(c)
+	}
+	for _, a := range actions {
+		if p.sub == nil && (a.key == 'p' || a.key == 'P' || a.key == 'c') {
 			continue // this page, its README, and Copy path (the button by the path)
 		}
 		run := a.run
@@ -313,6 +318,15 @@ func (p *infoPage) buildBar(c *Component) {
 				// view or remove the component.
 				p.lock()
 				run()
+			}
+		}
+		if a.sub != nil {
+			sub := a.sub
+			press = func() {
+				if p.unlocked { // stays unlocked for the sub-menu's action
+					p.sub = sub
+					p.buildBar(c)
+				}
 			}
 		}
 		if !p.unlocked {
@@ -344,7 +358,7 @@ func (p *infoPage) toggleLock() {
 	if c == nil {
 		return
 	}
-	p.unlocked = !p.unlocked
+	p.unlocked, p.sub = !p.unlocked, nil
 	p.buildBar(c)
 }
 
@@ -353,7 +367,7 @@ func (p *infoPage) lock() {
 	if !p.unlocked {
 		return
 	}
-	p.unlocked = false
+	p.unlocked, p.sub = false, nil
 	if c := p.comp(); c != nil {
 		p.buildBar(c)
 	}

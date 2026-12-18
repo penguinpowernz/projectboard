@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"unicode"
 
 	"fyne.io/fyne/v2"
@@ -193,6 +194,10 @@ type keyAction struct {
 	// place (armButton) instead of running run, which asks with a dialog
 	// for the places that can't.
 	confirm func()
+	// sub, if set, makes the action a sub-menu: pressing it shows these
+	// actions in place of the current ones (their keys then apply), rather
+	// than running run. Escape goes back (graph bar) or closes (grid).
+	sub []keyAction
 }
 
 // showActionGrid opens a dialog with a grid of large buttons. Each shows its
@@ -207,6 +212,7 @@ type keyAction struct {
 func (u *ui) showActionGrid(title, ctxKey string, header fyne.CanvasObject, actions []keyAction, onClosed func()) {
 	var d *dialog.CustomDialog
 	var armed *armButton // the button waiting for "Really?", if any
+	toSub := false       // closing to open a sub-menu (keyAction.sub)
 	byKey := map[rune]func(){}
 	cells := make([]fyne.CanvasObject, 0, len(actions))
 	k := relTextScale() / textZoomDefault
@@ -215,6 +221,14 @@ func (u *ui) showActionGrid(title, ctxKey string, header fyne.CanvasObject, acti
 		press := func() {
 			d.Hide()
 			run()
+		}
+		if a.sub != nil {
+			sub, subTitle := a.sub, title+" › "+strings.TrimSuffix(a.short, "…")
+			press = func() {
+				toSub = true // the sub-menu's grid takes over onClosed
+				d.Hide()
+				u.showActionGrid(subTitle, ctxKey, header, sub, onClosed)
+			}
 		}
 		var ab *armButton
 		if a.confirm != nil && !a.disabled {
@@ -273,7 +287,11 @@ func (u *ui) showActionGrid(title, ctxKey string, header fyne.CanvasObject, acti
 
 	d = newCustomDialog(title, "Close", content, u.win)
 	if onClosed != nil {
-		d.SetOnClosed(onClosed)
+		d.SetOnClosed(func() {
+			if !toSub {
+				onClosed()
+			}
+		})
 	}
 	d.Resize(u.bigDialogSize(fyne.NewSize(640, 0)))
 	modals.showWithKeys(d, func(r rune) bool {
@@ -332,7 +350,7 @@ func lookupKey(keys map[rune]func(), r rune) func() {
 	return keys[unicode.ToLower(r)]
 }
 
-// keyLabel is how a key is shown on its button: "T" for 't', "⇧T" for 'T'.
+// keyLabel is how a key is shown on its button: "A" for 'a', "⇧A" for 'A'.
 func keyLabel(key rune) string {
 	if unicode.IsUpper(key) {
 		return "⇧" + string(key)

@@ -54,7 +54,7 @@ func hintCodes(n int) []string {
 
 // hintLabel is how a code is shown in its badge: unshifted keys as they are
 // typed (lowercase), and any capital letter as ⇧ plus the letter, the same
-// way Shift is shown elsewhere (⇧T), so a capital always means Shift.
+// way Shift is shown elsewhere (⇧A), so a capital always means Shift.
 func hintLabel(code string) string {
 	var b strings.Builder
 	for _, r := range code {

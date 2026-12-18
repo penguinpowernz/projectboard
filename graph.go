@@ -101,6 +101,7 @@ type GraphView struct {
 	selRing *canvas.Circle    // drawn around the selected node
 	bar     fyne.CanvasObject // floating action buttons for sel
 	barKeys map[rune]func()   // key -> action, for the bar
+	barSub  bool              // the bar shows a sub-menu (keyAction.sub)
 	armed   *armButton        // the bar's button waiting for "Really?", if any
 	follow  *gnode            // kept centred while the layout settles
 
@@ -321,7 +322,7 @@ func (g *GraphView) Deselect() {
 // setSelection records n as selected and builds its action bar, without
 // touching the draw list.
 func (g *GraphView) setSelection(n *gnode) {
-	g.sel, g.bar, g.barKeys, g.armed = n, nil, nil, nil
+	g.sel, g.bar, g.barKeys, g.armed, g.barSub = n, nil, nil, nil, false
 	if n == nil {
 		g.selRing.Hide()
 		return
@@ -359,6 +360,10 @@ func (g *GraphView) actionBar(actions []keyAction) (fyne.CanvasObject, map[rune]
 			g.Select(nil)
 			run()
 		}
+		if a.sub != nil {
+			sub := a.sub
+			press = func() { g.showSubBar(sub) }
+		}
 		var ab *armButton
 		if a.confirm != nil && !a.disabled {
 			confirm := a.confirm
@@ -386,6 +391,21 @@ func (g *GraphView) actionBar(actions []keyAction) (fyne.CanvasObject, map[rune]
 	hint := widget.NewLabel("Context: " + ctxHotkeyHint())
 	hint.Importance = widget.LowImportance
 	return container.NewVBox(container.NewGridWithColumns(cols, cells...), hint), keys
+}
+
+// showSubBar swaps the selected node's action bar for a sub-menu's
+// actions; Escape (TypedKey) brings the node's own actions back.
+func (g *GraphView) showSubBar(actions []keyAction) {
+	if g.sel == nil {
+		return
+	}
+	g.disarm()
+	g.bar, g.barKeys = g.actionBar(actions)
+	g.barSub = true
+	g.rebuildObjs()
+	g.layoutObjects()
+	g.TakeKeyboard() // a clicked button may have taken it
+	g.Refresh()
 }
 
 var barShadowColor = color.NRGBA{0, 0, 0, 0x70}
@@ -530,6 +550,10 @@ func (g *GraphView) TypedKey(k *fyne.KeyEvent) {
 		}
 		if g.hints {
 			g.SetHints(false)
+			return
+		}
+		if g.barSub { // back from a sub-menu to the node's actions
+			g.Select(g.sel)
 			return
 		}
 		g.Deselect()

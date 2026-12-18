@@ -27,8 +27,9 @@ func (u *ui) componentActions(c *Component) {
 // actions modal and the graph's floating action bar both use it, so a key
 // does the same thing in each (the component page shows them all but p,
 // which opens that page, and Shift+P, which shows the README that page
-// does, in a modal: readme.go). t opens the embedded terminal page and
-// Shift+T the configured OS terminal. Shift+A picks one of c's agent tasks
+// does, in a modal: readme.go). t opens a Terminal sub-menu (sub): t
+// again for the embedded terminal page, o for the configured OS terminal.
+// Shift+A picks one of c's agent tasks
 // to start the agent on (agent.go); it is Shift because plain a adds an
 // agent task in the context drawer (ctxSections). Remove asks in place
 // (confirm) where the bar or grid can, and with a dialog elsewhere (run).
@@ -47,8 +48,10 @@ func (u *ui) componentKeyActions(c *Component) []keyAction {
 	return []keyAction{
 		{key: 'p', label: "Open component page", short: "Page", icon: theme.InfoIcon(), run: func() { u.showInfoPage(c) }},
 		{key: 'P', label: "Show README", short: "README", icon: theme.FileTextIcon(), run: func() { u.showReadmeModal(c) }},
-		{key: 't', label: "Open embedded terminal", short: "Terminal", icon: theme.ComputerIcon(), run: func() { u.showComponentPage(c) }},
-		cmd('T', "Open OS terminal", "OS terminal", theme.ComputerIcon(), u.board.TerminalCmd(c)),
+		{key: 't', label: "Terminal…", short: "Terminal…", icon: theme.ComputerIcon(), sub: []keyAction{
+			{key: 't', label: "Open embedded terminal", short: "Embedded", icon: theme.ComputerIcon(), run: func() { u.showComponentPage(c) }},
+			cmd('o', "Open OS terminal", "OS terminal", theme.ComputerIcon(), u.board.TerminalCmd(c)),
+		}},
 		{key: 'A', label: "Start agent on a task…", short: "Agent", icon: theme.ListIcon(), run: func() { u.agentTaskPicker(c) }},
 		cmd('f', "Open folder", "Folder", theme.FolderOpenIcon(), u.board.FilesCmd(c)),
 		cmd('o', openInLabel(u.board.CustomLabel(c)), custom, theme.MediaPlayIcon(), u.board.CustomCmd(c)),

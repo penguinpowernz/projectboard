@@ -14,7 +14,7 @@ import (
 // clockIcon marks an agent task waiting to be run (Material's "schedule").
 var clockIcon = fyne.NewStaticResource("clock.svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#000000" d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/></svg>`))
 
-// agentTaskPicker (Shift+A in a component's actions) fuzzy-selects one of
+// agentTaskPicker (a in a component's actions) fuzzy-selects one of
 // the component's agent tasks (kept by the context drawer) and starts the
 // configured agent on it: Enter runs Settings.AgentCmd in the component's
 // folder with the task's text as its last argument, in a new tab of the

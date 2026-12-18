@@ -1283,7 +1283,7 @@ func (u *ui) settingsDialog() {
 		colourSel.SetSelectedIndex(1)
 	}
 
-	help := widget.NewLabel("Defaults used by every component that doesn't override them.\nRun with sh -c in the component directory; $COMP_PATH and $PWD are set to its path.\nAgents (⇧A in a component's actions) run the agent command with the agent task's text as its last argument; the agent terminal command gets that command line as \"$@\" (and the text as $AGENT_TASK).\nFile: " + u.board.path)
+	help := widget.NewLabel("Defaults used by every component that doesn't override them.\nRun with sh -c in the component directory; $COMP_PATH and $PWD are set to its path.\nAgents (A in a component's actions) run the agent command with the agent task's text as its last argument; the agent terminal command gets that command line as \"$@\" (and the text as $AGENT_TASK).\nFile: " + u.board.path)
 	help.Importance = widget.LowImportance
 	help.Wrapping = fyne.TextWrapWord
 

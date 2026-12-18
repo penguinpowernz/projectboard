@@ -57,7 +57,7 @@ func TestAgentTasksOrder(t *testing.T) {
 	}
 }
 
-// TestAgentPickerStartsInOSTerminal opens the picker with Shift+A from a
+// TestAgentPickerStartsInOSTerminal opens the picker with a from a
 // component's actions grid, filters and picks a task with Enter, and checks
 // that the OS terminal command gets the agent's argv as "$@", with the
 // task's text intact and not run as shell code.
@@ -82,8 +82,8 @@ func TestAgentPickerStartsInOSTerminal(t *testing.T) {
 	if top == nil || top.onRune == nil {
 		t.Fatal("no actions grid open")
 	}
-	if !top.onRune('A') {
-		t.Fatal("Shift+A not taken by the grid")
+	if !top.onRune('a') {
+		t.Fatal("a not taken by the grid")
 	}
 	top = modals.top()
 	if top == nil || top.onRune != nil {
@@ -128,9 +128,9 @@ func TestAgentPickerStartsInOSTerminal(t *testing.T) {
 	}
 }
 
-// TestAgentKeyOnInfoPage checks that on the component page Shift+A opens
-// the agent picker (once unlocked) while plain a still goes to the agent
-// task add box.
+// TestAgentKeyOnInfoPage checks that on the component page a opens the
+// agent picker once unlocked, while locked it goes to the agent task add
+// box.
 func TestAgentKeyOnInfoPage(t *testing.T) {
 	a := test.NewApp()
 	defer a.Quit()
@@ -141,30 +141,29 @@ func TestAgentKeyOnInfoPage(t *testing.T) {
 	u := newUI(a, b)
 	u.showInfoPage(b.Components[0])
 
-	u.info.typedRune('A') // locked: nothing
+	u.info.typedRune('a') // locked: the add box, no picker
 	if modals.top() != nil {
 		t.Fatal("picker opened while locked")
 	}
-	u.info.toggleLock()
-	u.info.typedRune('A')
-	if modals.top() == nil {
-		t.Fatal("Shift+A didn't open the agent picker")
-	}
-	modals.closeTop()
-
-	u.info.typedRune('a')
-	if modals.top() != nil {
-		t.Fatal("plain a opened a modal")
-	}
+	found := false
 	for i, s := range u.info.sections {
 		if s.key == 'a' {
+			found = true
 			if f := u.win.Canvas().Focused(); f != fyne.Focusable(u.info.adds[i]) {
-				t.Fatalf("plain a focused %T, want the agent task add box", f)
+				t.Fatalf("locked a focused %T, want the agent task add box", f)
 			}
-			return
 		}
 	}
-	t.Fatal("no agent task section on the page")
+	if !found {
+		t.Fatal("no agent task section on the page")
+	}
+	u.win.Canvas().Unfocus()
+	u.info.toggleLock()
+	u.info.typedRune('a')
+	if modals.top() == nil {
+		t.Fatal("a didn't open the agent picker once unlocked")
+	}
+	modals.closeTop()
 }
 
 // TestAgentPickerManagesTasks checks that the agent task picker adds a task

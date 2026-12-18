@@ -29,9 +29,9 @@ func (u *ui) componentActions(c *Component) {
 // which opens that page, and Shift+P, which shows the README that page
 // does, in a modal: readme.go). t opens a Terminal sub-menu (sub): t
 // again for the embedded terminal page, o for the configured OS terminal.
-// Shift+A picks one of c's agent tasks
-// to start the agent on (agent.go); it is Shift because plain a adds an
-// agent task in the context drawer (ctxSections). Remove asks in place
+// a picks one of c's agent tasks to start the agent on (agent.go); it
+// takes the place of the context drawer's a hotkey (add an agent task)
+// here, since the picker can add tasks too. Remove asks in place
 // (confirm) where the bar or grid can, and with a dialog elsewhere (run).
 func (u *ui) componentKeyActions(c *Component) []keyAction {
 	cmd := func(key rune, label, short string, icon fyne.Resource, cmdline string) keyAction {
@@ -52,7 +52,7 @@ func (u *ui) componentKeyActions(c *Component) []keyAction {
 			{key: 't', label: "Open embedded terminal", short: "Embedded", icon: theme.ComputerIcon(), run: func() { u.showComponentPage(c) }},
 			cmd('o', "Open OS terminal", "OS terminal", theme.ComputerIcon(), u.board.TerminalCmd(c)),
 		}},
-		{key: 'A', label: "Start agent on a task…", short: "Agent", icon: theme.ListIcon(), run: func() { u.agentTaskPicker(c) }},
+		{key: 'a', label: "Start agent on a task…", short: "Agent", icon: theme.ListIcon(), run: func() { u.agentTaskPicker(c) }},
 		cmd('f', "Open folder", "Folder", theme.FolderOpenIcon(), u.board.FilesCmd(c)),
 		cmd('o', openInLabel(u.board.CustomLabel(c)), custom, theme.MediaPlayIcon(), u.board.CustomCmd(c)),
 		{key: 'e', label: "Edit…", short: "Edit", icon: theme.DocumentCreateIcon(), run: func() { u.componentDialog(c) }},

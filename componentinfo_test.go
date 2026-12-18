@@ -55,15 +55,15 @@ func TestInfoPageLock(t *testing.T) {
 		t.Fatal("second action ran without unlocking again")
 	}
 
-	// So does an action that opens a dialog (Shift+A, the agent task
-	// picker); the dialog then has Esc, and the page stays locked.
+	// So does an action that opens a dialog (a, the agent task picker);
+	// the dialog then has Esc, and the page stays locked.
 	u.info.toggleLock()
-	u.info.typedRune('A')
+	u.info.typedRune('a')
 	if u.info.unlocked {
-		t.Fatal("still unlocked after Shift+A")
+		t.Fatal("still unlocked after a")
 	}
 	if modals.top() == nil {
-		t.Fatal("Shift+A opened no dialog")
+		t.Fatal("a opened no dialog")
 	}
 	u.info.typedKey(&fyne.KeyEvent{Name: fyne.KeyEscape})
 	if modals.top() != nil || !u.info.visible() {

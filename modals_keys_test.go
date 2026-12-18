@@ -40,8 +40,9 @@ func TestActionKeysShift(t *testing.T) {
 
 // TestCtxHotkeysDontCollide checks that the context drawer's add hotkeys
 // are distinct and that no action grid or graph action bar uses one, so
-// they can be passed on to the drawer. (A Shift+letter action, e.g. 'A',
-// would not collide: plain 'a' still reaches the drawer.)
+// they can be passed on to the drawer. The one exception is a component's
+// a (start agent), which deliberately takes the agent task hotkey: its
+// picker can add tasks too.
 func TestCtxHotkeysDontCollide(t *testing.T) {
 	b := &Board{Components: []*Component{{ID: "c1", Path: "/tmp"}}, Projects: []*Project{{ID: "p1"}}}
 	u := &ui{board: b}
@@ -59,6 +60,9 @@ func TestCtxHotkeysDontCollide(t *testing.T) {
 	}
 	for name, actions := range lists {
 		for _, a := range actions {
+			if name == "component" && a.key == 'a' {
+				continue
+			}
 			if unicode.IsLower(a.key) && isCtxHotkey(a.key) {
 				t.Errorf("%s action %q (%s) collides with a context hotkey", name, a.key, a.label)
 			}

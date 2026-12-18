@@ -78,7 +78,11 @@ type switcherItem struct {
 	iconTap func()        // optional; makes the icon a button that closes the modal and calls it
 	dim     bool          // shows the label dimmed, e.g. for a done task
 	full    string        // optional; shown in place of label, untruncated and word-wrapped, while the row is selected
+	current bool          // highlights the row in purple, e.g. the shown terminal's task
 }
+
+// currentRowColor is the background of a switcher row marked current.
+var currentRowColor = color.NRGBA{R: 0xba, G: 0x68, B: 0xc8, A: 0x70}
 
 // switcher describes a fuzzy-select modal.
 type switcher struct {
@@ -170,7 +174,9 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 		btn.Importance = widget.LowImportance
 		btn.Hide()
 		left := container.NewHBox(container.NewCenter(sw), icon, btn)
-		return container.NewBorder(nil, nil, left, nil, lbl)
+		bg := canvas.NewRectangle(color.Transparent)
+		bg.CornerRadius = 4
+		return container.NewStack(bg, container.NewBorder(nil, nil, left, nil, lbl))
 	}
 	list = widget.NewList(
 		func() int { return rows() },
@@ -192,7 +198,14 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 			if armed >= 0 && id == sel {
 				it.label = armText + " " + s.keys[armed].confirm + " “" + it.label + "”"
 			}
-			row := o.(*fyne.Container)
+			stack := o.(*fyne.Container)
+			bg := stack.Objects[0].(*canvas.Rectangle)
+			bg.FillColor = color.Transparent
+			if it.current {
+				bg.FillColor = currentRowColor
+			}
+			bg.Refresh()
+			row := stack.Objects[1].(*fyne.Container)
 			lbl := row.Objects[0].(*widget.Label)
 			lbl.Importance = widget.MediumImportance
 			if it.dim {

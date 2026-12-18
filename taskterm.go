@@ -207,16 +207,22 @@ func (u *ui) updateTabTaskButton() {
 	b.Hide()
 }
 
-// goToShownTabTask opens the page of the shown tab's component, where its
-// task is listed.
+// goToShownTabTask shows the shown tab's task: an agent task in the agent
+// task picker, at the top and highlighted; a research task on its
+// component's page, where it is listed.
 func (u *ui) goToShownTabTask() {
 	t := u.shownTab()
 	if t == nil {
 		return
 	}
 	c := u.componentByID(t.CompID)
-	if it, _ := u.findTask(t.CompID, t.Task); c == nil || it == nil {
+	it, kind := u.findTask(t.CompID, t.Task)
+	if c == nil || it == nil {
 		u.updateTabTaskButton()
+		return
+	}
+	if kind == "Agent task" {
+		u.agentTaskPickerAt(c, it.ID)
 		return
 	}
 	u.showInfoPage(c)

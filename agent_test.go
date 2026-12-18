@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
 )
 
 func TestAgentArgv(t *testing.T) {
@@ -296,5 +298,53 @@ func TestAgentTaskItemsIcons(t *testing.T) {
 		if it.label != tasks[i].Text {
 			t.Errorf("label %q, want %q", it.label, tasks[i].Text)
 		}
+	}
+}
+
+// TestAgentPickerAtHighlightsCurrent checks that the agent task picker
+// opened for a terminal's task lists that task first, highlighted in
+// purple, the others keeping their order.
+func TestAgentPickerAtHighlightsCurrent(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	b := &Board{
+		path:       filepath.Join(t.TempDir(), "board.json"),
+		Components: []*Component{{ID: "c1", Name: "one", Path: t.TempDir()}},
+	}
+	b.EnsureContext("c:c1").AgentTasks = []*ContextItem{
+		{ID: "t1", Text: "first"}, {ID: "t2", Text: "second"}, {ID: "t3", Text: "third"},
+	}
+	if got := currentFirst(agentTasks(b.ContextFor("c:c1")), "t3"); got[0].ID != "t3" || got[1].ID != "t1" || got[2].ID != "t2" {
+		t.Fatalf("currentFirst order: %s %s %s", got[0].ID, got[1].ID, got[2].ID)
+	}
+	u := newUI(a, b)
+	u.agentTaskPickerAt(b.Components[0], "t3")
+	defer func() {
+		for modals.closeTop() {
+		}
+	}()
+	var labels []string
+	var current []string
+	walkObjects(t, u.win.Canvas().Overlays().Top(), func(o fyne.CanvasObject) {
+		st, ok := o.(*fyne.Container)
+		if !ok || len(st.Objects) != 2 {
+			return
+		}
+		bg, ok := st.Objects[0].(*canvas.Rectangle)
+		row, ok2 := st.Objects[1].(*fyne.Container)
+		if !ok || !ok2 || len(row.Objects) == 0 {
+			return
+		}
+		lbl, ok := row.Objects[0].(*widget.Label)
+		if !ok || lbl.Text == "" {
+			return
+		}
+		labels = append(labels, lbl.Text)
+		if bg.FillColor == currentRowColor {
+			current = append(current, lbl.Text)
+		}
+	})
+	if len(labels) == 0 || labels[0] != "third" || len(current) != 1 || current[0] != "third" {
+		t.Fatalf("rows %v, highlighted %v; want third first and highlighted", labels, current)
 	}
 }

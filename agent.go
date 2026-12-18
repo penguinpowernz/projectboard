@@ -28,13 +28,22 @@ var clockIcon = fyne.NewStaticResource("clock.svg", []byte(`<svg xmlns="http://w
 // filter empty e edits the selected task, d deletes it after asking
 // "Really?" in place, and Space ticks it done (or open again). Ctrl+E and
 // Ctrl+D do the same while filtering.
-func (u *ui) agentTaskPicker(c *Component) {
+func (u *ui) agentTaskPicker(c *Component) { u.agentTaskPickerAt(c, "") }
+
+// agentTaskPickerAt is agentTaskPicker with the task whose ID is current
+// (if any, e.g. the shown terminal tab's task) moved to the top and
+// highlighted in purple.
+func (u *ui) agentTaskPickerAt(c *Component, current string) {
 	key := "c:" + c.ID
 	sec := ctxSectionByKey('a')
 	var tasks []*ContextItem
 	load := func() []switcherItem {
-		tasks = agentTasks(u.board.ContextFor(key))
-		return u.agentTaskItems(c, tasks)
+		tasks = currentFirst(agentTasks(u.board.ContextFor(key)), current)
+		items := u.agentTaskItems(c, tasks)
+		if len(tasks) > 0 && current != "" && tasks[0].ID == current {
+			items[0].current = true
+		}
+		return items
 	}
 	// task gives the i'th task if it and c are still there.
 	task := func(i int) *ContextItem {
@@ -137,6 +146,18 @@ func agentTasks(ctx *Context) []*ContextItem {
 		return nil
 	}
 	return openFirst(ctx.AgentTasks)
+}
+
+// currentFirst moves the item whose ID is id (if any) to the front of
+// items, keeping the others' order.
+func currentFirst(items []*ContextItem, id string) []*ContextItem {
+	for i, t := range items {
+		if id != "" && t.ID == id {
+			out := append([]*ContextItem{t}, items[:i]...)
+			return append(out, items[i+1:]...)
+		}
+	}
+	return items
 }
 
 // openFirst lists items with text, open ones first, each group in the

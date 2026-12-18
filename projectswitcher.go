@@ -894,7 +894,8 @@ func switcherButtonsHint(s switcher) string {
 
 // switcherButtonBar builds the button bar of a switcher with buttons
 // (switcher.buttons): Enter's action, highlighted, then a button per key
-// with a label, in rows of at most 3, each styled like the graph's action
+// with a label, flowing at their natural size in a compact row (wrapping only when the
+// width runs out), each styled like the graph's action
 // bar (keyButtonParts) with its key in a cell on its left. Pressing button
 // j calls press(j), 0 being Enter's and j+1 key j's. enable turns all the
 // buttons on or off.
@@ -929,5 +930,55 @@ func switcherButtonBar(s switcher, press func(j int)) (bar fyne.CanvasObject, en
 			}
 		}
 	}
-	return container.NewGridWithColumns(min(3, len(cells)), cells...), enable
+	return container.New(&flowLayout{}, cells...), enable
+}
+
+// flowLayout lays objects out left to right at their minimum size,
+// wrapping to a new row when the width runs out. Its minimum width is only
+// the widest object, so it never forces its container wider.
+type flowLayout struct {
+	width float32 // width of the last Layout, used to size MinSize's rows
+}
+
+const flowDefaultWidth = 520
+
+// rows reports the total height of the objects wrapped at width w and, when
+// place is set, positions them.
+func (l *flowLayout) rows(objs []fyne.CanvasObject, w float32, place bool) float32 {
+	var x, y, rowH float32
+	for _, o := range objs {
+		if !o.Visible() {
+			continue
+		}
+		ms := o.MinSize()
+		if x > 0 && x+ms.Width > w {
+			x, y, rowH = 0, y+rowH, 0
+		}
+		if place {
+			o.Move(fyne.NewPos(x, y))
+			o.Resize(ms)
+		}
+		x += ms.Width
+		rowH = max(rowH, ms.Height)
+	}
+	return y + rowH
+}
+
+func (l *flowLayout) Layout(objs []fyne.CanvasObject, size fyne.Size) {
+	l.width = size.Width
+	l.rows(objs, size.Width, true)
+}
+
+func (l *flowLayout) MinSize(objs []fyne.CanvasObject) fyne.Size {
+	var maxW float32
+	for _, o := range objs {
+		if o.Visible() {
+			maxW = max(maxW, o.MinSize().Width)
+		}
+	}
+	w := l.width
+	if w <= 0 {
+		w = flowDefaultWidth
+	}
+	return fyne.NewSize(maxW, l.rows(objs, max(w, maxW), false))
 }

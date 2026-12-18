@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"image/color"
 	"strings"
 
 	"fyne.io/fyne/v2"
@@ -90,11 +92,32 @@ func (u *ui) showGlassActions(c *Component) {
 	}
 	show(u.componentKeyActions(c), false)
 
-	hint := widget.NewLabel("Press a button's letter to use it · Esc to close")
+	terms := u.RunningTerminals()
+	if len(terms) > maxGlassTerminals {
+		terms = terms[:maxGlassTerminals]
+	}
+	hintText := "Press a button's letter to use it · Esc to close"
+	if len(terms) > 0 {
+		hintText = "Press a button's letter to use it · 1-" + string(rune('0'+len(terms))) + " for a terminal · Esc to close"
+	}
+	hint := widget.NewLabel(hintText)
 	hint.Importance = widget.LowImportance
-	d = newGlassModal(u.win, container.NewVBox(u.currentComponentHeader(c), body, hint))
+	items := []fyne.CanvasObject{u.currentComponentHeader(c), body}
+	if len(terms) > 0 {
+		items = append(items, glassTerminalList(terms))
+	}
+	items = append(items, hint)
+	bg := canvas.NewRectangle(glassBackground)
+	bg.CornerRadius = theme.InputRadiusSize()
+	d = newGlassModal(u.win, container.NewStack(bg, container.NewPadded(container.NewVBox(items...))))
 	ctxKey := "c:" + c.ID
 	modals.showWithKeys(d, func(r rune) bool {
+		// Digits pick a terminal, ahead of the buttons' keys.
+		if i := int(r - '1'); r >= '1' && r <= '9' && i < len(terms) {
+			d.Hide()
+			u.goToTerminal(terms[i].Comp.ID, terms[i].Session)
+			return true
+		}
 		if armed != nil && !armed.isKey(keys, r) {
 			armed.disarm() // another key: not confirmed
 			armed = nil
@@ -129,6 +152,37 @@ func (u *ui) showGlassActions(c *Component) {
 	if top := modals.top(); top != nil {
 		top.ctxKey = ctxKey // for Ctrl+R (research.go)
 	}
+}
+
+// maxGlassTerminals is how many terminals the glass modal lists (keys 1-9).
+const maxGlassTerminals = 9
+
+// glassBackground is the translucent black behind the glass modal's content.
+var glassBackground = color.NRGBA{A: 190}
+
+// glassTerminalList lists terminals as "1  name - status", one per row.
+func glassTerminalList(terms []runningTerminal) fyne.CanvasObject {
+	rows := []fyne.CanvasObject{}
+	for i, r := range terms {
+		rows = append(rows, glassTerminalRow(i+1, r))
+	}
+	return container.NewVBox(rows...)
+}
+
+func glassTerminalRow(n int, r runningTerminal) fyne.CanvasObject {
+	it := terminalItem(r, "")
+	name := r.Comp.Name
+	if strings.TrimSpace(name) == "" {
+		name = tildePath(r.Comp.Path)
+	}
+	status := strings.Split(it.label, "  ·  ")
+	st := "idle"
+	if len(status) > 1 {
+		st = status[1]
+	}
+	t := canvas.NewText(fmt.Sprintf("%d  %s — %s", n, name, st), it.color)
+	t.TextSize = theme.TextSize()
+	return t
 }
 
 // glassModal is a dialog.Dialog with no background and no backdrop: its

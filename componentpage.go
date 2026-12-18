@@ -42,6 +42,7 @@ type componentPage struct {
 	title  *widget.Label
 	path   *PathLabel
 	hint   *widget.Label
+	task   *kbButton       // goes to the shown tab's task, if it was started for one
 	focus  *termPageFocus  // holds the keyboard while no terminal has it
 	body   *fyne.Container // holds the shown component's tabs
 	compID string          // component shown, "" when the page is hidden
@@ -64,6 +65,7 @@ type termTab struct {
 	N       int    // tab number, from 1, part of the session name
 	Session string // tmux session name (tmux.go)
 	Title   string
+	Task    string // ID of the agent or research task it was started for, "" if none
 	Term    *terminal.Terminal
 
 	item    *container.TabItem
@@ -79,7 +81,11 @@ func (u *ui) buildComponentPage() *componentPage {
 	cp.path = NewPathLabel("")
 	cp.hint = widget.NewLabel(termPageHint)
 	cp.hint.Importance = widget.LowImportance
-	head := container.NewBorder(nil, nil, back, cp.hint, container.NewGridWithColumns(2, cp.title, cp.path))
+	cp.task = newIconButton("", theme.ListIcon(), u.goToShownTabTask)
+	cp.task.Importance = widget.LowImportance
+	cp.task.Hide()
+	head := container.NewBorder(nil, nil, back, container.NewHBox(cp.task, cp.hint),
+		container.NewGridWithColumns(2, cp.title, cp.path))
 	cp.body = container.NewStack()
 	cp.focus = newTermPageFocus(u)
 	// The focus widget sits behind everything, as on the component page.
@@ -143,7 +149,7 @@ func (u *ui) installTerminalShortcuts() {
 func (u *ui) showComponentPage(c *Component) {
 	set := u.termSet(c)
 	if len(set.list) == 0 {
-		u.addTerminalTab(c, set, 1, "", "", nil)
+		u.addTerminalTab(c, set, 1, tabSpec{})
 		set.tabs.SelectIndex(0)
 	}
 	u.showTermSet(c, set)
@@ -164,6 +170,7 @@ func (u *ui) showTermSet(c *Component, set *termSet) {
 	cp.path.SetPath(tildePath(c.Path))
 	cp.body.Objects = []fyne.CanvasObject{set.tabs}
 	cp.body.Refresh()
+	u.updateTabTaskButton()
 	u.root.Hide()
 	cp.pane.Show()
 	u.focusTerminalPage()
@@ -226,12 +233,20 @@ func (u *ui) termSet(c *Component) *termSet {
 	}
 	set.tabs.OnSelected = func(*container.TabItem) {
 		if u.cpage.compID == id {
+			u.updateTabTaskButton()
 			u.refocusTerminalPage()
 		}
 	}
 	cp.sets[id] = set
+	panes := tmuxPanes()
+	u.setTaskTerms(panes)
+	meta := map[string]tmuxPane{}
+	for _, p := range panes {
+		meta[p.Session] = p
+	}
 	for _, n := range componentTabNumbers(id, tmuxSessions()) {
-		u.addTerminalTab(c, set, n, "", "", nil)
+		p := meta[tabSession(id, n)]
+		u.addTerminalTab(c, set, n, tabSpec{title: p.Title, task: p.Task})
 	}
 	if len(set.list) > 0 {
 		set.tabs.SelectIndex(0)
@@ -269,14 +284,20 @@ func (s *termSet) nextTabNumber(sessions []string) int {
 // is interpreted by a shell) and the tab closes when the program exits.
 // The title, if given, labels the tab.
 func (u *ui) OpenTerminalTab(c *Component, title string, argv ...string) *termTab {
-	return u.openTerminalTabIn(c, "", title, argv...)
+	return u.openTab(c, tabSpec{title: title, argv: argv})
 }
 
 // openTerminalTabIn is OpenTerminalTab starting in dir rather than c's
 // folder; an empty dir, or one that isn't a directory, means c's folder.
 func (u *ui) openTerminalTabIn(c *Component, dir, title string, argv ...string) *termTab {
+	return u.openTab(c, tabSpec{title: title, startDir: dir, argv: argv})
+}
+
+// openTab opens a new tab on c's terminal page as spec says and shows the
+// page on it.
+func (u *ui) openTab(c *Component, spec tabSpec) *termTab {
 	set := u.termSet(c)
-	t := u.addTerminalTab(c, set, set.nextTabNumber(tmuxSessions()), title, dir, argv)
+	t := u.addTerminalTab(c, set, set.nextTabNumber(tmuxSessions()), spec)
 	set.tabs.Select(t.item)
 	u.showTermSet(c, set)
 	return t
@@ -289,17 +310,29 @@ func (u *ui) newTerminalTabHere() {
 	}
 }
 
+// tabSpec is how a terminal tab starts. Only title and task matter when
+// it attaches to a running session.
+type tabSpec struct {
+	title    string   // labels the tab
+	startDir string   // where the session starts, if a directory; else the component's folder
+	argv     []string // what runs in it; the default shell if empty
+	task     string   // ID of the agent or research task it runs, if any
+}
+
 // addTerminalTab makes tab n on c's page, a terminal that attaches to (or
-// creates) the tab's tmux session in c's folder (or in startDir, if that
-// is a directory; it only applies when the session is created). The terminal has to be on
+// creates) the tab's tmux session in c's folder (or in spec.startDir, if
+// that is a directory; it only applies when the session is created). A
+// new session is tagged with the spec's title and task (tmuxTagArgs), and
+// the task is linked to the tab (taskterm.go). The terminal has to be on
 // the canvas before the pty opens; it waits for its first layout before
 // starting tmux.
 //
 // The session lives in the tmux server, not in the board, so closing the
 // board or detaching (prefix d) leaves it running and the next open picks up
 // where it left off, until the machine reboots.
-func (u *ui) addTerminalTab(c *Component, set *termSet, n int, title, startDir string, argv []string) *termTab {
-	t := &termTab{CompID: c.ID, N: n, Session: tabSession(c.ID, n), Title: title, Term: terminal.New()}
+func (u *ui) addTerminalTab(c *Component, set *termSet, n int, spec tabSpec) *termTab {
+	title, argv := spec.title, spec.argv
+	t := &termTab{CompID: c.ID, N: n, Session: tabSession(c.ID, n), Title: title, Task: spec.task, Term: terminal.New()}
 	label := strconv.Itoa(n)
 	if title != "" {
 		label += " " + title
@@ -308,7 +341,7 @@ func (u *ui) addTerminalTab(c *Component, set *termSet, n int, title, startDir s
 	u.addTerminalShortcuts(t.Term)
 
 	dir := ""
-	for _, d := range []string{startDir, c.Path} {
+	for _, d := range []string{spec.startDir, c.Path} {
 		if st, err := os.Stat(d); d != "" && err == nil && st.IsDir() {
 			dir = d
 			t.Term.SetStartDir(dir)
@@ -324,6 +357,10 @@ func (u *ui) addTerminalTab(c *Component, set *termSet, n int, title, startDir s
 		// tmux runs a lone shell-command with the default shell, so the
 		// words are quoted to reach the program exactly as given.
 		args = append(args, shellJoin(argv))
+	}
+	args = append(args, tmuxTagArgs(t.Session, title, spec.task)...)
+	if spec.task != "" {
+		u.linkTaskTerm(spec.task, c.ID, t.Session)
 	}
 	set.list = append(set.list, t)
 	set.tabs.Append(t.item)
@@ -399,6 +436,9 @@ func (u *ui) dropTerminalTab(t *termTab) {
 	}
 	set.list = append(set.list[:i], set.list[i+1:]...)
 	set.tabs.Remove(t.item)
+	// Detaching (prefix d) also ends the terminal but leaves the session
+	// running, so ask tmux which task links are left.
+	u.refreshTaskTerms()
 	if len(set.list) == 0 {
 		delete(cp.sets, t.CompID)
 		if cp.compID == t.CompID {
@@ -410,6 +450,7 @@ func (u *ui) dropTerminalTab(t *termTab) {
 		set.tabs.SelectIndex(len(set.list) - 1)
 	}
 	if cp.compID == t.CompID {
+		u.updateTabTaskButton()
 		u.refocusTerminalPage()
 	}
 }
@@ -422,6 +463,7 @@ func (u *ui) switchTerminalTab(delta int) {
 	}
 	n := len(set.list)
 	set.tabs.SelectIndex(((set.tabs.SelectedIndex()+delta)%n + n) % n)
+	u.updateTabTaskButton()
 	u.refocusTerminalPage()
 }
 

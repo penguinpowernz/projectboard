@@ -70,14 +70,15 @@ func TestNextTabNumber(t *testing.T) {
 }
 
 func TestParseTmuxPanes(t *testing.T) {
-	out := "11\tpb-ab\t/home/me/src\tbash\t123\t1700000000\n" +
-		"01\tpb-ab\t/tmp\tvim\t124\t1700000000\n" + // inactive window
-		"11\tpb-ab_2\t/home/me/src/x\tclaude\t200\t1700000500\n" +
+	out := "11\tpb-ab\t/home/me/src\tbash\t123\t1700000000\t\t\n" +
+		"01\tpb-ab\t/tmp\tvim\t124\t1700000000\t\t\n" + // inactive window
+		"11\tpb-ab_2\t/home/me/src/x\tclaude\t200\t1700000500\tf00d\tclaude\n" +
 		"garbage\n"
 	got := parseTmuxPanes(out)
 	want := []tmuxPane{
 		{Session: "pb-ab", PWD: "/home/me/src", Command: "bash", PID: 123, Activity: 1700000000},
-		{Session: "pb-ab_2", PWD: "/home/me/src/x", Command: "claude", PID: 200, Activity: 1700000500},
+		{Session: "pb-ab_2", PWD: "/home/me/src/x", Command: "claude", PID: 200, Activity: 1700000500,
+			Task: "f00d", Title: "claude"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)

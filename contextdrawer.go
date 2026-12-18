@@ -368,7 +368,7 @@ func (u *ui) ctxItemRow(key string, s *ctxSection, it *ContextItem, changed func
 		}
 		left = chk
 	}
-	return container.NewBorder(nil, nil, left, container.NewHBox(edit, del), lbl)
+	return container.NewBorder(nil, nil, left, u.taskRowButtons(key, it, edit, del), lbl)
 }
 
 // addItem adds text to section s of the shown context, reporting whether

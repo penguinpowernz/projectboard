@@ -70,7 +70,7 @@ func (u *ui) agentTaskPicker(c *Component) {
 		},
 		choose: func(i int) {
 			if it := task(i); it != nil {
-				u.startAgent(c, it.Text)
+				u.startAgent(c, it)
 			}
 		},
 		keys: []switcherKey{
@@ -132,16 +132,20 @@ func openFirst(items []*ContextItem) []*ContextItem {
 	return append(open, done...)
 }
 
-// startAgent runs the configured agent on task in c's folder. The task's
-// text goes to the agent as a single argument (see Board.AgentArgv), never
-// through a shell string of our making: the embedded tab quotes every word
-// for tmux (shellJoin), and the OS terminal command gets them as "$@".
-func (u *ui) startAgent(c *Component, task string) {
-	u.startAgentTitled(c, agentName(u.board), task)
+// startAgent runs the configured agent on the agent task it in c's folder.
+// The task's text goes to the agent as a single argument (see
+// Board.AgentArgv), never through a shell string of our making: the
+// embedded tab quotes every word for tmux (shellJoin), and the OS terminal
+// command gets them as "$@". An embedded tab is linked to the task
+// (taskterm.go), so each can be reached from the other.
+func (u *ui) startAgent(c *Component, it *ContextItem) {
+	u.startAgentTitled(c, agentName(u.board), it.Text, it.ID)
 }
 
-// startAgentTitled is startAgent with title for the terminal tab.
-func (u *ui) startAgentTitled(c *Component, title, task string) {
+// startAgentTitled runs the agent on task (the prompt) in c's folder,
+// with title for the terminal tab, which is linked to the context item
+// with ID taskID (if not "").
+func (u *ui) startAgentTitled(c *Component, title, task, taskID string) {
 	argv := u.board.AgentArgv(task)
 	if argv == nil {
 		showErr(errors.New("the agent task is empty"), u.win)
@@ -152,7 +156,7 @@ func (u *ui) startAgentTitled(c *Component, title, task string) {
 			[]string{"AGENT_TASK=" + strings.TrimSpace(task)}, u.commandErr)
 		return
 	}
-	u.OpenTerminalTab(c, title, argv...)
+	u.openTab(c, tabSpec{title: title, argv: argv, task: taskID})
 }
 
 // agentName is the agent's program name for labels, e.g. "claude".

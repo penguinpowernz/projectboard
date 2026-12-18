@@ -201,6 +201,7 @@ func (u *ui) showInfoPage(c *Component) {
 	p.pane.Show()
 	p.refresh()
 	p.takeKeyboard()
+	u.refreshTaskTerms() // its task rows show which run in a terminal
 }
 
 // hideInfoPage goes back to the board.

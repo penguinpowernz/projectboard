@@ -109,10 +109,15 @@ type tmuxPane struct {
 	// Activity is when the session last had activity (output or input),
 	// in Unix seconds; 0 if tmux didn't say.
 	Activity int64
+	// Task is the ID of the agent or research task the session was
+	// started for (its @pb_task option, see tmuxTagArgs), "" if none.
+	Task string
+	// Title is the tab title it was started with (@pb_title), "" if none.
+	Title string
 }
 
 // The first field is "11" for the active pane of the active window.
-const tmuxPaneFormat = "#{window_active}#{pane_active}\t#{session_name}\t#{pane_current_path}\t#{pane_current_command}\t#{pane_pid}\t#{session_activity}"
+const tmuxPaneFormat = "#{window_active}#{pane_active}\t#{session_name}\t#{pane_current_path}\t#{pane_current_command}\t#{pane_pid}\t#{session_activity}\t#{@pb_task}\t#{@pb_title}"
 
 // tmuxPanes lists the active pane of every session on the tmux server,
 // none if it isn't running.
@@ -129,15 +134,36 @@ func parseTmuxPanes(out string) []tmuxPane {
 	seen := map[string]bool{}
 	for _, l := range strings.Split(out, "\n") {
 		f := strings.Split(l, "\t")
-		if len(f) != 6 || f[0] != "11" || f[1] == "" || seen[f[1]] {
+		if len(f) != 8 || f[0] != "11" || f[1] == "" || seen[f[1]] {
 			continue
 		}
 		seen[f[1]] = true
 		pid, _ := strconv.Atoi(strings.TrimSpace(f[4]))
 		act, _ := strconv.ParseInt(strings.TrimSpace(f[5]), 10, 64)
-		panes = append(panes, tmuxPane{Session: f[1], PWD: f[2], Command: f[3], PID: pid, Activity: act})
+		panes = append(panes, tmuxPane{Session: f[1], PWD: f[2], Command: f[3], PID: pid, Activity: act,
+			Task: f[6], Title: f[7]})
 	}
 	return panes
+}
+
+// tmuxHasSession reports whether the named session is running.
+func tmuxHasSession(session string) bool {
+	return exec.Command("tmux", "has-session", "-t", "="+session).Run() == nil
+}
+
+// tmuxTagArgs are tmux commands to follow new-session with, in the same
+// command sequence, that keep the tab's title and task in the session's
+// user options, so a tab reattached after a restart (or listed on the
+// terminals page) still knows them. The options end with the session.
+// The trailing ":" makes "=name" a session target in set-option.
+func tmuxTagArgs(session, title, task string) []string {
+	var args []string
+	for _, o := range []struct{ name, val string }{{"@pb_title", title}, {"@pb_task", task}} {
+		if o.val != "" {
+			args = append(args, ";", "set-option", "-t", "="+session+":", o.name, o.val)
+		}
+	}
+	return args
 }
 
 // shellJoin quotes argv into one POSIX shell command line. tmux runs a

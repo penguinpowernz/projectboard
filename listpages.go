@@ -284,7 +284,7 @@ func (u *ui) agentPlayButton(c *Component, sec *ctxSection, it *ContextItem) *kb
 		if c == nil || !ctxHasItem(u.board.ContextFor("c:"+compID), sec, it) || strings.TrimSpace(it.Text) == "" {
 			return // removed meanwhile
 		}
-		u.startAgent(c, it.Text)
+		u.startAgent(c, it)
 	})
 	b.Importance = widget.LowImportance
 	return b
@@ -453,6 +453,7 @@ func (u *ui) pollTerminals() {
 	go func() {
 		panes := tmuxPanes()
 		fyne.Do(func() {
+			u.setTaskTerms(panes)
 			if u.view == viewTerminals && u.terms.stop != nil {
 				u.showTerminals(panes)
 			}

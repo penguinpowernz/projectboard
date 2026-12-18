@@ -168,7 +168,13 @@ func (u *ui) goToTerminal(compID, session string) {
 		}
 	}
 	if t == nil {
-		t = u.addTerminalTab(c, set, n, "", "", nil)
+		spec := tabSpec{}
+		for _, p := range tmuxPanes() {
+			if p.Session == session {
+				spec.title, spec.task = p.Title, p.Task
+			}
+		}
+		t = u.addTerminalTab(c, set, n, spec)
 	}
 	set.tabs.Select(t.item)
 	u.showTermSet(c, set)
@@ -186,4 +192,5 @@ func (u *ui) killTerminal(session string) {
 	if err := tmuxKill(session); err != nil {
 		fyne.LogError("killing tmux session "+session, err)
 	}
+	u.unlinkTaskTerm(session)
 }

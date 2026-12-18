@@ -85,7 +85,7 @@ func (u *ui) researchTaskPicker(c *Component) {
 			if u.componentByID(c.ID) != c {
 				return // removed meanwhile
 			}
-			u.researchDialog(c, tasks[i].Text)
+			u.researchDialog(c, tasks[i])
 		},
 	})
 }
@@ -142,7 +142,8 @@ func researchPrompt(c *Component, project, task string, out researchOutputs) str
 // first), then starts the agent on the task in a new terminal tab (or an
 // OS terminal, as for agent tasks). Enter runs it, Escape cancels; Run is
 // disabled while neither box is ticked.
-func (u *ui) researchDialog(c *Component, task string) {
+func (u *ui) researchDialog(c *Component, it *ContextItem) {
+	task := it.Text
 	out := researchOutputs{markdown: true, slides: true}
 	var (
 		d    *dialog.CustomDialog
@@ -162,7 +163,7 @@ func (u *ui) researchDialog(c *Component, task string) {
 		if p := u.board.Project(c.ProjectID); p != nil {
 			project = p.Name
 		}
-		u.startAgentTitled(c, "research", researchPrompt(c, project, task, out))
+		u.startAgentTitled(c, "research", researchPrompt(c, project, task, out), it.ID)
 	}
 	update := func() {
 		if out.markdown || out.slides {

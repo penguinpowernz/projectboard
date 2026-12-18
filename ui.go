@@ -81,6 +81,9 @@ type ui struct {
 	info  *infoPage         // full-window component page (componentinfo.go)
 	toast *toaster          // short self-dismissing messages (toast.go)
 
+	taskTerms     map[string]taskTerm // terminal each agent/research task runs in, by task ID (taskterm.go)
+	taskTermsBusy bool                // tmux is being asked for them
+
 	shown   bool // window is on screen rather than hidden in the tray (tray.go)
 	focused bool // app has keyboard focus
 }
@@ -571,6 +574,7 @@ func (u *ui) setView(v string) {
 	}
 	u.view = v
 	u.app.Preferences().SetString("view", v)
+	u.refreshTaskTerms() // item pages show which tasks run in a terminal
 	panes := []struct {
 		view string
 		pane fyne.CanvasObject

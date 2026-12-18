@@ -155,3 +155,91 @@ func TestAgentKeyOnInfoPage(t *testing.T) {
 	}
 	t.Fatal("no agent task section on the page")
 }
+
+// TestAgentPickerManagesTasks checks that the agent task picker adds a task
+// typed into its filter when nothing matches (staying open, the new task
+// selected), ticks the selected task with Space, edits it with e, and
+// deletes it with d only after "Really?" is confirmed.
+func TestAgentPickerManagesTasks(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	b := &Board{
+		path:       filepath.Join(t.TempDir(), "board.json"),
+		Components: []*Component{{ID: "c1", Name: "one", Path: t.TempDir()}},
+	}
+	b.EnsureContext("c:c1").AgentTasks = []*ContextItem{{ID: "t1", Text: "first"}}
+	u := newUI(a, b)
+	u.agentTaskPicker(b.Components[0])
+	defer func() {
+		for modals.closeTop() {
+		}
+	}()
+	e, ok := u.win.Canvas().Focused().(*switcherEntry)
+	if !ok {
+		t.Fatalf("focus on %T, want the picker's filter", u.win.Canvas().Focused())
+	}
+	tasks := func() []*ContextItem {
+		if c := b.ContextFor("c:c1"); c != nil {
+			return c.AgentTasks
+		}
+		return nil // pruned once empty
+	}
+
+	// Create: nothing matches, Enter adds it and keeps the picker open.
+	e.SetText("zzz new")
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
+	if n := len(tasks()); n != 2 || tasks()[1].Text != "zzz new" {
+		t.Fatalf("tasks after create: %d", n)
+	}
+	if modals.top() == nil || e.Text != "" {
+		t.Fatalf("picker closed or filter %q kept after create", e.Text)
+	}
+	if u.win.Canvas().Focused() != fyne.Focusable(e) {
+		t.Fatal("filter lost focus after create")
+	}
+
+	// Space ticks the selected (new) task.
+	e.TypedRune(' ')
+	if !tasks()[1].Done || tasks()[0].Done || e.Text != "" {
+		t.Fatalf("Space: done = %v/%v, text %q", tasks()[0].Done, tasks()[1].Done, e.Text)
+	}
+
+	// e edits the selected task (the first row: "first", open ones first).
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyUp})
+	e.TypedRune('e')
+	ed, ok := u.win.Canvas().Focused().(*escEntry)
+	if !ok {
+		t.Fatalf("e focused %T, want the edit box", u.win.Canvas().Focused())
+	}
+	ed.SetText("renamed")
+	ed.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
+	if tasks()[0].Text != "renamed" {
+		t.Fatalf("edit: %q", tasks()[0].Text)
+	}
+	if modals.top() == nil {
+		t.Fatal("picker closed by the edit")
+	}
+
+	// d asks first: Escape cancels (without closing), d d deletes.
+	e.TypedRune('d')
+	if len(tasks()) != 2 {
+		t.Fatal("d deleted without asking")
+	}
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyEscape})
+	if len(tasks()) != 2 || modals.top() == nil {
+		t.Fatal("Escape on Really? deleted or closed the picker")
+	}
+	e.TypedRune('d')
+	e.TypedRune('x') // another key cancels
+	e.SetText("")
+	e.TypedRune('d')
+	e.TypedRune('d')
+	if n := len(tasks()); n != 1 || tasks()[0].Text != "zzz new" {
+		t.Fatalf("after d d: %d tasks", n)
+	}
+	e.TypedRune('d')
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn}) // Enter confirms too
+	if n := len(tasks()); n != 0 || modals.top() == nil {
+		t.Fatalf("after d Enter: %d tasks, open %v", n, modals.top() != nil)
+	}
+}

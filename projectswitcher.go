@@ -94,6 +94,10 @@ type switcher struct {
 	// for the row and hint, e.g. "project".
 	create     func(name string)
 	createWhat string
+	// createKeepsOpen keeps the modal open after create, with the filter
+	// cleared, the items reloaded and the new item (by its match text)
+	// selected.
+	createKeepsOpen bool
 
 	// keys are extra actions on the selected item, e.g. x to kill a
 	// terminal. reload, if set, gives the items afresh after an action
@@ -110,22 +114,36 @@ type switcherKey struct {
 	name  fyne.KeyName // with Ctrl (Cmd on macOS)
 	close bool         // close the modal before fn; otherwise reload after it
 	fn    func(i int)  // i indexes the items
+	// dialog: fn opens a dialog of its own, so the switcher neither takes
+	// the focus back nor reloads after it; fn's dialog calls the refresh
+	// func showSwitcher returns once it changes something.
+	dialog bool
+	// confirm, if set (a verb, e.g. "delete"), asks "Really?" in place
+	// first: the selected row and the hint say so, and only the same key
+	// again or Enter runs fn. Escape, Backspace, any other key or moving
+	// the selection cancels.
+	confirm string
 }
 
 // showSwitcher opens a modal list with a fuzzy filter. Typing filters,
 // Up/Down move the selection, Enter chooses the selected item, Tab (if the
 // switcher has an onTab) runs onTab, the switcher's keys act on the
-// selected item and Escape closes it.
-func (u *ui) showSwitcher(s switcher) {
+// selected item and Escape closes it. The returned refresh reloads the
+// items (s.reload) and takes the focus back, for a key's own dialog to call
+// once it has changed something; it does nothing once the modal is closed.
+func (u *ui) showSwitcher(s switcher) (refresh func()) {
 	texts := make([]string, len(s.items))
 	for i, it := range s.items {
 		texts[i] = it.match
 	}
 	var (
-		d       dialog.Dialog
-		matches = fuzzyFilter(texts, "")
-		sel     = -1
-		newName string // non-empty: the last row offers to create this
+		d         dialog.Dialog
+		matches   = fuzzyFilter(texts, "")
+		sel       = -1
+		newName   string // non-empty: the last row offers to create this
+		armed     = -1   // index into s.keys of the action waiting for "Really?"
+		closed    bool
+		selectRow func(i int)
 	)
 	rows := func() int {
 		if newName != "" {
@@ -154,6 +172,9 @@ func (u *ui) showSwitcher(s switcher) {
 			} else {
 				it = switcherItem{label: "＋ Create " + s.createWhat + " “" + newName + "”", color: color.Transparent}
 			}
+			if armed >= 0 && id == sel {
+				it.label = armText + " " + s.keys[armed].confirm + " “" + it.label + "”"
+			}
 			row := o.(*fyne.Container)
 			row.Objects[0].(*widget.Label).SetText(it.label)
 			sw := row.Objects[1].(*fyne.Container).Objects[0].(*canvas.Rectangle)
@@ -166,11 +187,61 @@ func (u *ui) showSwitcher(s switcher) {
 	entry.ExtendBaseWidget(entry)
 	entry.SetPlaceHolder(s.placeholder)
 
+	hint := widget.NewLabel(s.hint)
+	hint.Importance = widget.LowImportance
+	if len(s.items) == 0 {
+		hint.SetText(s.empty)
+	}
+	setHint := func() {
+		hint.Importance = widget.LowImportance
+		switch {
+		case newName != "" && len(matches) == 0:
+			hint.SetText("No " + s.createWhat + " called “" + newName + "” · Enter to create it · Esc to close")
+		case newName != "":
+			hint.SetText(s.hint + " · last row creates “" + newName + "”")
+		case len(s.items) == 0:
+			hint.SetText(s.empty)
+		default:
+			hint.SetText(s.hint)
+		}
+	}
+	disarm := func() {
+		if armed < 0 {
+			return
+		}
+		armed = -1
+		setHint()
+		list.Refresh()
+	}
+	reloadItems := func() {
+		if s.reload == nil {
+			return
+		}
+		s.items = s.reload()
+		texts = make([]string, len(s.items))
+		for j, it := range s.items {
+			texts[j] = it.match
+		}
+	}
+
 	choose := func() {
 		if sel >= len(matches) && sel < rows() {
 			name := newName
-			d.Hide()
+			if !s.createKeepsOpen {
+				d.Hide()
+				s.create(name)
+				return
+			}
 			s.create(name)
+			reloadItems()
+			entry.SetText("") // re-filters and selects the first row
+			for row, i := range matches {
+				if strings.EqualFold(oneLine(texts[i]), oneLine(name)) {
+					selectRow(row)
+					break
+				}
+			}
+			u.win.Canvas().Focus(entry)
 			return
 		}
 		if sel < 0 || sel >= len(matches) {
@@ -180,26 +251,26 @@ func (u *ui) showSwitcher(s switcher) {
 		d.Hide()
 		s.choose(i)
 	}
-	selectRow := func(i int) {
+	selectRow = func(i int) {
 		if rows() == 0 {
 			sel = -1
 			list.UnselectAll()
 			return
 		}
-		sel = max(0, min(rows()-1, i))
+		if i = max(0, min(rows()-1, i)); i != sel {
+			disarm()
+		}
+		sel = i
 		list.Select(sel)
 		list.ScrollTo(sel)
 	}
 	list.OnSelected = func(id widget.ListItemID) {
+		if id != sel {
+			disarm()
+		}
 		sel = id
 		u.win.Canvas().Focus(entry)
 	}
-	hint := widget.NewLabel(s.hint)
-	hint.Importance = widget.LowImportance
-	if len(s.items) == 0 {
-		hint.SetText(s.empty)
-	}
-
 	entry.OnChanged = func(q string) {
 		matches = fuzzyFilter(texts, q)
 		newName = ""
@@ -212,66 +283,113 @@ func (u *ui) showSwitcher(s switcher) {
 				}
 			}
 		}
-		switch {
-		case newName != "" && len(matches) == 0:
-			hint.SetText("No " + s.createWhat + " called “" + newName + "” · Enter to create it · Esc to close")
-		case newName != "":
-			hint.SetText(s.hint + " · last row creates “" + newName + "”")
-		case len(s.items) == 0:
-			hint.SetText(s.empty)
-		default:
-			hint.SetText(s.hint)
-		}
+		armed = -1
+		setHint()
 		list.UnselectAll()
 		list.Refresh()
 		list.ScrollToTop()
 		selectRow(0)
 	}
 	entry.onMove = func(delta int) { selectRow(sel + delta) }
-	act := func(k switcherKey) {
-		if sel < 0 || sel >= len(matches) {
+	refresh = func() {
+		if closed {
 			return
 		}
-		i := matches[sel]
-		if k.close {
-			d.Hide()
-			k.fn(i)
-			return
-		}
-		k.fn(i)
-		u.win.Canvas().Focus(entry) // fn may have moved focus (e.g. to a terminal)
-		if s.reload == nil {
-			return
-		}
-		s.items = s.reload()
-		texts = make([]string, len(s.items))
-		for j, it := range s.items {
-			texts[j] = it.match
-		}
+		reloadItems()
 		keep := sel
 		entry.OnChanged(entry.Text) // re-filters and selects the first row
 		selectRow(keep)
+		u.win.Canvas().Focus(entry)
+	}
+	run := func(k switcherKey) {
+		armed = -1
+		if sel < 0 || sel >= len(matches) {
+			setHint()
+			return
+		}
+		i := matches[sel]
+		switch {
+		case k.close:
+			d.Hide()
+			k.fn(i)
+		case k.dialog:
+			setHint()
+			list.Refresh()
+			k.fn(i)
+		default:
+			k.fn(i)
+			u.win.Canvas().Focus(entry) // fn may have moved focus (e.g. to a terminal)
+			if s.reload != nil {
+				refresh()
+			} else {
+				setHint()
+				list.Refresh()
+			}
+		}
+	}
+	act := func(j int) {
+		k := s.keys[j]
+		if k.confirm == "" || armed == j {
+			run(k)
+			return
+		}
+		if sel < 0 || sel >= len(matches) {
+			return
+		}
+		armed = j
+		again := "Ctrl+" + string(k.name)
+		if entry.Text == "" && k.r != 0 {
+			again = keyLabel(k.r)
+		}
+		hint.Importance = widget.DangerImportance
+		hint.SetText(armText + " " + again + " or Enter to " + k.confirm + " it · Esc to cancel")
+		list.Refresh()
 	}
 	entry.onRune = func(r rune) bool {
+		if armed >= 0 && s.keys[armed].r == r {
+			act(armed)
+			return true
+		}
+		disarm() // another key: not confirmed
 		if entry.Text != "" {
 			return false
 		}
-		for _, k := range s.keys {
+		for j, k := range s.keys {
 			if k.r != 0 && k.r == r {
-				act(k)
+				act(j)
 				return true
 			}
 		}
 		return false
 	}
 	entry.onShortcut = func(name fyne.KeyName) bool {
-		for _, k := range s.keys {
+		if armed >= 0 && s.keys[armed].name == name {
+			act(armed)
+			return true
+		}
+		disarm()
+		for j, k := range s.keys {
 			if k.name != "" && k.name == name {
-				act(k)
+				act(j)
 				return true
 			}
 		}
 		return false
+	}
+	entry.onKey = func(k *fyne.KeyEvent) bool {
+		if armed < 0 {
+			return false
+		}
+		confirm, cancel := armKey(k.Name)
+		switch {
+		case confirm:
+			act(armed)
+		case cancel: // Escape only disarms; it doesn't close the switcher
+			disarm()
+		default:
+			return false // moving the selection disarms (selectRow)
+		}
+		return true
 	}
 	entry.onEnter = choose
 	entry.onEscape = func() { d.Hide() }
@@ -288,12 +406,16 @@ func (u *ui) showSwitcher(s switcher) {
 		container.NewStack(sizer, list))
 
 	d = newCustomDialog(s.title, "Cancel", content, u.win)
-	if s.closed != nil {
-		d.SetOnClosed(s.closed)
-	}
+	d.SetOnClosed(func() {
+		closed = true
+		if s.closed != nil {
+			s.closed()
+		}
+	})
 	modals.show(d)
 	selectRow(s.start)
 	u.win.Canvas().Focus(entry)
+	return refresh
 }
 
 // projectSwitcher (Ctrl+K) fuzzy-selects a project: Enter opens the
@@ -476,6 +598,7 @@ type switcherEntry struct {
 
 	onRune     func(r rune) bool         // optional; true if it used r
 	onShortcut func(k fyne.KeyName) bool // optional; Ctrl+k, true if used
+	onKey      func(*fyne.KeyEvent) bool // optional; first look at every key, true if used
 }
 
 func (e *switcherEntry) TypedRune(r rune) {
@@ -512,6 +635,9 @@ func (e *switcherEntry) TypedShortcut(s fyne.Shortcut) {
 func (e *switcherEntry) AcceptsTab() bool { return e.onTab != nil }
 
 func (e *switcherEntry) TypedKey(k *fyne.KeyEvent) {
+	if e.onKey != nil && e.onKey(k) {
+		return
+	}
 	switch k.Name {
 	case fyne.KeyDown:
 		e.onMove(1)

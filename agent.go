@@ -4,6 +4,8 @@ import (
 	"errors"
 	"image/color"
 	"strings"
+
+	"fyne.io/fyne/v2"
 )
 
 // agentTaskPicker (Shift+A in a component's actions) fuzzy-selects one of
@@ -13,34 +15,96 @@ import (
 // component's terminal page (a tmux session of its own), or in an OS
 // terminal if the settings say so. Open tasks come first; done ones are
 // listed after them, ticked, so they can be run again.
+//
+// The tasks can be managed from here too: typing text no task has and
+// Enter adds it (and selects it, the picker staying open), and with the
+// filter empty e edits the selected task, d deletes it after asking
+// "Really?" in place, and Space ticks it done (or open again). Ctrl+E and
+// Ctrl+D do the same while filtering.
 func (u *ui) agentTaskPicker(c *Component) {
-	tasks := agentTasks(u.board.ContextFor("c:" + c.ID))
-	items := make([]switcherItem, len(tasks))
-	for i, t := range tasks {
-		line := oneLine(t.Text)
-		label := line
-		if t.Done {
-			label = "✓ " + line
+	key := "c:" + c.ID
+	sec := ctxSectionByKey('a')
+	var tasks []*ContextItem
+	load := func() []switcherItem {
+		tasks = agentTasks(u.board.ContextFor(key))
+		items := make([]switcherItem, len(tasks))
+		for i, t := range tasks {
+			line := oneLine(t.Text)
+			label := line
+			if t.Done {
+				label = "✓ " + line
+			}
+			items[i] = switcherItem{label: label, match: line, color: color.Transparent}
 		}
-		items[i] = switcherItem{label: label, match: line, color: color.Transparent}
+		return items
+	}
+	// task gives the i'th task if it and c are still there.
+	task := func(i int) *ContextItem {
+		if u.componentByID(c.ID) != c || i < 0 || i >= len(tasks) ||
+			!ctxHasItem(u.board.ContextFor(key), sec, tasks[i]) {
+			return nil
+		}
+		return tasks[i]
 	}
 	where := "a new terminal tab"
 	if u.board.Settings.AgentInOSTerminal {
 		where = "an OS terminal"
 	}
-	u.showSwitcher(switcher{
-		title:       "Start agent – " + componentTitle(c),
-		placeholder: "type to filter agent tasks…",
-		empty:       "No agent tasks for this component yet. Add some in the context drawer (A). Esc to close.",
-		hint:        "↑/↓ to select · Enter to start " + agentName(u.board) + " in " + where + " · Esc to close",
-		items:       items,
-		choose: func(i int) {
+	var refresh func()
+	refresh = u.showSwitcher(switcher{
+		title:           "Start agent – " + componentTitle(c),
+		placeholder:     "type to filter agent tasks, or a new one…",
+		empty:           "No agent tasks for this component yet. Type one and Enter to add it · Esc to close",
+		hint:            "↑/↓ select · Enter start " + agentName(u.board) + " in " + where + " · e edit · d delete · Space done · Esc close",
+		items:           load(),
+		reload:          load,
+		createWhat:      "agent task",
+		createKeepsOpen: true,
+		create: func(text string) {
 			if u.componentByID(c.ID) != c {
-				return // removed meanwhile
+				return
 			}
-			u.startAgent(c, tasks[i].Text)
+			items := sec.items(u.board.EnsureContext(key))
+			*items = append(*items, &ContextItem{ID: newID(), Text: text})
+			u.itemsChanged()
+		},
+		choose: func(i int) {
+			if it := task(i); it != nil {
+				u.startAgent(c, it.Text)
+			}
+		},
+		keys: []switcherKey{
+			{r: 'e', name: fyne.KeyE, dialog: true, fn: func(i int) {
+				if it := task(i); it != nil {
+					u.editCtxItem(key, sec, it, func() {
+						u.itemsChanged()
+						refresh()
+					})
+				}
+			}},
+			{r: 'd', name: fyne.KeyD, confirm: "delete", fn: func(i int) {
+				if it := task(i); it != nil {
+					u.removeCtxItem(key, sec, it, u.itemsChanged)
+				}
+			}},
+			{r: ' ', fn: func(i int) {
+				if it := task(i); it != nil {
+					it.Done = !it.Done
+					u.itemsChanged()
+				}
+			}},
 		},
 	})
+}
+
+// ctxSectionByKey is the context section with hotkey r (see ctxSections).
+func ctxSectionByKey(r rune) *ctxSection {
+	for _, s := range ctxSections() {
+		if s.key == r {
+			return s
+		}
+	}
+	return nil
 }
 
 // agentTasks lists ctx's agent tasks with text, open ones first, each group

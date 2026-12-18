@@ -95,7 +95,7 @@ func (u *ui) buildComponentPage() *componentPage {
 }
 
 // termPageHint is shown in the terminal page's header.
-const termPageHint = "Tab: focus terminal · b: back · Ctrl+Shift+B: leave terminal"
+const termPageHint = "Tab: focus terminal · a: agent tasks · b: back · Ctrl+Shift+B: leave terminal"
 
 // terminalUnfocusShortcut (Ctrl+Shift+B), typed in a terminal, gives the
 // keyboard back to the terminal page. Like the other Ctrl+Shift keys it
@@ -503,13 +503,18 @@ func (u *ui) refocusTerminalPage() {
 }
 
 // typedRune handles a rune typed on the terminal page while no terminal
-// has the keyboard: b goes back.
+// has the keyboard: b goes back, a opens the component's agent task picker.
 func (cp *componentPage) typedRune(u *ui, r rune) {
 	if cp.compID == "" || modals.top() != nil {
 		return
 	}
-	if r == 'b' {
+	switch r {
+	case 'b':
 		u.hideComponentPage()
+	case 'a':
+		if c := u.componentByID(cp.compID); c != nil {
+			u.agentTaskPicker(c)
+		}
 	}
 }
 

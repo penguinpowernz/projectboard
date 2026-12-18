@@ -112,6 +112,25 @@ func TestTerminalPageBack(t *testing.T) {
 	}
 }
 
+// TestTerminalPageAgentTasks checks that a on the terminal page, before a
+// terminal has the keyboard, opens the component's agent task picker, and
+// that a typed into a focused terminal is the terminal's.
+func TestTerminalPageAgentTasks(t *testing.T) {
+	u, c, set := termPageTestUI(t)
+	u.showTermSet(c, set)
+	u.cpage.focus.TypedRune('a')
+	if modals.top() == nil {
+		t.Fatal("a didn't open the agent task picker")
+	}
+	modals.closeTop()
+
+	u.focusTerminalTab()
+	set.list[0].Term.TypedRune('a')
+	if modals.top() != nil {
+		t.Fatal("a in a focused terminal opened a dialog")
+	}
+}
+
 // TestTerminalPageViewSwitch checks that choosing a view (Ctrl+Shift+P)
 // from the terminal page leaves it for that view.
 func TestTerminalPageViewSwitch(t *testing.T) {

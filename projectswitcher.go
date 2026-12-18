@@ -77,6 +77,7 @@ type switcherItem struct {
 	icon    fyne.Resource // optional icon before the label
 	iconTap func()        // optional; makes the icon a button that closes the modal and calls it
 	dim     bool          // shows the label dimmed, e.g. for a done task
+	full    string        // optional; shown in place of label, untruncated and word-wrapped, while the row is selected
 }
 
 // switcher describes a fuzzy-select modal.
@@ -156,22 +157,24 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 		return len(matches)
 	}
 
-	list := widget.NewList(
+	var list *widget.List
+	newRow := func() fyne.CanvasObject {
+		sw := canvas.NewRectangle(color.Transparent)
+		sw.CornerRadius = 4
+		sw.SetMinSize(fyne.NewSize(14, 14))
+		lbl := widget.NewLabel("")
+		lbl.Truncation = fyne.TextTruncateEllipsis
+		icon := widget.NewIcon(nil)
+		icon.Hide()
+		btn := widget.NewButtonWithIcon("", nil, nil)
+		btn.Importance = widget.LowImportance
+		btn.Hide()
+		left := container.NewHBox(container.NewCenter(sw), icon, btn)
+		return container.NewBorder(nil, nil, left, nil, lbl)
+	}
+	list = widget.NewList(
 		func() int { return rows() },
-		func() fyne.CanvasObject {
-			sw := canvas.NewRectangle(color.Transparent)
-			sw.CornerRadius = 4
-			sw.SetMinSize(fyne.NewSize(14, 14))
-			lbl := widget.NewLabel("")
-			lbl.Truncation = fyne.TextTruncateEllipsis
-			icon := widget.NewIcon(nil)
-			icon.Hide()
-			btn := widget.NewButtonWithIcon("", nil, nil)
-			btn.Importance = widget.LowImportance
-			btn.Hide()
-			left := container.NewHBox(container.NewCenter(sw), icon, btn)
-			return container.NewBorder(nil, nil, left, nil, lbl)
-		},
+		newRow,
 		func(id widget.ListItemID, o fyne.CanvasObject) {
 			if id < 0 || id >= rows() {
 				return
@@ -182,6 +185,10 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 			} else {
 				it = switcherItem{label: "＋ Create " + s.createWhat + " “" + newName + "”", color: color.Transparent}
 			}
+			wrap := id == sel && it.full != ""
+			if wrap {
+				it.label = it.full
+			}
 			if armed >= 0 && id == sel {
 				it.label = armText + " " + s.keys[armed].confirm + " “" + it.label + "”"
 			}
@@ -190,6 +197,10 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 			lbl.Importance = widget.MediumImportance
 			if it.dim {
 				lbl.Importance = widget.LowImportance
+			}
+			lbl.Truncation, lbl.Wrapping = fyne.TextTruncateEllipsis, fyne.TextWrapOff
+			if wrap {
+				lbl.Truncation, lbl.Wrapping = fyne.TextTruncateOff, fyne.TextWrapWord
 			}
 			lbl.SetText(it.label)
 			lbl.Refresh()
@@ -245,6 +256,29 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 			hint.SetText(s.hint)
 		}
 	}
+	// The selected row, if its item has full text, is made tall enough
+	// for that text wrapped; tall is the row given a height, reset to the
+	// template's once another row is selected.
+	baseH := newRow().MinSize().Height
+	tall := -1
+	fit := func() {
+		if tall >= 0 && tall != sel {
+			list.SetItemHeight(tall, baseH)
+			tall = -1
+		}
+		if sel < 0 || sel >= len(matches) || s.items[matches[sel]].full == "" {
+			return
+		}
+		w := list.Size().Width
+		if w <= 0 { // not laid out yet: the modal's opening width
+			w = max(480, hintW)
+		}
+		row := newRow()
+		list.UpdateItem(sel, row)
+		row.Resize(fyne.NewSize(w, baseH))
+		list.SetItemHeight(sel, max(baseH, row.MinSize().Height))
+		tall = sel
+	}
 	disarm := func() {
 		if armed < 0 {
 			return
@@ -252,6 +286,7 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 		armed = -1
 		setHint()
 		list.Refresh()
+		fit()
 	}
 	reloadItems := func() {
 		if s.reload == nil {
@@ -301,6 +336,7 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 			disarm()
 		}
 		sel = i
+		fit()
 		list.Select(sel)
 		list.ScrollTo(sel)
 	}
@@ -309,6 +345,8 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 			disarm()
 		}
 		sel = id
+		fit()
+		list.RefreshItem(id)
 		u.win.Canvas().Focus(entry)
 	}
 	entry.OnChanged = func(q string) {
@@ -384,6 +422,7 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 		hint.Importance = widget.DangerImportance
 		hint.SetText(armText + " " + again + " or Enter to " + k.confirm + " it · Esc to cancel")
 		list.Refresh()
+		fit()
 	}
 	entry.onRune = func(r rune) bool {
 		if armed >= 0 && s.keys[armed].r == r {

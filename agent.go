@@ -98,12 +98,13 @@ func (u *ui) agentTaskPicker(c *Component) {
 // agentTaskItems are the agent task picker's rows for c's tasks, each
 // with an icon: a green terminal (a button going to it) while the task
 // runs in one of c's terminal tabs, else a tick if it is done, or a clock
-// while it waits. Done tasks are dimmed.
+// while it waits. Done tasks are dimmed. The selected row shows the
+// task's whole text, wrapped.
 func (u *ui) agentTaskItems(c *Component, tasks []*ContextItem) []switcherItem {
 	items := make([]switcherItem, len(tasks))
 	for i, t := range tasks {
 		line := oneLine(t.Text)
-		it := switcherItem{label: line, match: line, color: color.Transparent, dim: t.Done}
+		it := switcherItem{label: line, match: line, color: color.Transparent, dim: t.Done, full: strings.TrimSpace(t.Text)}
 		switch l, running := u.taskTerms[t.ID]; {
 		case running && l.compID == c.ID:
 			id := t.ID

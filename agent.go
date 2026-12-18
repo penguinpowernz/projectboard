@@ -32,7 +32,7 @@ func (u *ui) agentTaskPicker(c *Component) { u.agentTaskPickerAt(c, "") }
 
 // agentTaskPickerAt is agentTaskPicker with the task whose ID is current
 // (if any, e.g. the shown terminal tab's task) moved to the top and
-// highlighted in purple.
+// highlighted in blue.
 func (u *ui) agentTaskPickerAt(c *Component, current string) {
 	key := "c:" + c.ID
 	sec := ctxSectionByKey('a')

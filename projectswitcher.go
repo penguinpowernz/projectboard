@@ -78,11 +78,11 @@ type switcherItem struct {
 	iconTap func()        // optional; makes the icon a button that closes the modal and calls it
 	dim     bool          // shows the label dimmed, e.g. for a done task
 	full    string        // optional; shown in place of label, untruncated and word-wrapped, while the row is selected
-	current bool          // highlights the row in purple, e.g. the shown terminal's task
+	current bool          // highlights the row in blue, e.g. the shown terminal's task
 }
 
 // currentRowColor is the background of a switcher row marked current.
-var currentRowColor = color.NRGBA{R: 0xba, G: 0x68, B: 0xc8, A: 0x70}
+var currentRowColor = color.NRGBA{R: 0x26, G: 0x8b, B: 0xd2, A: 0x50}
 
 // switcher describes a fuzzy-select modal.
 type switcher struct {

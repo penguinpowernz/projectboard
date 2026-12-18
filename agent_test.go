@@ -303,7 +303,7 @@ func TestAgentTaskItemsIcons(t *testing.T) {
 
 // TestAgentPickerAtHighlightsCurrent checks that the agent task picker
 // opened for a terminal's task lists that task first, highlighted in
-// purple, the others keeping their order.
+// blue, the others keeping their order.
 func TestAgentPickerAtHighlightsCurrent(t *testing.T) {
 	a := test.NewApp()
 	defer a.Quit()

@@ -73,6 +73,10 @@ type switcherItem struct {
 	label string      // what the row shows
 	match string      // what the filter matches against
 	color color.Color // swatch beside the label
+
+	icon    fyne.Resource // optional icon before the label
+	iconTap func()        // optional; makes the icon a button that closes the modal and calls it
+	dim     bool          // shows the label dimmed, e.g. for a done task
 }
 
 // switcher describes a fuzzy-select modal.
@@ -160,7 +164,13 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 			sw.SetMinSize(fyne.NewSize(14, 14))
 			lbl := widget.NewLabel("")
 			lbl.Truncation = fyne.TextTruncateEllipsis
-			return container.NewBorder(nil, nil, container.NewCenter(sw), nil, lbl)
+			icon := widget.NewIcon(nil)
+			icon.Hide()
+			btn := widget.NewButtonWithIcon("", nil, nil)
+			btn.Importance = widget.LowImportance
+			btn.Hide()
+			left := container.NewHBox(container.NewCenter(sw), icon, btn)
+			return container.NewBorder(nil, nil, left, nil, lbl)
 		},
 		func(id widget.ListItemID, o fyne.CanvasObject) {
 			if id < 0 || id >= rows() {
@@ -176,10 +186,33 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 				it.label = armText + " " + s.keys[armed].confirm + " “" + it.label + "”"
 			}
 			row := o.(*fyne.Container)
-			row.Objects[0].(*widget.Label).SetText(it.label)
-			sw := row.Objects[1].(*fyne.Container).Objects[0].(*canvas.Rectangle)
+			lbl := row.Objects[0].(*widget.Label)
+			lbl.Importance = widget.MediumImportance
+			if it.dim {
+				lbl.Importance = widget.LowImportance
+			}
+			lbl.SetText(it.label)
+			lbl.Refresh()
+			left := row.Objects[1].(*fyne.Container)
+			sw := left.Objects[0].(*fyne.Container).Objects[0].(*canvas.Rectangle)
 			sw.FillColor = it.color
 			sw.Refresh()
+			icon, btn := left.Objects[1].(*widget.Icon), left.Objects[2].(*widget.Button)
+			icon.Hide()
+			btn.Hide()
+			switch {
+			case it.icon != nil && it.iconTap != nil:
+				tap := it.iconTap
+				btn.SetIcon(it.icon)
+				btn.OnTapped = func() {
+					d.Hide()
+					tap()
+				}
+				btn.Show()
+			case it.icon != nil:
+				icon.SetResource(it.icon)
+				icon.Show()
+			}
 		},
 	)
 

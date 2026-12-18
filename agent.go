@@ -6,7 +6,11 @@ import (
 	"strings"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/theme"
 )
+
+// clockIcon marks an agent task waiting to be run (Material's "schedule").
+var clockIcon = fyne.NewStaticResource("clock.svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#000000" d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/></svg>`))
 
 // agentTaskPicker (Shift+A in a component's actions) fuzzy-selects one of
 // the component's agent tasks (kept by the context drawer) and starts the
@@ -14,7 +18,10 @@ import (
 // folder with the task's text as its last argument, in a new tab of the
 // component's terminal page (a tmux session of its own), or in an OS
 // terminal if the settings say so. Open tasks come first; done ones are
-// listed after them, ticked, so they can be run again.
+// listed after them, dimmed, so they can be run again. Each row starts
+// with an icon: a green terminal while the task runs in an embedded
+// terminal (a click on it goes there), else a tick when done or a clock
+// while it waits.
 //
 // The tasks can be managed from here too: typing text no task has and
 // Enter adds it (and selects it, the picker staying open), and with the
@@ -27,16 +34,7 @@ func (u *ui) agentTaskPicker(c *Component) {
 	var tasks []*ContextItem
 	load := func() []switcherItem {
 		tasks = agentTasks(u.board.ContextFor(key))
-		items := make([]switcherItem, len(tasks))
-		for i, t := range tasks {
-			line := oneLine(t.Text)
-			label := line
-			if t.Done {
-				label = "✓ " + line
-			}
-			items[i] = switcherItem{label: label, match: line, color: color.Transparent}
-		}
-		return items
+		return u.agentTaskItems(c, tasks)
 	}
 	// task gives the i'th task if it and c are still there.
 	task := func(i int) *ContextItem {
@@ -95,6 +93,30 @@ func (u *ui) agentTaskPicker(c *Component) {
 			}},
 		},
 	})
+}
+
+// agentTaskItems are the agent task picker's rows for c's tasks, each
+// with an icon: a green terminal (a button going to it) while the task
+// runs in one of c's terminal tabs, else a tick if it is done, or a clock
+// while it waits. Done tasks are dimmed.
+func (u *ui) agentTaskItems(c *Component, tasks []*ContextItem) []switcherItem {
+	items := make([]switcherItem, len(tasks))
+	for i, t := range tasks {
+		line := oneLine(t.Text)
+		it := switcherItem{label: line, match: line, color: color.Transparent, dim: t.Done}
+		switch l, running := u.taskTerms[t.ID]; {
+		case running && l.compID == c.ID:
+			id := t.ID
+			it.icon = theme.NewSuccessThemedResource(theme.ComputerIcon())
+			it.iconTap = func() { u.goToTaskTerminal(id) }
+		case t.Done:
+			it.icon = theme.NewSuccessThemedResource(theme.ConfirmIcon())
+		default:
+			it.icon = theme.NewThemedResource(clockIcon)
+		}
+		items[i] = it
+	}
+	return items
 }
 
 // ctxSectionByKey is the context section with hotkey r (see ctxSections).

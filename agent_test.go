@@ -251,3 +251,50 @@ func TestAgentPickerManagesTasks(t *testing.T) {
 		t.Fatalf("after d Enter: %d tasks, open %v", n, modals.top() != nil)
 	}
 }
+
+// TestAgentTaskItemsIcons checks the agent task picker's row icons: a
+// clock for a waiting task, a tick (and dimming) for a done one, and a
+// terminal button for one running in the component's terminal, but not
+// for one linked to another component's terminal.
+func TestAgentTaskItemsIcons(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	b := &Board{
+		path:       filepath.Join(t.TempDir(), "board.json"),
+		Components: []*Component{{ID: "c1", Name: "one", Path: t.TempDir()}},
+	}
+	u := newUI(a, b)
+	u.taskTerms = map[string]taskTerm{
+		"run":   {compID: "c1", session: "s1"},
+		"other": {compID: "c2", session: "s2"},
+	}
+	tasks := []*ContextItem{
+		{ID: "wait", Text: "waiting"},
+		{ID: "run", Text: "running"},
+		{ID: "other", Text: "elsewhere"},
+		{ID: "done", Text: "finished", Done: true},
+	}
+	items := u.agentTaskItems(b.Components[0], tasks)
+	want := []struct {
+		icon string
+		tap  bool
+		dim  bool
+	}{
+		{"foreground_clock.svg", false, false},
+		{"success_computer.svg", true, false},
+		{"foreground_clock.svg", false, false},
+		{"success_check.svg", false, true},
+	}
+	for i, w := range want {
+		it := items[i]
+		if it.icon == nil || it.icon.Name() != w.icon {
+			t.Errorf("%s: icon %v, want %s", tasks[i].Text, it.icon, w.icon)
+		}
+		if (it.iconTap != nil) != w.tap || it.dim != w.dim {
+			t.Errorf("%s: tap %v dim %v, want %v %v", tasks[i].Text, it.iconTap != nil, it.dim, w.tap, w.dim)
+		}
+		if it.label != tasks[i].Text {
+			t.Errorf("label %q, want %q", it.label, tasks[i].Text)
+		}
+	}
+}

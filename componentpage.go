@@ -30,13 +30,12 @@ import (
 // is dropped; when the last one goes the board (or the component page the
 // terminal was opened from) is shown.
 //
-// Opening the page doesn't hand the terminal the keyboard (task 54): the
-// page itself has it, so a look at a terminal's progress can end with
-// Ctrl+Shift+P, Ctrl+T and the like. Tab gives the shown terminal the
-// keyboard (as does clicking it) and b goes back to where the page was
-// opened from. Inside a terminal every key is the program's, except the
-// tab keys, Ctrl+Shift+L (running terminals), Ctrl+Shift+P (views) and
-// Ctrl+Shift+B, which gives the keyboard back to the page.
+// Opening the page hands the shown terminal the keyboard. Inside a
+// terminal every key is the program's, except the tab keys, Ctrl+Shift+L
+// (running terminals), Ctrl+Shift+P (views) and Ctrl+Shift+B, which gives
+// the keyboard to the page itself (task 54): there b goes back to where
+// the page was opened from, a opens the agent tasks, and Tab (or a click
+// on the terminal) gives the terminal the keyboard again.
 type componentPage struct {
 	pane   *fyne.Container
 	title  *widget.Label
@@ -95,7 +94,7 @@ func (u *ui) buildComponentPage() *componentPage {
 }
 
 // termPageHint is shown in the terminal page's header.
-const termPageHint = "Tab: focus terminal · a: agent tasks · b: back · Ctrl+Shift+B: leave terminal"
+const termPageHint = "Ctrl+Shift+B: leave terminal · then a: agent tasks · b: back · Tab: terminal"
 
 // terminalUnfocusShortcut (Ctrl+Shift+B), typed in a terminal, gives the
 // keyboard back to the terminal page. Like the other Ctrl+Shift keys it
@@ -173,7 +172,7 @@ func (u *ui) showTermSet(c *Component, set *termSet) {
 	u.updateTabTaskButton()
 	u.root.Hide()
 	cp.pane.Show()
-	u.focusTerminalPage()
+	u.focusTerminalTab()
 }
 
 // hideComponentPage (b, or the Board button) goes back to the board, or

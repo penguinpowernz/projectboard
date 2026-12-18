@@ -36,9 +36,9 @@ func termPageTestUI(t *testing.T) (*ui, *Component, *termSet) {
 	return u, c, set
 }
 
-// TestTerminalPageFocus checks that opening the terminal page leaves the
-// keyboard with the page, Tab hands it to the terminal, Ctrl+Shift+B takes
-// it back and switching tabs keeps whichever has it (task 54).
+// TestTerminalPageFocus checks that opening the terminal page hands the
+// keyboard to the shown terminal, Ctrl+Shift+B gives it to the page, Tab
+// gives it back and switching tabs keeps whichever has it (task 54).
 func TestTerminalPageFocus(t *testing.T) {
 	u, c, set := termPageTestUI(t)
 	cv := u.win.Canvas()
@@ -46,8 +46,20 @@ func TestTerminalPageFocus(t *testing.T) {
 	if !u.cpage.pane.Visible() || u.root.Visible() {
 		t.Fatal("terminal page not shown")
 	}
+	if cv.Focused() != fyne.Focusable(set.list[0].Term) {
+		t.Fatalf("focused %T on opening, want tab 1's terminal", cv.Focused())
+	}
+
+	// Switching tabs while typing into a terminal moves to the new one.
+	u.switchTerminalTab(1)
+	if cv.Focused() != fyne.Focusable(set.list[1].Term) {
+		t.Fatalf("focused %T after switching tab, want tab 2's terminal", cv.Focused())
+	}
+
+	// Ctrl+Shift+B in the terminal gives the keyboard to the page.
+	set.list[1].Term.TypedShortcut(terminalUnfocusShortcut)
 	if cv.Focused() != fyne.Focusable(u.cpage.focus) {
-		t.Fatalf("focused %T on opening, want the page", cv.Focused())
+		t.Fatalf("focused %T after Ctrl+Shift+B, want the page", cv.Focused())
 	}
 
 	// Switching tabs while the page has the keyboard leaves it there.
@@ -56,21 +68,12 @@ func TestTerminalPageFocus(t *testing.T) {
 		t.Fatalf("focused %T after switching tab, want the page", cv.Focused())
 	}
 
+	// Tab on the page gives the shown terminal the keyboard again.
 	u.cpage.focus.TypedKey(&fyne.KeyEvent{Name: fyne.KeyTab})
-	if cv.Focused() != fyne.Focusable(set.list[1].Term) {
-		t.Fatalf("focused %T after Tab, want tab 2's terminal", cv.Focused())
-	}
-	// Switching tabs while typing into a terminal moves to the new one.
-	u.switchTerminalTab(1)
 	if cv.Focused() != fyne.Focusable(set.list[0].Term) {
-		t.Fatalf("focused %T after switching tab, want tab 1's terminal", cv.Focused())
+		t.Fatalf("focused %T after Tab, want tab 1's terminal", cv.Focused())
 	}
-
-	// Ctrl+Shift+B in the terminal gives the keyboard back to the page.
 	set.list[0].Term.TypedShortcut(terminalUnfocusShortcut)
-	if cv.Focused() != fyne.Focusable(u.cpage.focus) {
-		t.Fatalf("focused %T after Ctrl+Shift+B, want the page", cv.Focused())
-	}
 
 	// Other keys on the page do nothing.
 	u.cpage.focus.TypedRune('x')

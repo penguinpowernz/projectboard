@@ -54,6 +54,10 @@ type Settings struct {
 	// The task's text is added as one more argument. Empty means "claude".
 	AgentCmd string `json:"agent_cmd,omitempty"`
 
+	// ExtraContext is text (e.g. "never install an npm package") added to
+	// the end of every prompt handed to an agent. Empty adds nothing.
+	ExtraContext string `json:"extra_context,omitempty"`
+
 	// AgentInOSTerminal starts agents in an OS terminal, through
 	// AgentTerminalCmd, rather than in a tab of the embedded terminal page.
 	AgentInOSTerminal bool `json:"agent_in_os_terminal,omitempty"`
@@ -552,4 +556,13 @@ func (b *Board) AgentTerminalCmd() string {
 		return cmd
 	}
 	return defaultAgentTerminalCmd
+}
+
+// WithExtraContext is prompt followed by the extra context setting, if any.
+func (s Settings) WithExtraContext(prompt string) string {
+	extra := strings.TrimSpace(s.ExtraContext)
+	if extra == "" || strings.TrimSpace(prompt) == "" {
+		return prompt
+	}
+	return strings.TrimRight(prompt, "\n") + "\n\nExtra context:\n" + extra
 }

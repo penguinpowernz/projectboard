@@ -7,6 +7,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
 )
 
 func TestAgentPrompt(t *testing.T) {
@@ -152,5 +153,29 @@ func TestAgentOptionsModelEffort(t *testing.T) {
 	}
 	if _, ok := b.Settings.AgentLast["myagent"]; ok {
 		t.Error("last choice kept for an agent with no models")
+	}
+}
+
+func TestAgentOptionsPayloadCollapsed(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	b := &Board{path: filepath.Join(t.TempDir(), "board.json"), Components: []*Component{{ID: "c1", Name: "one"}}}
+	u := newUI(a, b)
+	defer func() {
+		for modals.closeTop() {
+		}
+	}()
+	u.agentOptions(b.Components[0], "do the thing", nil, func(string, AgentChoice) {})
+	var acc *widget.Accordion
+	walkObjects(t, u.win.Canvas().Overlays().Top(), func(o fyne.CanvasObject) {
+		if x, ok := o.(*widget.Accordion); ok {
+			acc = x
+		}
+	})
+	if acc == nil {
+		t.Fatal("no payload section")
+	}
+	if acc.Items[0].Open {
+		t.Fatal("payload section open by default")
 	}
 }

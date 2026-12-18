@@ -67,13 +67,22 @@ func (u *ui) agentOptions(c *Component, task string, preset *AgentChoice, start 
 	subagents.Checked, review.Checked, commit.Checked = s.AgentSubagents, s.AgentReview, s.AgentCommit
 	// A clicked check takes focus, which would swallow the hotkeys and
 	// Enter; give the keys back to the dialog.
-	unfocus := func(bool) { u.win.Canvas().Unfocus() }
+	var refresh func()
+	unfocus := func(bool) { u.win.Canvas().Unfocus(); refresh() }
 	subagents.OnChanged, review.OnChanged, commit.OnChanged = unfocus, unfocus, unfocus
 
 	preview := widget.NewLabel(oneLine(task))
 	preview.Wrapping = fyne.TextWrapWord
 	preview.Importance = widget.LowImportance
-	content := container.NewVBox(preview, widget.NewSeparator(), subagents, review, commit)
+	// The full prompt that will be sent, collapsed until asked for.
+	payload := widget.NewLabel("")
+	payload.Wrapping = fyne.TextWrapWord
+	refresh = func() {
+		payload.SetText(agentPrompt(task, agentExtras{subagents: subagents.Checked, review: review.Checked, commit: commit.Checked}))
+	}
+	refresh()
+	payloadAcc := widget.NewAccordion(widget.NewAccordionItem("Payload", payload))
+	content := container.NewVBox(preview, payloadAcc, widget.NewSeparator(), subagents, review, commit)
 
 	provider := u.board.agentProviderKey()
 	ms := newAgentModelPicker(u.board.AgentModelConfig(provider), preset, u.board.lastAgentChoice(), func() { u.win.Canvas().Unfocus() })

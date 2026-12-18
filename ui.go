@@ -1245,6 +1245,11 @@ func (u *ui) settingsDialog() {
 	agentE := newEscEntry()
 	agentE.SetText(s.AgentCmd)
 	agentE.SetPlaceHolder(defaultAgentCmd)
+	extraE := widget.NewMultiLineEntry()
+	extraE.SetText(s.ExtraContext)
+	extraE.SetPlaceHolder("e.g. never install an npm package")
+	extraE.SetMinRowsVisible(4)
+	extraE.Wrapping = fyne.TextWrapWord
 	agentTermE := newEscEntry()
 	agentTermE.SetText(s.AgentTerminalCmd)
 	agentTermE.SetPlaceHolder(defaultAgentTerminalCmd)
@@ -1317,6 +1322,7 @@ func (u *ui) settingsDialog() {
 		widget.NewFormItem("Agent command", agentE),
 		widget.NewFormItem("Start agents in", agentWhere),
 		widget.NewFormItem("Agent terminal command", agentTermE),
+		widget.NewFormItem("Extra context", extraE),
 	}, agentModels.items...), widget.NewFormItem("", help)), func(confirm bool) {
 		if !confirm {
 			if zoom != origZoom || chosenTheme() != origTheme {
@@ -1338,6 +1344,7 @@ func (u *ui) settingsDialog() {
 		s.CustomCmd = strings.TrimSpace(customE.Text)
 		s.AgentCmd = strings.TrimSpace(agentE.Text)
 		s.AgentTerminalCmd = strings.TrimSpace(agentTermE.Text)
+		s.ExtraContext = strings.TrimSpace(extraE.Text)
 		s.AgentInOSTerminal = agentWhere.SelectedIndex() == 1
 		agentModels.save()
 		if abs := graphSel.SelectedIndex() == 1; abs != s.GraphAbsolute {

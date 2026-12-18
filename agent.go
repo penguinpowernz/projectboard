@@ -333,6 +333,7 @@ func agentTasksText(tasks []string) string {
 // with title for the terminal tab, which is linked to the context item
 // with ID taskID (if not ""), and with the model and effort ch.
 func (u *ui) startAgentTitled(c *Component, title, task, taskID string, ch AgentChoice) {
+	task = u.board.Settings.WithExtraContext(task)
 	argv := u.board.AgentArgvWith(task, ch)
 	if argv == nil {
 		showErr(errors.New("the agent task is empty"), u.win)

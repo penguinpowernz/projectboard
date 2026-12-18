@@ -693,7 +693,7 @@ func (u *ui) revealNewProject(p *Project) bool {
 }
 
 // componentSwitcher (Ctrl+P) fuzzy-selects a component and opens its
-// actions modal (componentactions.go), or, on the graph view, selects its
+// glass actions modal (currentcomp.go, as Ctrl+G does), or, on the graph view, selects its
 // node and centres the graph on it. Rows show the component's project,
 // and the filter matches the project path too, so "web api" can find the
 // "api" component of the "Website" project.
@@ -735,7 +735,8 @@ func (u *ui) componentSwitcher() {
 					} else if u.view == viewGraph {
 						u.showInGraph(c)
 					} else {
-						u.componentActions(c)
+						u.curComp = c.ID // the current component (currentcomp.go)
+						u.showGlassActions(c)
 					}
 					return
 				}

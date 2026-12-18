@@ -20,11 +20,13 @@ import (
 // after it, the graph's action buttons (less Copy path, which the button
 // by the path does), the README.md from the component's folder rendered
 // across two columns with its context's lists (reminders, notes, tasks,
-// agent tasks, research) stacked as cards in the third under a git card
-// (gitview.go), and its wiki page
-// rendered as markdown below. While the component has terminals running
-// in tmux a card listing them heads the third column; clicking one goes to
-// that terminal. It is opened by
+// agent tasks, research) stacked as cards in the third under the component
+// modules' cards (git, gitmodule.go, and moduleFactories'), and its wiki
+// page rendered as markdown below. While the component has terminals
+// running in tmux a card listing them heads the third column; clicking one
+// goes to that terminal. The third column's cards collapse when their
+// header is clicked, and can be moved while collapsed (sections.go). It is
+// opened by
 // double-clicking a component card, or with p on a component's actions;
 // Esc or the Board button goes back.
 //
@@ -37,8 +39,8 @@ import (
 // (Board.Contexts["c:<id>"]); the drawer is hidden while the page is shown,
 // and each refreshes the other after a change.
 
-// infoSectionOrder is the order of the context's sections in the grid,
-// as indexes into ctxSections().
+// infoSectionOrder is the default order of the context's sections in the
+// third column, as indexes into ctxSections().
 var infoSectionOrder = []int{4, 0, 1, 2, 3} // reminders, notes, tasks, agent tasks, research
 
 type infoPage struct {
@@ -62,16 +64,16 @@ type infoPage struct {
 	unlocked bool
 	sub      []keyAction // sub-menu shown in the bar (keyAction.sub), nil for the component's actions
 
+	list     *sectionList // the third column's cards, in the user's order
 	sections []*ctxSection
-	heads    []*widget.Label
 	adds     []*pageEntry
 
 	termCard  fyne.CanvasObject // the running terminals card, hidden when there are none
-	termHead  *widget.Label
 	termList  *fyne.Container
 	termPanes []tmuxPane // what tmux last said (setTaskTerms), for the terminals card
 
-	git *gitView // the git card, under the terminals card
+	modules      []componentModule // cards under the terminals card
+	forceModules bool              // the next refresh reloads the modules
 
 	wikiView  *widget.RichText
 	wikiTap   *doubleTapCard
@@ -112,13 +114,29 @@ func (u *ui) buildInfoPage() *infoPage {
 	lockRow := container.NewVBox(container.NewHBox(p.lockIcon, p.lockNote), keyHint)
 	p.bar = container.NewStack()
 
-	// The context's lists, as cards stacked in the third column.
+	// The third column's cards, by default: the component's running
+	// terminals, the modules (git first), then the context's lists.
+	p.list = newSectionList(u.app.Preferences(), "page", func(s *section) fyne.CanvasObject {
+		return infoCard(container.NewBorder(s.head, nil, nil, nil, s.body))
+	})
+	p.termList = container.NewVBox()
+	p.termCard = p.list.add("terminals", "Terminals", p.termList, nil).obj
+	p.list.get("terminals").shown = false
+	p.modules = newComponentModules(u)
+	for _, m := range p.modules {
+		m := m
+		p.list.add(m.ID(), m.Title(), m.Object(), nil)
+		m.SetOnChanged(func() {
+			p.list.setTitle(m.ID(), m.Title())
+		})
+	}
 	all := ctxSections()
-	cells := make([]fyne.CanvasObject, 0, len(infoSectionOrder))
+	tall := func(s *section) fyne.CanvasObject {
+		return infoCardTall(container.NewBorder(s.head, nil, nil, nil, s.body), infoCardHeight, func() bool { return s.open })
+	}
 	for _, i := range infoSectionOrder {
 		s := all[i]
 		s.list = container.NewVBox()
-		lbl := widget.NewLabelWithStyle(s.title, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 		add := newPageEntry(p)
 		add.SetPlaceHolder(fmt.Sprintf("Add %s…  (%s)", s.noun, keyLabel(s.key)))
 		add.OnSubmitted = func(text string) {
@@ -129,26 +147,16 @@ func (u *ui) buildInfoPage() *infoPage {
 		scroll := container.NewVScroll(s.list)
 		scroll.SetMinSize(fyne.NewSize(0, 120*k))
 		p.sections = append(p.sections, s)
-		p.heads = append(p.heads, lbl)
 		p.adds = append(p.adds, add)
-		cells = append(cells, infoCardTall(container.NewBorder(lbl, add, nil, nil, scroll), infoCardHeight))
+		p.list.add(s.id, s.title, container.NewBorder(nil, add, nil, nil, scroll), tall)
 	}
-	// The component's running terminals, heading the third column.
-	p.termHead = widget.NewLabelWithStyle("Terminals", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-	p.termList = container.NewVBox()
-	p.termCard = infoCard(container.NewBorder(p.termHead, nil, nil, nil, p.termList))
-	p.termCard.Hide()
-	// The git state of the component's folder, under the terminals.
-	p.git = newGitView()
-	gitHead := widget.NewLabelWithStyle("Git", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-	gitCard := infoCard(container.NewBorder(gitHead, nil, nil, nil, p.git.obj))
-	cells = append([]fyne.CanvasObject{p.termCard, gitCard}, cells...)
+	p.list.load()
 	// The README from the component's folder, across the first two columns.
 	p.readme = widget.NewRichText()
 	p.readme.Wrapping = fyne.TextWrapWord
 	readmeHead := widget.NewLabelWithStyle("README.md", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	readme := infoCard(container.NewBorder(readmeHead, nil, nil, nil, p.readme))
-	grid := container.New(&twoThirdsLayout{}, readme, container.NewVBox(cells...))
+	grid := container.New(&twoThirdsLayout{}, readme, p.list)
 
 	// The wiki: rendered markdown, double-click to edit.
 	p.wikiView = widget.NewRichText()
@@ -186,16 +194,20 @@ func infoCard(content fyne.CanvasObject) fyne.CanvasObject {
 const infoCardHeight = 1.5
 
 // infoCardTall is infoCard made scale times as tall as it needs to be, the
-// extra going to the content.
-func infoCardTall(content fyne.CanvasObject, scale float32) fyne.CanvasObject {
+// extra going to the content, while open reports true.
+func infoCardTall(content fyne.CanvasObject, scale float32, open func() bool) fyne.CanvasObject {
 	bg := newThemeRect(theme.ColorNameInputBackground, theme.ColorNameSeparator, 10, 1)
-	card := container.New(&tallLayout{scale: scale}, container.NewStack(bg, container.NewPadded(content)))
+	card := container.New(&tallLayout{scale: scale, open: open}, container.NewStack(bg, container.NewPadded(content)))
 	return container.NewPadded(card)
 }
 
 // tallLayout stacks its objects at full size, asking for scale times
-// their minimum height.
-type tallLayout struct{ scale float32 }
+// their minimum height (unless open is set and reports false, e.g. for a
+// collapsed card).
+type tallLayout struct {
+	scale float32
+	open  func() bool
+}
 
 func (l *tallLayout) Layout(objs []fyne.CanvasObject, size fyne.Size) {
 	for _, o := range objs {
@@ -211,7 +223,9 @@ func (l *tallLayout) MinSize(objs []fyne.CanvasObject) fyne.Size {
 			min = min.Max(o.MinSize())
 		}
 	}
-	min.Height *= l.scale
+	if l.open == nil || l.open() {
+		min.Height *= l.scale
+	}
 	return min
 }
 
@@ -258,12 +272,8 @@ func (p *infoPage) refreshTerminals() {
 		p.termList.Add(b)
 	}
 	p.termList.Refresh()
-	p.termHead.SetText(fmt.Sprintf("Terminals (%d)", len(terms)))
-	if len(terms) == 0 {
-		p.termCard.Hide()
-	} else {
-		p.termCard.Show()
-	}
+	p.list.setTitle("terminals", fmt.Sprintf("Terminals (%d)", len(terms)))
+	p.list.setShown("terminals", len(terms) > 0)
 }
 
 // infoTermLabel describes a running terminal on the terminals card: its
@@ -323,8 +333,8 @@ func (u *ui) showInfoPage(c *Component) {
 	}
 	p.compID = c.ID
 	p.unlocked, p.sub = false, nil
-	p.readmePath = "" // read the README afresh each time the page opens
-	p.git.forget()    // and the git state
+	p.readmePath = ""     // read the README afresh each time the page opens
+	p.forceModules = true // and the modules (the git state…)
 	u.graph.Deselect()
 	u.graph.SetHints(false)
 	if cp := u.cpage; cp.pane.Visible() {
@@ -387,16 +397,21 @@ func (p *infoPage) refresh() {
 	if p.readmePath != c.Path {
 		p.loadReadme(c.Path)
 	}
-	p.git.load(c.Path, false)
+	force := p.forceModules
+	p.forceModules = false
+	for _, m := range p.modules {
+		m.Load(c, force)
+		p.list.setTitle(m.ID(), m.Title())
+	}
 
 	ctx := p.u.board.ContextFor(p.key())
 	key := p.key()
-	for i, s := range p.sections {
+	for _, s := range p.sections {
 		var items []*ContextItem
 		if ctx != nil {
 			items = *s.items(ctx)
 		}
-		p.heads[i].SetText(sectionTitle(s, items))
+		p.list.setTitle(s.id, sectionTitle(s, items))
 		s.list.Objects = s.list.Objects[:0]
 		for _, it := range items {
 			s.list.Add(p.u.ctxItemRow(key, s, it, p.changed))
@@ -529,11 +544,13 @@ func (p *infoPage) typedRune(r rune) {
 }
 
 // hotkey puts the cursor in the add box of the section whose key is r
-// (either case), reporting whether there is one.
+// (either case), opening the section if it is collapsed, reporting whether
+// there is one.
 func (p *infoPage) hotkey(r rune) bool {
 	r = unicode.ToLower(r)
 	for i, s := range p.sections {
 		if s.key == r {
+			p.list.setOpen(s.id, true)
 			p.u.win.Canvas().Focus(p.adds[i])
 			return true
 		}

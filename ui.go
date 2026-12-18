@@ -1374,6 +1374,7 @@ func (u *ui) deleteComponent(c *Component) {
 // removeComponent takes c off the board without asking (the graph's action
 // bar and the actions grid ask in place first). Nothing on disk is touched.
 func (u *ui) removeComponent(c *Component) {
+	daemons.stopComponent(c.ID) // its daemon specs go with its context
 	u.board.RemoveComponent(c.ID)
 	u.save()
 	u.refresh()

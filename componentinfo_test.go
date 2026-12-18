@@ -3,6 +3,7 @@ package main
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -173,6 +174,11 @@ func TestInfoPageTerminals(t *testing.T) {
 	c := b.Components[0]
 	u.showInfoPage(c)
 	p := u.info
+	// Let the page's own ask of tmux (showInfoPage) land first, so it
+	// doesn't replace the panes set below with the machine's real ones.
+	for i := 0; i < 300 && u.taskTermsBusy; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
 
 	p.setTermPanes(nil)
 	if p.termCard.Visible() {

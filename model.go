@@ -352,6 +352,9 @@ type Context struct {
 	Research   []*ContextItem `json:"research,omitempty"`
 	Reminders  []*ContextItem `json:"reminders,omitempty"`
 	Wiki       string         `json:"wiki,omitempty"` // freeform markdown
+	// Daemons are the component's binaries set up to run as children of
+	// the app (daemons.go). Only the specs are saved, never running state.
+	Daemons []*DaemonSpec `json:"daemons,omitempty"`
 }
 
 // ContextItem is one entry in a context list.
@@ -380,7 +383,7 @@ func (it *ContextItem) setDone(done bool) {
 
 // empty reports whether there is nothing worth saving in c.
 func (c *Context) empty() bool {
-	return c == nil || len(c.Notes)+len(c.Tasks)+len(c.AgentTasks)+len(c.Research)+len(c.Reminders) == 0 && c.Wiki == ""
+	return c == nil || len(c.Notes)+len(c.Tasks)+len(c.AgentTasks)+len(c.Research)+len(c.Reminders)+len(c.Daemons) == 0 && c.Wiki == ""
 }
 
 // ContextFor returns the context stored under key ("p:<id>" or "c:<id>"),

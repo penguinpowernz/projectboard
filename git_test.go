@@ -162,19 +162,19 @@ func TestDrawerGitSection(t *testing.T) {
 	}
 	u := newUI(a, b)
 	u.showContext("c:c1", true)
-	if u.ctx.acc.Items[0] != u.ctx.gitItem {
-		t.Fatal("git section isn't first for a component")
+	if ids := u.ctx.list.shownIDs(); len(ids) == 0 || ids[0] != "git" {
+		t.Fatalf("git section isn't first for a component: %v", ids)
 	}
 	u.showContext("p:p1", true)
-	for _, it := range u.ctx.acc.Items {
-		if it == u.ctx.gitItem {
+	for _, id := range u.ctx.list.shownIDs() {
+		if id == "git" {
 			t.Fatal("git section shown for a project")
 		}
 	}
 	u.showContext("c:c1", true)
 	n := 0
-	for _, it := range u.ctx.acc.Items {
-		if it == u.ctx.gitItem {
+	for _, id := range u.ctx.list.shownIDs() {
+		if id == "git" {
 			n++
 		}
 	}

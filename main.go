@@ -40,4 +40,5 @@ func main() {
 	}
 	a.Run()
 	u.ctx.saveOnExit() // wiki edits still waiting for their save
+	stopAllDaemons()   // the component daemons started from the app
 }

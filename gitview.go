@@ -16,8 +16,8 @@ import (
 // gitView is the git section shown for a component, in the context drawer
 // and on the component page (each has its own): a branch chip with the
 // upstream's ahead/behind counts, the last commit, counts of the changed
-// files, the files themselves grouped and coloured by state, and the
-// remotes. git is run off the UI thread (git.go); the section reloads when
+// files and the remotes. The files themselves are listed by the git status
+// module (gitstatus.go). git is run off the UI thread (git.go); the section reloads when
 // the folder changes, when its refresh button is pressed, and at most
 // every gitReloadEvery while the board redraws it.
 type gitView struct {
@@ -175,11 +175,6 @@ func (g *gitView) render(info *gitInfo, err error) {
 		add(len(info.Unstaged), "unstaged", theme.ColorNameWarning)
 		add(len(info.Untracked), "new", theme.ColorNamePrimary)
 		rows = append(rows, container.NewGridWithColumns(2, chips...))
-
-		rows = append(rows, gitFiles("CONFLICTS", info.Conflicted, theme.ColorNameError, 0)...)
-		rows = append(rows, gitFiles("STAGED", info.Staged, theme.ColorNameSuccess, 0)...)
-		rows = append(rows, gitFiles("UNSTAGED", info.Unstaged, theme.ColorNameWarning, 1)...)
-		rows = append(rows, gitFiles("NEW FILES", info.Untracked, theme.ColorNamePrimary, -1)...)
 	}
 	if info.Stashes > 0 {
 		rows = append(rows, gitMeta(fmt.Sprintf("%d stash entr%s", info.Stashes, map[bool]string{true: "y", false: "ies"}[info.Stashes == 1])))
@@ -206,8 +201,9 @@ func (g *gitView) render(info *gitInfo, err error) {
 
 // gitFiles lists a group of changed files under a coloured heading, each
 // with its status letter. which picks the letter shown from the two-letter
-// code: 0 the index's, 1 the work tree's, -1 the whole code.
-func gitFiles(title string, files []gitFile, col fyne.ThemeColorName, which int) []fyne.CanvasObject {
+// code: 0 the index's, 1 the work tree's, -1 the whole code. tap, if not
+// nil, is called with a file when its row is clicked.
+func gitFiles(title string, files []gitFile, col fyne.ThemeColorName, which int, tap func(gitFile)) []fyne.CanvasObject {
 	if len(files) == 0 {
 		return nil
 	}
@@ -233,7 +229,11 @@ func gitFiles(title string, files []gitFile, col fyne.ThemeColorName, which int)
 		l := widget.NewLabel(path)
 		l.TextStyle = fyne.TextStyle{Monospace: true}
 		l.Truncation = fyne.TextTruncateEllipsis
-		row := container.NewBorder(nil, nil, container.NewCenter(letter), nil, l)
+		var row fyne.CanvasObject = container.NewBorder(nil, nil, container.NewCenter(letter), nil, l)
+		if tap != nil {
+			f := f
+			row = newTapCard(row, func() { tap(f) }, nil)
+		}
 		out = append(out, container.New(layout.NewCustomPaddedLayout(-6, -6, 0, 0), row))
 	}
 	return out

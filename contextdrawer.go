@@ -18,8 +18,9 @@ import (
 
 // The context drawer is a pane on the right of the window (Ctrl+/ shows and
 // hides it) holding notes, tasks, agent tasks, research tasks, reminders and
-// a freeform markdown wiki page for one project or component. Each part is
-// a collapsible section.
+// a freeform markdown wiki page for one project or component, and for a
+// component the component modules (git and moduleFactories'). Each part is
+// a collapsible section (sections.go) that can be moved while closed.
 //
 // What it shows follows what was last picked: the project on the project
 // page (or picked in the sidebar), a card once one is clicked, or a node on
@@ -36,13 +37,13 @@ const wikiSaveDelay = 800 * time.Millisecond
 
 // ctxSection is one list section of the drawer.
 type ctxSection struct {
+	id        string // stable, for the saved section order (sections.go)
 	title     string
 	noun      string // for "Add <noun>…"
 	key       rune   // hotkey that starts adding one (see ctxSections)
 	checkable bool   // items can be ticked off
 	items     func(c *Context) *[]*ContextItem
 
-	acc  *widget.AccordionItem
 	list *fyne.Container // the item rows
 	add  *drawerEntry    // new item box
 }
@@ -60,11 +61,9 @@ type contextDrawer struct {
 	empty  *fyne.Container // shown when there is nothing to show
 	body   fyne.CanvasObject
 
-	acc      *widget.Accordion
+	list     *sectionList // all the sections, in the user's order
 	sections []*ctxSection
-
-	git     *gitView              // a component's git state (gitview.go)
-	gitItem *widget.AccordionItem // its section, first while a component is shown
+	modules  []componentModule // shown while a component is
 
 	wiki        *wikiEntry
 	wikiPreview *widget.RichText
@@ -85,11 +84,11 @@ type contextDrawer struct {
 // pass them on to the drawer while they have the keyboard: see ctxHotkey.
 func ctxSections() []*ctxSection {
 	return []*ctxSection{
-		{title: "Notes", noun: "note", key: 'w', items: func(c *Context) *[]*ContextItem { return &c.Notes }},
-		{title: "Tasks", noun: "task", key: 'k', checkable: true, items: func(c *Context) *[]*ContextItem { return &c.Tasks }},
-		{title: "Agent tasks", noun: "agent task", key: 'a', checkable: true, items: func(c *Context) *[]*ContextItem { return &c.AgentTasks }},
-		{title: "Research", noun: "research task", key: 'x', checkable: true, items: func(c *Context) *[]*ContextItem { return &c.Research }},
-		{title: "Reminders", noun: "reminder", key: 'm', checkable: true, items: func(c *Context) *[]*ContextItem { return &c.Reminders }},
+		{id: "notes", title: "Notes", noun: "note", key: 'w', items: func(c *Context) *[]*ContextItem { return &c.Notes }},
+		{id: "tasks", title: "Tasks", noun: "task", key: 'k', checkable: true, items: func(c *Context) *[]*ContextItem { return &c.Tasks }},
+		{id: "agent-tasks", title: "Agent tasks", noun: "agent task", key: 'a', checkable: true, items: func(c *Context) *[]*ContextItem { return &c.AgentTasks }},
+		{id: "research", title: "Research", noun: "research task", key: 'x', checkable: true, items: func(c *Context) *[]*ContextItem { return &c.Research }},
+		{id: "reminders", title: "Reminders", noun: "reminder", key: 'm', checkable: true, items: func(c *Context) *[]*ContextItem { return &c.Reminders }},
 	}
 }
 
@@ -156,9 +155,19 @@ func (u *ui) ctxHotkey(key string, r rune) bool {
 func (u *ui) buildContextDrawer() *contextDrawer {
 	d := &contextDrawer{u: u}
 	d.sections = ctxSections()
+	d.list = newSectionList(u.app.Preferences(), "drawer", nil)
 
-	d.acc = widget.NewAccordion()
-	d.acc.MultiOpen = true
+	// The component modules come first (git, then moduleFactories'), shown
+	// only while a component is (refresh).
+	d.modules = newComponentModules(u)
+	for _, m := range d.modules {
+		m := m
+		d.list.add(m.ID(), m.Title(), m.Object(), nil)
+		m.SetOnChanged(func() {
+			d.list.setTitle(m.ID(), m.Title())
+		})
+	}
+
 	for _, s := range d.sections {
 		s := s
 		s.list = container.NewVBox()
@@ -169,8 +178,7 @@ func (u *ui) buildContextDrawer() *contextDrawer {
 				s.add.SetText("")
 			}
 		}
-		s.acc = widget.NewAccordionItem(s.title, container.NewVBox(s.list, s.add))
-		d.acc.Append(s.acc)
+		d.list.add(s.id, s.title, container.NewVBox(s.list, s.add), nil)
 	}
 
 	d.wiki = newWikiEntry(d)
@@ -183,19 +191,8 @@ func (u *ui) buildContextDrawer() *contextDrawer {
 	d.wikiPrevBtn.Importance = widget.LowImportance
 	d.wikiStack = container.NewStack(d.wiki, d.wikiPreview)
 	wikiBox := container.NewBorder(container.NewHBox(d.wikiPrevBtn), nil, nil, nil, d.wikiStack)
-	d.acc.Append(widget.NewAccordionItem("Wiki page", wikiBox))
-	for i := range d.acc.Items {
-		d.acc.Open(i)
-	}
-
-	// The git section, put first while a component is shown (refresh).
-	d.git = newGitView()
-	d.gitItem = widget.NewAccordionItem("Git", d.git.obj)
-	d.gitItem.Open = true
-	d.git.onLoaded = func(info *gitInfo) {
-		d.gitItem.Title = gitTitle(info)
-		d.acc.Refresh()
-	}
+	d.list.add("wiki", "Wiki page", wikiBox, nil)
+	d.list.load()
 
 	d.swatch = canvas.NewRectangle(color.Transparent)
 	d.swatch.CornerRadius = 4
@@ -211,7 +208,7 @@ func (u *ui) buildContextDrawer() *contextDrawer {
 	hint.Alignment = fyne.TextAlignCenter
 	hint.Importance = widget.LowImportance
 	d.empty = container.NewCenter(hint)
-	d.scroll = container.NewVScroll(d.acc)
+	d.scroll = container.NewVScroll(d.list)
 	d.body = d.scroll
 
 	keyHint := widget.NewLabel(ctxHotkeyHint() + " · Esc to leave")
@@ -274,7 +271,7 @@ func (d *contextDrawer) refresh() {
 		d.swatch.Refresh()
 		d.body.Hide()
 		d.empty.Show()
-		d.showGit()
+		d.showModules()
 		return
 	}
 	d.empty.Hide()
@@ -286,7 +283,7 @@ func (d *contextDrawer) refresh() {
 		if c != nil {
 			items = *s.items(c)
 		}
-		s.acc.Title = sectionTitle(s, items)
+		d.list.setTitle(s.id, sectionTitle(s, items))
 		s.list.Objects = s.list.Objects[:0]
 		if s.key == 'a' {
 			items = doneLast(items)
@@ -308,38 +305,26 @@ func (d *contextDrawer) refresh() {
 	if d.wikiPreview.Visible() {
 		d.wikiPreview.ParseMarkdown(wiki)
 	}
-	d.showGit()
-	d.acc.Refresh()
+	d.showModules()
 }
 
-// showGit puts the git section first while a component is shown, loading
-// its folder's state if the drawer is out, and takes it away otherwise
-// (a project has no folder).
-func (d *contextDrawer) showGit() {
+// showModules shows the component modules' sections while a component is
+// shown, loading it into them if the drawer is out, and hides them
+// otherwise (a project has no folder).
+func (d *contextDrawer) showModules() {
 	var comp *Component
 	if d.key != "" && d.key[0] == 'c' {
 		comp = d.u.componentByID(d.key[2:])
 	}
-	at := -1
-	for i, it := range d.acc.Items {
-		if it == d.gitItem {
-			at = i
+	for _, m := range d.modules {
+		d.list.setShown(m.ID(), comp != nil)
+		if comp == nil {
+			continue
 		}
-	}
-	switch {
-	case comp == nil && at >= 0:
-		d.acc.Items = append(d.acc.Items[:at], d.acc.Items[at+1:]...)
-	case comp != nil && at < 0:
-		d.acc.Items = append([]*widget.AccordionItem{d.gitItem}, d.acc.Items...)
-	}
-	if comp == nil {
-		return
-	}
-	if d.git.dir != comp.Path {
-		d.gitItem.Title = "Git"
-	}
-	if d.pane.Visible() {
-		d.git.load(comp.Path, false)
+		if d.pane.Visible() {
+			m.Load(comp, false)
+		}
+		d.list.setTitle(m.ID(), m.Title())
 	}
 }
 
@@ -657,14 +642,14 @@ func (d *contextDrawer) takeKeyboard() {
 // keyboard rather than the drawer.
 func (d *contextDrawer) hotkey(r rune) bool {
 	r = unicode.ToLower(r)
-	for i, s := range d.sections {
+	for _, s := range d.sections {
 		if s.key != r {
 			continue
 		}
 		if !d.valid() {
 			return true // nothing to add to; the hint says what to do
 		}
-		d.acc.Open(i)
+		d.list.setOpen(s.id, true)
 		d.u.win.Canvas().Focus(s.add)
 		d.scrollTo(s.add)
 		return true
@@ -672,10 +657,10 @@ func (d *contextDrawer) hotkey(r rune) bool {
 	return false
 }
 
-// scrollTo scrolls the drawer so o, inside the accordion, is in view.
+// scrollTo scrolls the drawer so o, inside the sections, is in view.
 func (d *contextDrawer) scrollTo(o fyne.CanvasObject) {
 	drv := fyne.CurrentApp().Driver()
-	top := drv.AbsolutePositionForObject(o).Y - drv.AbsolutePositionForObject(d.acc).Y
+	top := drv.AbsolutePositionForObject(o).Y - drv.AbsolutePositionForObject(d.list).Y
 	bottom := top + o.Size().Height
 	view := d.scroll.Size().Height
 	off := d.scroll.Offset.Y

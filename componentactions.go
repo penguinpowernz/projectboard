@@ -47,7 +47,7 @@ func (u *ui) componentKeyActions(c *Component) []keyAction {
 	if custom == "" {
 		custom = "Editor"
 	}
-	return []keyAction{
+	acts := []keyAction{
 		{key: 'p', label: "Show README", short: "README", icon: theme.FileTextIcon(), run: func() { u.showReadmeModal(c) }},
 		{key: 't', label: "Terminal…", short: "Terminal…", icon: theme.ComputerIcon(), sub: []keyAction{
 			{key: 't', label: "Open embedded terminal", short: "Embedded", icon: theme.ComputerIcon(), run: func() { u.showComponentPage(c) }},
@@ -62,6 +62,13 @@ func (u *ui) componentKeyActions(c *Component) []keyAction {
 		{key: 'r', label: "Remove…", short: "Remove", icon: theme.DeleteIcon(), run: func() { u.deleteComponent(c) },
 			confirm: func() { u.removeComponent(c) }},
 	}
+	// b shows the DEBIAN/control file(s), only for a component that has one
+	// (debmodal.go).
+	if ctl := quickDebControls(c.Path); len(ctl) > 0 {
+		deb := keyAction{key: 'b', label: "Debian package info", short: "Debian", icon: theme.DownloadIcon(), run: func() { u.showDebianModal(c) }}
+		acts = append(acts[:3], append([]keyAction{deb}, acts[3:]...)...)
+	}
+	return acts
 }
 
 // projectKeyActions lists what can be done with project p, each with its

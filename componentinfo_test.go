@@ -120,3 +120,37 @@ func TestInfoPageLock(t *testing.T) {
 		t.Fatal("page still shown after its component was removed")
 	}
 }
+
+// TestReadmeModalKeys checks that Shift+P on a component's actions grid
+// opens its README in a modal, and that p there opens the component page.
+func TestReadmeModalKeys(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	dir := t.TempDir()
+	b := &Board{
+		path:       filepath.Join(t.TempDir(), "board.json"),
+		Components: []*Component{{ID: "c1", Name: "one", Path: dir}},
+	}
+	u := newUI(a, b)
+	c := b.Components[0]
+
+	u.componentActions(c)
+	grid := modals.top()
+	if grid == nil || !grid.onRune('P') {
+		t.Fatal("Shift+P not taken by the actions grid")
+	}
+	readme := modals.top()
+	if readme == nil || readme == grid {
+		t.Fatal("no README modal open")
+	}
+	if !readme.onRune('p') {
+		t.Fatal("p not taken by the README modal")
+	}
+	if modals.top() != nil {
+		t.Fatal("README modal still open after p")
+	}
+	if !u.info.visible() || u.info.compID != c.ID {
+		t.Fatal("component page not shown after p")
+	}
+	u.hideInfoPage()
+}

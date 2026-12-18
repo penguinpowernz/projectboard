@@ -303,8 +303,8 @@ func (p *infoPage) buildBar(c *Component) {
 	keys := map[rune]func(){}
 	var cells []fyne.CanvasObject
 	for _, a := range p.u.componentKeyActions(c) {
-		if a.key == 'p' || a.key == 'c' {
-			continue // this page, and Copy path (the button by the path)
+		if a.key == 'p' || a.key == 'P' || a.key == 'c' {
+			continue // this page, its README, and Copy path (the button by the path)
 		}
 		run := a.run
 		press := func() {

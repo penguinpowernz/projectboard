@@ -5,8 +5,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"unicode"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 )
@@ -144,4 +147,95 @@ func (twoThirdsLayout) MinSize(objs []fyne.CanvasObject) fyne.Size {
 	}
 	a, b := objs[0].MinSize(), objs[1].MinSize()
 	return fyne.NewSize(max(a.Width*3/2, b.Width*3), max(a.Height, b.Height))
+}
+
+// readmeMeasure is the line length, in characters, the README modal is
+// sized for: a comfortable reading width at the theme's text size.
+const readmeMeasure = 80
+
+// readmeModalWidth is the README modal's width: as narrow as it can be
+// while still fitting readmeMeasure characters of body text at the
+// theme's (zoomed) text size, plus the dialog's and the scroller's
+// padding, but never wider than the window.
+func (u *ui) readmeModalWidth() float32 {
+	text := fyne.MeasureText(strings.Repeat("n", readmeMeasure), theme.TextSize(), fyne.TextStyle{}).Width
+	w := text + 6*theme.InnerPadding() + theme.ScrollBarSize()
+	if win := u.win.Canvas().Size(); win.Width > 0 {
+		w = min(w, win.Width*0.95)
+	}
+	return w
+}
+
+// showReadmeModal shows c's README rendered as markdown in a floating
+// modal, sized by readmeModalWidth and most of the window's height. It is
+// opened with Shift+P on a component's actions (graph bar or actions
+// modal); p (or P again) closes it and opens the component page, and the
+// arrow and page keys scroll it.
+func (u *ui) showReadmeModal(c *Component) {
+	rt := widget.NewRichText()
+	rt.Wrapping = fyne.TextWrapWord
+	rt.ParseMarkdown("*Loading README…*")
+	scroll := container.NewVScroll(rt)
+
+	hint := widget.NewLabel("P opens the component page · Esc to close")
+	hint.Importance = widget.LowImportance
+	content := container.NewBorder(NewPathLabel(tildePath(c.Path)), hint, nil, nil, scroll)
+
+	title := c.Name
+	if strings.TrimSpace(title) == "" {
+		title = "README"
+	}
+	d := newCustomDialog(title, "Close", content, u.win)
+	h := float32(0)
+	if win := u.win.Canvas().Size(); win.Height > 0 {
+		h = win.Height * 0.9
+	}
+	d.Resize(fyne.NewSize(u.readmeModalWidth(), h))
+
+	open := true
+	d.SetOnClosed(func() { open = false })
+	go func() {
+		md, truncated, err := readReadme(c.Path)
+		fyne.Do(func() {
+			if !open {
+				return
+			}
+			rt.Segments = readmeSegments(md, truncated, err)
+			rt.Refresh()
+		})
+	}()
+
+	scrollBy := func(dy float32) {
+		bottom := max(0, rt.MinSize().Height-scroll.Size().Height)
+		y := max(0, min(bottom, scroll.Offset.Y+dy))
+		scroll.ScrollToOffset(fyne.NewPos(0, y))
+	}
+	line := theme.TextSize() * 3
+	modals.showWithKeys(d, func(r rune) bool {
+		if unicode.ToLower(r) == 'p' {
+			d.Hide()
+			u.showInfoPage(c)
+			return true
+		}
+		return false
+	}, func(k *fyne.KeyEvent) bool {
+		page := scroll.Size().Height * 0.9
+		switch k.Name {
+		case fyne.KeyDown:
+			scrollBy(line)
+		case fyne.KeyUp:
+			scrollBy(-line)
+		case fyne.KeyPageDown, fyne.KeySpace:
+			scrollBy(page)
+		case fyne.KeyPageUp:
+			scrollBy(-page)
+		case fyne.KeyHome:
+			scroll.ScrollToTop()
+		case fyne.KeyEnd:
+			scroll.ScrollToBottom()
+		default:
+			return false
+		}
+		return true
+	})
 }

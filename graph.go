@@ -14,6 +14,11 @@ import (
 	"fyne.io/fyne/v2/widget"
 )
 
+// scrollZoomRate is the zoom per scrolled pixel, applied as
+// exp(DY*rate). It was 0.01; a third of that makes three scroll steps
+// zoom as far as one used to, for finer control.
+const scrollZoomRate = 0.01 / 3
+
 // Physics tuning, in world units (1 unit == 1px at zoom 1).
 const (
 	repulsion   = 9000  // node–node push
@@ -1130,7 +1135,7 @@ func (g *GraphView) Cursor() desktop.Cursor {
 func (g *GraphView) Scrolled(ev *fyne.ScrollEvent) {
 	g.userView = true
 	g.follow = nil
-	factor := float32(math.Exp(float64(ev.Scrolled.DY) * 0.01))
+	factor := float32(math.Exp(float64(ev.Scrolled.DY) * scrollZoomRate))
 	ns := clamp(g.scale*factor, 0.1, 4)
 	// Keep the world point under the cursor fixed.
 	c := g.center()

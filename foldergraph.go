@@ -762,7 +762,7 @@ func (c *folderCanvas) DragEnd() {}
 
 func (c *folderCanvas) Scrolled(ev *fyne.ScrollEvent) {
 	c.userView = true
-	factor := float32(math.Exp(float64(ev.Scrolled.DY) * 0.01))
+	factor := float32(math.Exp(float64(ev.Scrolled.DY) * scrollZoomRate))
 	ns := clamp(c.scale*factor, 0.01, 4)
 	// Keep the world point under the cursor fixed.
 	o := c.center()

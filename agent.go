@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"image/color"
 	"strings"
 
@@ -28,6 +29,10 @@ var clockIcon = fyne.NewStaticResource("clock.svg", []byte(`<svg xmlns="http://w
 // filter empty e edits the selected task, d deletes it after asking
 // "Really?" in place, and Space ticks it done (or open again). Ctrl+E and
 // Ctrl+D do the same while filtering.
+//
+// m (Ctrl+M while filtering) marks the selected task, shown in blue, or
+// unmarks it; with tasks marked, Enter starts the agent on all of them at
+// once (see startAgentOnTasks) rather than on the selected one.
 func (u *ui) agentTaskPicker(c *Component) { u.agentTaskPickerAt(c, "") }
 
 // agentTaskPickerAt is agentTaskPicker with the task whose ID is current
@@ -37,11 +42,15 @@ func (u *ui) agentTaskPickerAt(c *Component, current string) {
 	key := "c:" + c.ID
 	sec := ctxSectionByKey('a')
 	var tasks []*ContextItem
+	marked := map[string]bool{} // marked tasks, by ID
 	load := func() []switcherItem {
 		tasks = currentFirst(agentTasks(u.board.ContextFor(key)), current)
 		items := u.agentTaskItems(c, tasks)
 		if len(tasks) > 0 && current != "" && tasks[0].ID == current {
 			items[0].current = true
+		}
+		for i, t := range tasks {
+			items[i].marked = marked[t.ID]
 		}
 		return items
 	}
@@ -62,7 +71,7 @@ func (u *ui) agentTaskPickerAt(c *Component, current string) {
 		title:           "Start agent – " + componentTitle(c),
 		placeholder:     "type to filter agent tasks, or a new one…",
 		empty:           "No agent tasks for this component yet. Type one and Enter to add it · Esc to close",
-		hint:            "↑/↓ select · Enter start " + agentName(u.board) + " in " + where + " · e edit · d delete · Space done · Esc close",
+		hint:            "↑/↓ select · Enter start " + agentName(u.board) + " in " + where + " (on the marked tasks, if any) · m mark · e edit · d delete · Space done · Esc close",
 		items:           load(),
 		reload:          load,
 		createWhat:      "agent task",
@@ -76,11 +85,28 @@ func (u *ui) agentTaskPickerAt(c *Component, current string) {
 			u.itemsChanged()
 		},
 		choose: func(i int) {
-			if it := task(i); it != nil {
+			var picked []*ContextItem
+			for j, t := range tasks {
+				if marked[t.ID] && task(j) != nil {
+					picked = append(picked, t)
+				}
+			}
+			if len(picked) > 0 {
+				u.startAgentOnTasks(c, picked)
+			} else if it := task(i); it != nil {
 				u.startAgent(c, it)
 			}
 		},
 		keys: []switcherKey{
+			{r: 'm', name: fyne.KeyM, fn: func(i int) {
+				if it := task(i); it != nil {
+					if marked[it.ID] {
+						delete(marked, it.ID)
+					} else {
+						marked[it.ID] = true
+					}
+				}
+			}},
 			{r: 'e', name: fyne.KeyE, dialog: true, fn: func(i int) {
 				if it := task(i); it != nil {
 					u.editCtxItem(key, sec, it, func() {
@@ -192,6 +218,47 @@ func (u *ui) startAgent(c *Component, it *ContextItem) {
 		}
 		u.startAgentTitled(c, agentName(u.board), prompt, it.ID)
 	})
+}
+
+// startAgentOnTasks runs the configured agent on several of c's agent
+// tasks at once: one prompt lists them all (agentTasksText), with the
+// extra instructions agentOptions asks for. The terminal tab is linked to
+// the first of them.
+func (u *ui) startAgentOnTasks(c *Component, tasks []*ContextItem) {
+	if len(tasks) == 1 {
+		u.startAgent(c, tasks[0])
+		return
+	}
+	texts := make([]string, len(tasks))
+	for i, t := range tasks {
+		texts[i] = t.Text
+	}
+	u.agentOptions(c, agentTasksText(texts), func(prompt string) {
+		if u.componentByID(c.ID) != c {
+			return
+		}
+		u.startAgentTitled(c, agentName(u.board), prompt, tasks[0].ID)
+	})
+}
+
+// agentTasksText is one prompt asking for all of tasks to be done, each
+// numbered; a single task is its own text.
+func agentTasksText(tasks []string) string {
+	var parts []string
+	for _, t := range tasks {
+		if t = strings.TrimSpace(t); t != "" {
+			parts = append(parts, t)
+		}
+	}
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Do each of the following %d tasks.", len(parts))
+	for i, t := range parts {
+		fmt.Fprintf(&b, "\n\nTask %d:\n%s", i+1, t)
+	}
+	return b.String()
 }
 
 // startAgentTitled runs the agent on task (the prompt) in c's folder,

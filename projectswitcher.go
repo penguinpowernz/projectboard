@@ -79,10 +79,14 @@ type switcherItem struct {
 	dim     bool          // shows the label dimmed, e.g. for a done task
 	full    string        // optional; shown in place of label, untruncated and word-wrapped, while the row is selected
 	current bool          // highlights the row in blue, e.g. the shown terminal's task
+	marked  bool          // highlights the row in a stronger blue, e.g. a task marked to run with others
 }
 
 // currentRowColor is the background of a switcher row marked current.
 var currentRowColor = color.NRGBA{R: 0x26, G: 0x8b, B: 0xd2, A: 0x50}
+
+// markedRowColor is the background of a switcher row marked by the user.
+var markedRowColor = color.NRGBA{R: 0x26, G: 0x8b, B: 0xd2, A: 0xc0}
 
 // switcher describes a fuzzy-select modal.
 type switcher struct {
@@ -203,6 +207,9 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 			bg.FillColor = color.Transparent
 			if it.current {
 				bg.FillColor = currentRowColor
+			}
+			if it.marked {
+				bg.FillColor = markedRowColor
 			}
 			bg.Refresh()
 			row := stack.Objects[1].(*fyne.Container)

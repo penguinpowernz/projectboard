@@ -348,3 +348,60 @@ func TestAgentPickerAtHighlightsCurrent(t *testing.T) {
 		t.Fatalf("rows %v, highlighted %v; want third first and highlighted", labels, current)
 	}
 }
+
+// TestAgentPickerMarkedTasks checks that m marks (and unmarks) tasks and
+// that Enter then starts the agent on all the marked ones in one prompt,
+// with the subagents instruction when S is ticked.
+func TestAgentPickerMarkedTasks(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	dir := t.TempDir()
+	b := &Board{
+		path:       filepath.Join(dir, "board.json"),
+		Components: []*Component{{ID: "c1", Name: "one", Path: dir}},
+	}
+	b.Settings.AgentInOSTerminal = true
+	b.Settings.AgentTerminalCmd = `printf '%s' "$AGENT_TASK" > task.tmp && mv task.tmp task`
+	b.EnsureContext("c:c1").AgentTasks = []*ContextItem{
+		{ID: "t1", Text: "first"}, {ID: "t2", Text: "second"}, {ID: "t3", Text: "third"}}
+	u := newUI(a, b)
+	u.agentTaskPicker(b.Components[0])
+	defer func() {
+		for modals.closeTop() {
+		}
+	}()
+	e, ok := u.win.Canvas().Focused().(*switcherEntry)
+	if !ok {
+		t.Fatalf("focus on %T, want the picker's filter", u.win.Canvas().Focused())
+	}
+	e.TypedRune('m') // first
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyDown})
+	e.TypedRune('m') // second
+	e.TypedRune('m') // second again: unmarked
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyDown})
+	e.TypedRune('m') // third
+	if e.Text != "" {
+		t.Fatalf("m typed into the filter: %q", e.Text)
+	}
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyUp}) // Enter ignores the selection
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
+	top := modals.top()
+	if top == nil || top.onRune == nil {
+		t.Fatal("agent options dialog not open after Enter")
+	}
+	top.onRune('s')
+	top.onKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
+
+	var got []byte
+	for i := 0; i < 100; i++ {
+		var err error
+		if got, err = os.ReadFile(filepath.Join(dir, "task")); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	want := agentPrompt(agentTasksText([]string{"first", "third"}), agentExtras{subagents: true})
+	if string(got) != want {
+		t.Fatalf("agent got %q, want %q", got, want)
+	}
+}

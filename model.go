@@ -67,6 +67,8 @@ type Settings struct {
 	// bugs and security issues, and to commit them, when it is done.
 	AgentReview bool `json:"agent_review,omitempty"`
 	AgentCommit bool `json:"agent_commit,omitempty"`
+	// AgentSubagents is the last choice to tell the agent to use subagents.
+	AgentSubagents bool `json:"agent_subagents,omitempty"`
 }
 
 // Defaults for the agent settings, used when they are left empty.

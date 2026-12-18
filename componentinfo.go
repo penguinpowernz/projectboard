@@ -20,7 +20,8 @@ import (
 // after it, the graph's action buttons (less Copy path, which the button
 // by the path does), the README.md from the component's folder rendered
 // across two columns with its context's lists (reminders, notes, tasks,
-// agent tasks, research) stacked as cards in the third, and its wiki page
+// agent tasks, research) stacked as cards in the third under a git card
+// (gitview.go), and its wiki page
 // rendered as markdown below. While the component has terminals running
 // in tmux a card listing them heads the third column; clicking one goes to
 // that terminal. It is opened by
@@ -69,6 +70,8 @@ type infoPage struct {
 	termHead  *widget.Label
 	termList  *fyne.Container
 	termPanes []tmuxPane // what tmux last said (setTaskTerms), for the terminals card
+
+	git *gitView // the git card, under the terminals card
 
 	wikiView  *widget.RichText
 	wikiTap   *doubleTapCard
@@ -135,7 +138,11 @@ func (u *ui) buildInfoPage() *infoPage {
 	p.termList = container.NewVBox()
 	p.termCard = infoCard(container.NewBorder(p.termHead, nil, nil, nil, p.termList))
 	p.termCard.Hide()
-	cells = append([]fyne.CanvasObject{p.termCard}, cells...)
+	// The git state of the component's folder, under the terminals.
+	p.git = newGitView()
+	gitHead := widget.NewLabelWithStyle("Git", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	gitCard := infoCard(container.NewBorder(gitHead, nil, nil, nil, p.git.obj))
+	cells = append([]fyne.CanvasObject{p.termCard, gitCard}, cells...)
 	// The README from the component's folder, across the first two columns.
 	p.readme = widget.NewRichText()
 	p.readme.Wrapping = fyne.TextWrapWord
@@ -317,6 +324,7 @@ func (u *ui) showInfoPage(c *Component) {
 	p.compID = c.ID
 	p.unlocked, p.sub = false, nil
 	p.readmePath = "" // read the README afresh each time the page opens
+	p.git.forget()    // and the git state
 	u.graph.Deselect()
 	u.graph.SetHints(false)
 	if cp := u.cpage; cp.pane.Visible() {
@@ -379,6 +387,7 @@ func (p *infoPage) refresh() {
 	if p.readmePath != c.Path {
 		p.loadReadme(c.Path)
 	}
+	p.git.load(c.Path, false)
 
 	ctx := p.u.board.ContextFor(p.key())
 	key := p.key()

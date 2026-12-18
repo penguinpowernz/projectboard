@@ -63,6 +63,9 @@ type contextDrawer struct {
 	acc      *widget.Accordion
 	sections []*ctxSection
 
+	git     *gitView              // a component's git state (gitview.go)
+	gitItem *widget.AccordionItem // its section, first while a component is shown
+
 	wiki        *wikiEntry
 	wikiPreview *widget.RichText
 	wikiPrevBtn *kbButton
@@ -185,6 +188,15 @@ func (u *ui) buildContextDrawer() *contextDrawer {
 		d.acc.Open(i)
 	}
 
+	// The git section, put first while a component is shown (refresh).
+	d.git = newGitView()
+	d.gitItem = widget.NewAccordionItem("Git", d.git.obj)
+	d.gitItem.Open = true
+	d.git.onLoaded = func(info *gitInfo) {
+		d.gitItem.Title = gitTitle(info)
+		d.acc.Refresh()
+	}
+
 	d.swatch = canvas.NewRectangle(color.Transparent)
 	d.swatch.CornerRadius = 4
 	d.swatch.SetMinSize(fyne.NewSize(14, 14))
@@ -262,6 +274,7 @@ func (d *contextDrawer) refresh() {
 		d.swatch.Refresh()
 		d.body.Hide()
 		d.empty.Show()
+		d.showGit()
 		return
 	}
 	d.empty.Hide()
@@ -295,7 +308,39 @@ func (d *contextDrawer) refresh() {
 	if d.wikiPreview.Visible() {
 		d.wikiPreview.ParseMarkdown(wiki)
 	}
+	d.showGit()
 	d.acc.Refresh()
+}
+
+// showGit puts the git section first while a component is shown, loading
+// its folder's state if the drawer is out, and takes it away otherwise
+// (a project has no folder).
+func (d *contextDrawer) showGit() {
+	var comp *Component
+	if d.key != "" && d.key[0] == 'c' {
+		comp = d.u.componentByID(d.key[2:])
+	}
+	at := -1
+	for i, it := range d.acc.Items {
+		if it == d.gitItem {
+			at = i
+		}
+	}
+	switch {
+	case comp == nil && at >= 0:
+		d.acc.Items = append(d.acc.Items[:at], d.acc.Items[at+1:]...)
+	case comp != nil && at < 0:
+		d.acc.Items = append([]*widget.AccordionItem{d.gitItem}, d.acc.Items...)
+	}
+	if comp == nil {
+		return
+	}
+	if d.git.dir != comp.Path {
+		d.gitItem.Title = "Git"
+	}
+	if d.pane.Visible() {
+		d.git.load(comp.Path, false)
+	}
 }
 
 // showTitle names the project or component shown.
@@ -558,8 +603,8 @@ func (u *ui) setContextDrawer(show bool) {
 		return
 	}
 	if show {
-		u.ctx.refresh()
 		u.ctx.pane.Show()
+		u.ctx.refresh()
 	} else {
 		u.ctx.flush()
 		if u.ctx.hasFocus() {

@@ -163,7 +163,11 @@ func (u *ui) researchDialog(c *Component, it *ContextItem) {
 		if p := u.board.Project(c.ProjectID); p != nil {
 			project = p.Name
 		}
-		u.startAgentTitled(c, "research", researchPrompt(c, project, task, out), it.ID)
+		var ch AgentChoice // the task's last model and effort, if any
+		if it.Agent != nil {
+			ch = *it.Agent
+		}
+		u.startAgentTitled(c, "research", researchPrompt(c, project, task, out), it.ID, ch)
 	}
 	update := func() {
 		if out.markdown || out.slides {

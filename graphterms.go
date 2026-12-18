@@ -1,0 +1,326 @@
+package main
+
+import (
+	"fmt"
+	"image/color"
+	"math"
+	"sort"
+	"time"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/driver/desktop"
+	"fyne.io/fyne/v2/widget"
+)
+
+// Every terminal a component has running in tmux (open in a tab of its
+// terminal page or not) shows on the graph as a small bright green dot
+// beside the component's node, linked to it by a short line, pulsing so a
+// busy component stands out. Clicking a dot says which agent task (or
+// research task) the terminal is working on; double-clicking it goes to
+// the terminal.
+//
+// While the graph is shown it asks tmux for the running terminals every
+// graphTermsRefresh, off the UI thread, and redraws the dots only when
+// they changed.
+
+// graphTermsRefresh is how often the graph lists tmux's terminals.
+const graphTermsRefresh = 2 * time.Second
+
+const (
+	termRadius = 5  // a terminal dot's radius, world units
+	termGap    = 12 // between the component's circle and its dots
+	termStep   = 0.6
+	termPulse  = 900 * time.Millisecond // one way: dim to bright
+)
+
+// termGreen is the terminal dots' bright green.
+var termGreen = color.NRGBA{0x39, 0xff, 0x14, 0xff}
+
+// graphTerm is a component terminal running in tmux.
+type graphTerm struct {
+	compID  string
+	session string
+	n       int    // tab number
+	task    string // ID of the task it was started for, "" if none
+	command string // what runs in it now
+}
+
+// graphTermsFrom groups the component terminals among panes by component
+// ID, each component's in tab order. An open tab's task counts when tmux
+// didn't say one (it may have been started after panes were listed).
+func graphTermsFrom(panes []tmuxPane, comps []*Component, tabs []*termTab) map[string][]graphTerm {
+	tabTask := map[string]string{}
+	for _, t := range tabs {
+		if t.Task != "" {
+			tabTask[t.Session] = t.Task
+		}
+	}
+	out := map[string][]graphTerm{}
+	for _, p := range panes {
+		for _, c := range comps {
+			n, ok := parseTabSession(c.ID, p.Session)
+			if !ok {
+				continue
+			}
+			task := p.Task
+			if task == "" {
+				task = tabTask[p.Session]
+			}
+			out[c.ID] = append(out[c.ID], graphTerm{compID: c.ID, session: p.Session, n: n,
+				task: task, command: p.Command})
+			break
+		}
+	}
+	for _, ts := range out {
+		sort.Slice(ts, func(i, j int) bool { return ts[i].n < ts[j].n })
+	}
+	return out
+}
+
+func sameGraphTerms(a, b map[string][]graphTerm) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, as := range a {
+		bs, ok := b[k]
+		if !ok || len(as) != len(bs) {
+			return false
+		}
+		for i := range as {
+			if as[i] != bs[i] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// termNode is a terminal's dot on the graph.
+type termNode struct {
+	t      graphTerm
+	parent *gnode
+	w      *termNodeWidget
+	glow   *canvas.Circle // pulsing ring around the dot
+	line   *canvas.Line   // to the component's node
+
+	cx, cy, sr float32 // screen centre and radius, for the pulse
+}
+
+// termOffset is where (world units, from its component's centre) the i'th
+// terminal dot of a component of radius r goes: on an arc round its upper
+// right, clockwise, clear of the label below.
+func termOffset(r float32, i int) (float32, float32) {
+	a := -math.Pi/2 + 0.6 + float64(i)*termStep
+	d := float64(r + termGap + termRadius)
+	return float32(math.Cos(a) * d), float32(math.Sin(a) * d)
+}
+
+// pollTerms lists tmux's terminals off the UI thread and shows them, if
+// the graph is still running by then; one asking at a time. The panes also
+// refresh which tasks run in which terminal.
+func (g *GraphView) pollTerms() {
+	if g.termsBusy || g.u == nil {
+		return
+	}
+	g.termsBusy = true
+	stop := g.stop
+	go func() {
+		panes := tmuxPanes()
+		fyne.Do(func() {
+			g.termsBusy = false
+			if stop == nil || g.stop != stop {
+				return // stopped (or restarted) meanwhile
+			}
+			g.u.setTaskTerms(panes)
+			g.setTerms(graphTermsFrom(panes, g.u.board.Components, g.u.TerminalTabs()))
+		})
+	}()
+}
+
+// setTerms shows terms as the components' terminal dots, if they changed.
+func (g *GraphView) setTerms(terms map[string][]graphTerm) {
+	if sameGraphTerms(terms, g.terms) {
+		return
+	}
+	g.terms = terms
+	g.rebuildTerms()
+	g.rebuildObjs()
+	g.layoutObjects()
+	g.Refresh()
+}
+
+// rebuildTerms makes the dots for the shown component nodes' terminals,
+// starting the pulse if there are any and the graph is running, stopping
+// it if there are none.
+func (g *GraphView) rebuildTerms() {
+	g.termNodes = g.termNodes[:0]
+	for _, n := range g.nodes {
+		if n.comp == nil {
+			continue
+		}
+		for _, t := range g.terms[n.comp.ID] {
+			tn := &termNode{t: t, parent: n}
+			c := canvas.NewCircle(termGreen)
+			c.StrokeColor = termGreen
+			c.StrokeWidth = 1.5
+			tn.w = newTermNodeWidget(g, tn, c)
+			tn.glow = canvas.NewCircle(color.Transparent)
+			tn.glow.StrokeWidth = 2
+			tn.line = canvas.NewLine(withAlpha(termGreen, 0xa0))
+			tn.line.StrokeWidth = 1.5
+			g.termNodes = append(g.termNodes, tn)
+		}
+	}
+	g.updateTermPulse()
+}
+
+// updateTermPulse runs the pulse while there are dots and the graph is
+// running, and stops it otherwise.
+func (g *GraphView) updateTermPulse() {
+	want := len(g.termNodes) > 0 && g.stop != nil
+	switch {
+	case want && g.termAnim == nil:
+		a := fyne.NewAnimation(termPulse, g.pulseTerms)
+		a.RepeatCount = fyne.AnimationRepeatForever
+		a.AutoReverse = true
+		a.Curve = fyne.AnimationEaseInOut
+		g.termAnim = a
+		a.Start()
+	case !want && g.termAnim != nil:
+		g.termAnim.Stop()
+		g.termAnim = nil
+	}
+}
+
+// pulseTerms is the pulse's frame f (0 dim .. 1 bright): the dots' fill
+// brightens and a ring swells out round each.
+func (g *GraphView) pulseTerms(f float32) {
+	for _, tn := range g.termNodes {
+		c := tn.w.circle
+		c.FillColor = withAlpha(termGreen, uint8(0x50+f*(0xff-0x50)))
+		c.Refresh()
+		r := tn.sr * (1.3 + 0.9*f)
+		tn.glow.StrokeColor = withAlpha(termGreen, uint8((1-f)*0xb0))
+		tn.glow.Resize(fyne.NewSize(2*r, 2*r))
+		tn.glow.Move(fyne.NewPos(tn.cx-r, tn.cy-r))
+		tn.glow.Refresh()
+	}
+}
+
+// termObjs are the dots' objects in draw order: lines and rings first, so
+// the dots are on top of them.
+func (g *GraphView) termObjs() (under, over []fyne.CanvasObject) {
+	for _, tn := range g.termNodes {
+		under = append(under, tn.line, tn.glow)
+		over = append(over, tn.w)
+	}
+	return under, over
+}
+
+// layoutTerms places each dot beside its component's node.
+func (g *GraphView) layoutTerms() {
+	counts := map[*gnode]int{}
+	for _, tn := range g.termNodes {
+		p := tn.parent
+		i := counts[p]
+		counts[p] = i + 1
+		dx, dy := termOffset(p.r, i)
+		c := g.toScreen(p.x+dx, p.y+dy)
+		r := max(termRadius*g.scale, 3)
+		tn.cx, tn.cy, tn.sr = c.X, c.Y, r
+		tn.w.Resize(fyne.NewSize(2*r, 2*r))
+		tn.w.Move(fyne.NewPos(c.X-r, c.Y-r))
+		tn.w.Refresh()
+
+		d := sqrt(dx*dx + dy*dy)
+		ux, uy := dx/d, dy/d
+		tn.line.Position1 = g.toScreen(p.x+ux*p.r, p.y+uy*p.r)
+		tn.line.Position2 = g.toScreen(p.x+dx-ux*termRadius, p.y+dy-uy*termRadius)
+		tn.line.Refresh()
+		if g.termAnim == nil { // no pulse to place the ring
+			tn.glow.Hide()
+		} else {
+			tn.glow.Show()
+		}
+	}
+}
+
+// termTaskText says what the terminal is working on.
+func (g *GraphView) termTaskText(t graphTerm) string {
+	it, kind := g.u.findTask(t.compID, t.task)
+	if it == nil {
+		return fmt.Sprintf("Terminal #%d: no agent task", t.n)
+	}
+	return fmt.Sprintf("Terminal #%d · %s: %s", t.n, kind, clip(oneLine(it.Text), 200))
+}
+
+// goToTerm shows the terminal, unless it has ended meanwhile (going to it
+// would start a new shell).
+func (g *GraphView) goToTerm(t graphTerm) {
+	if !tmuxHasSession(t.session) {
+		g.u.unlinkTaskTerm(t.session)
+		g.u.toast.show("That terminal has ended")
+		g.pollTerms()
+		return
+	}
+	g.u.goToTerminal(t.compID, t.session)
+}
+
+// termNodeWidget is a terminal's dot: click for its task, double-click to
+// go to it.
+type termNodeWidget struct {
+	widget.BaseWidget
+	g      *GraphView
+	tn     *termNode
+	circle *canvas.Circle
+}
+
+func newTermNodeWidget(g *GraphView, tn *termNode, c *canvas.Circle) *termNodeWidget {
+	w := &termNodeWidget{g: g, tn: tn, circle: c}
+	w.ExtendBaseWidget(w)
+	return w
+}
+
+func (w *termNodeWidget) CreateRenderer() fyne.WidgetRenderer {
+	return widget.NewSimpleRenderer(w.circle)
+}
+
+// Tapped says what the terminal is working on. Being DoubleTappable, it
+// comes after the double-tap delay, and not for a double-click.
+func (w *termNodeWidget) Tapped(*fyne.PointEvent) {
+	w.g.u.toast.show(w.g.termTaskText(w.tn.t))
+	w.g.TakeKeyboard()
+}
+
+func (w *termNodeWidget) DoubleTapped(*fyne.PointEvent) {
+	w.g.Deselect()
+	w.g.goToTerm(w.tn.t)
+}
+
+func (w *termNodeWidget) MouseIn(*desktop.MouseEvent) {
+	w.circle.StrokeWidth = 3
+	w.circle.Refresh()
+	if w.g.OnHover == nil {
+		return
+	}
+	t := w.tn.t
+	status := "idle"
+	if !isShellCommand(t.command) {
+		status = "running " + t.command
+	}
+	w.g.OnHover(fmt.Sprintf("Terminal #%d of %s  —  %s  ·  click: its task · double-click: go to it",
+		t.n, w.tn.parent.comp.Name, status))
+}
+
+func (w *termNodeWidget) MouseMoved(ev *desktop.MouseEvent) { w.g.moveRightDrag(ev) }
+
+func (w *termNodeWidget) MouseOut() {
+	w.circle.StrokeWidth = 1.5
+	w.circle.Refresh()
+	if w.g.OnHover != nil {
+		w.g.OnHover("")
+	}
+}
+
+func (w *termNodeWidget) Cursor() desktop.Cursor { return desktop.PointerCursor }

@@ -131,6 +131,12 @@ type GraphView struct {
 	bgDrag   bool              // a background drag is under way
 	panning  bool              // ... and it pans (rather than draws a box)
 
+	// Running terminals, as dots beside their components (graphterms.go).
+	terms     map[string][]graphTerm // by component ID, as tmux last said
+	termNodes []*termNode
+	termAnim  *fyne.Animation // the dots' pulse, nil while stopped
+	termsBusy bool            // tmux is being asked
+
 	stop    chan struct{}
 	OnHover func(text string)
 }
@@ -234,6 +240,7 @@ func (g *GraphView) Rebuild(projects []*Project, comps []*Component) {
 	g.hintBuf = ""
 	g.assignHints() // the old nodes' hints went with them
 	g.rebuildBoxes()
+	g.rebuildTerms() // the old nodes' terminal dots went with them
 	g.rebuildObjs()
 	if pinned {
 		g.u.save()
@@ -258,10 +265,13 @@ func (g *GraphView) rebuildObjs() {
 	for _, e := range g.edges {
 		g.objs = append(g.objs, e.line)
 	}
+	termsUnder, termsOver := g.termObjs()
+	g.objs = append(g.objs, termsUnder...)
 	g.objs = append(g.objs, g.selRing)
 	for _, n := range g.nodes {
 		g.objs = append(g.objs, n.w)
 	}
+	g.objs = append(g.objs, termsOver...)
 	for _, n := range g.nodes {
 		g.objs = append(g.objs, n.label)
 	}
@@ -709,15 +719,21 @@ func (g *GraphView) Start() {
 		return
 	}
 	g.stop = make(chan struct{})
+	g.updateTermPulse()
+	g.pollTerms()
 	go func(stop chan struct{}) {
 		t := time.NewTicker(16 * time.Millisecond)
 		defer t.Stop()
+		terms := time.NewTicker(graphTermsRefresh)
+		defer terms.Stop()
 		for {
 			select {
 			case <-stop:
 				return
 			case <-t.C:
 				fyne.Do(g.tick)
+			case <-terms.C:
+				fyne.Do(g.pollTerms)
 			}
 		}
 	}(g.stop)
@@ -728,6 +744,7 @@ func (g *GraphView) Stop() {
 		close(g.stop)
 		g.stop = nil
 	}
+	g.updateTermPulse() // stops the terminal dots' pulse
 }
 
 func (g *GraphView) tick() {
@@ -855,6 +872,7 @@ func (g *GraphView) layoutObjects() {
 		n.w.Refresh()
 	}
 	g.layoutBoxes()
+	g.layoutTerms()
 	g.layoutSelection()
 	g.layoutHalos()
 	g.layoutHints()

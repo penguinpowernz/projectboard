@@ -62,6 +62,9 @@ func taskTermsFrom(panes []tmuxPane, comps []*Component, tabs []*termTab) map[st
 // setTaskTerms takes the links from panes, redrawing what shows them if
 // they changed.
 func (u *ui) setTaskTerms(panes []tmuxPane) {
+	if u.info != nil {
+		u.info.setTermPanes(panes) // the component page's terminals card
+	}
 	links := taskTermsFrom(panes, u.board.Components, u.TerminalTabs())
 	if sameTaskTerms(links, u.taskTerms) {
 		return

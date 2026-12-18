@@ -21,7 +21,9 @@ import (
 // by the path does), the README.md from the component's folder rendered
 // across two columns with its context's lists (reminders, notes, tasks,
 // agent tasks, research) stacked as cards in the third, and its wiki page
-// rendered as markdown below. It is opened by
+// rendered as markdown below. While the component has terminals running
+// in tmux a card listing them heads the third column; clicking one goes to
+// that terminal. It is opened by
 // double-clicking a component card, or with p on a component's actions;
 // Esc or the Board button goes back.
 //
@@ -62,6 +64,11 @@ type infoPage struct {
 	sections []*ctxSection
 	heads    []*widget.Label
 	adds     []*pageEntry
+
+	termCard  fyne.CanvasObject // the running terminals card, hidden when there are none
+	termHead  *widget.Label
+	termList  *fyne.Container
+	termPanes []tmuxPane // what tmux last said (setTaskTerms), for the terminals card
 
 	wikiView  *widget.RichText
 	wikiTap   *doubleTapCard
@@ -121,8 +128,14 @@ func (u *ui) buildInfoPage() *infoPage {
 		p.sections = append(p.sections, s)
 		p.heads = append(p.heads, lbl)
 		p.adds = append(p.adds, add)
-		cells = append(cells, infoCard(container.NewBorder(lbl, add, nil, nil, scroll)))
+		cells = append(cells, infoCardTall(container.NewBorder(lbl, add, nil, nil, scroll), infoCardHeight))
 	}
+	// The component's running terminals, heading the third column.
+	p.termHead = widget.NewLabelWithStyle("Terminals", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	p.termList = container.NewVBox()
+	p.termCard = infoCard(container.NewBorder(p.termHead, nil, nil, nil, p.termList))
+	p.termCard.Hide()
+	cells = append([]fyne.CanvasObject{p.termCard}, cells...)
 	// The README from the component's folder, across the first two columns.
 	p.readme = widget.NewRichText()
 	p.readme.Wrapping = fyne.TextWrapWord
@@ -159,6 +172,120 @@ func (u *ui) buildInfoPage() *infoPage {
 func infoCard(content fyne.CanvasObject) fyne.CanvasObject {
 	bg := newThemeRect(theme.ColorNameInputBackground, theme.ColorNameSeparator, 10, 1)
 	return container.NewPadded(container.NewStack(bg, container.NewPadded(content)))
+}
+
+// infoCardHeight is how much taller than their content the context cards
+// in the third column are.
+const infoCardHeight = 1.5
+
+// infoCardTall is infoCard made scale times as tall as it needs to be, the
+// extra going to the content.
+func infoCardTall(content fyne.CanvasObject, scale float32) fyne.CanvasObject {
+	bg := newThemeRect(theme.ColorNameInputBackground, theme.ColorNameSeparator, 10, 1)
+	card := container.New(&tallLayout{scale: scale}, container.NewStack(bg, container.NewPadded(content)))
+	return container.NewPadded(card)
+}
+
+// tallLayout stacks its objects at full size, asking for scale times
+// their minimum height.
+type tallLayout struct{ scale float32 }
+
+func (l *tallLayout) Layout(objs []fyne.CanvasObject, size fyne.Size) {
+	for _, o := range objs {
+		o.Move(fyne.NewPos(0, 0))
+		o.Resize(size)
+	}
+}
+
+func (l *tallLayout) MinSize(objs []fyne.CanvasObject) fyne.Size {
+	var min fyne.Size
+	for _, o := range objs {
+		if o.Visible() {
+			min = min.Max(o.MinSize())
+		}
+	}
+	min.Height *= l.scale
+	return min
+}
+
+// setTermPanes takes what tmux says is running and redraws the terminals
+// card from it.
+func (p *infoPage) setTermPanes(panes []tmuxPane) {
+	p.termPanes = panes
+	p.refreshTerminals()
+}
+
+// infoTerminals is the shown component's running terminals, by tab number.
+func (p *infoPage) infoTerminals() []runningTerminal {
+	var out []runningTerminal
+	for _, r := range p.u.runningTerminalsFrom(p.termPanes) {
+		if r.Comp.ID == p.compID {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// refreshTerminals redraws the terminals card, hiding it when the
+// component has none running.
+func (p *infoPage) refreshTerminals() {
+	if !p.visible() {
+		return
+	}
+	titles := map[string]string{}
+	for _, pn := range p.termPanes {
+		titles[pn.Session] = pn.Title
+	}
+	terms := p.infoTerminals()
+	p.termList.Objects = p.termList.Objects[:0]
+	for _, r := range terms {
+		compID, session := r.Comp.ID, r.Session
+		b := newIconButton(infoTermLabel(r, titles[session]), theme.ComputerIcon(), func() {
+			p.goToTerminal(compID, session)
+		})
+		b.Importance = widget.LowImportance
+		b.Alignment = widget.ButtonAlignLeading
+		if !isShellCommand(r.Command) {
+			b.Icon = theme.NewSuccessThemedResource(theme.ComputerIcon())
+		}
+		p.termList.Add(b)
+	}
+	p.termList.Refresh()
+	p.termHead.SetText(fmt.Sprintf("Terminals (%d)", len(terms)))
+	if len(terms) == 0 {
+		p.termCard.Hide()
+	} else {
+		p.termCard.Show()
+	}
+}
+
+// infoTermLabel describes a running terminal on the terminals card: its
+// tab number, its title if it was given one, and what runs in it.
+func infoTermLabel(r runningTerminal, title string) string {
+	parts := []string{fmt.Sprintf("#%d", r.N)}
+	if t := strings.TrimSpace(title); t != "" {
+		parts = append(parts, t)
+	}
+	switch {
+	case !isShellCommand(r.Command):
+		parts = append(parts, "running "+r.Command)
+	case r.Command != "":
+		parts = append(parts, "idle ("+r.Command+")")
+	default:
+		parts = append(parts, "idle")
+	}
+	return strings.Join(parts, "  ·  ")
+}
+
+// goToTerminal goes to one of the component's terminals from the card,
+// unless it has ended meanwhile (going to it would start a new shell).
+func (p *infoPage) goToTerminal(compID, session string) {
+	if !tmuxHasSession(session) {
+		p.u.toast.show("That terminal has ended")
+		p.u.refreshTaskTerms()
+		return
+	}
+	p.u.goToTerminal(compID, session)
 }
 
 // visible reports whether the page is showing a component.
@@ -275,6 +402,7 @@ func (p *infoPage) refresh() {
 	if !p.wikiEdit.Visible() {
 		p.renderWiki(wiki)
 	}
+	p.refreshTerminals()
 }
 
 // loadReadme reads the README in dir off the UI thread (the folder may be

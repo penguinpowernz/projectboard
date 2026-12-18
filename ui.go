@@ -1236,6 +1236,7 @@ func (u *ui) settingsDialog() {
 	if s.AgentInOSTerminal {
 		agentWhere.SetSelectedIndex(1)
 	}
+	agentModels := u.agentModelSettings()
 	// Text size and colour theme: applied live while changing, saved on
 	// Save, undone on Cancel.
 	origZoom := textZoom(u.app)
@@ -1283,11 +1284,11 @@ func (u *ui) settingsDialog() {
 		colourSel.SetSelectedIndex(1)
 	}
 
-	help := widget.NewLabel("Defaults used by every component that doesn't override them.\nRun with sh -c in the component directory; $COMP_PATH and $PWD are set to its path.\nAgents (A in a component's actions) run the agent command with the agent task's text as its last argument; the agent terminal command gets that command line as \"$@\" (and the text as $AGENT_TASK).\nFile: " + u.board.path)
+	help := widget.NewLabel("Defaults used by every component that doesn't override them.\nRun with sh -c in the component directory; $COMP_PATH and $PWD are set to its path.\nAgents (A in a component's actions) run the agent command with the agent task's text as its last argument; the agent terminal command gets that command line as \"$@\" (and the text as $AGENT_TASK).\nAgent models are offered when an agent starts, one per line as \"Label = id\"; efforts are lowest first, comma separated; \"default\" passes no flag, and blank means the built-in lists.\nFile: " + u.board.path)
 	help.Importance = widget.LowImportance
 	help.Wrapping = fyne.TextWrapWord
 
-	d = newFormDialog("Settings", "Save", "Cancel", []*widget.FormItem{
+	d = newFormDialog("Settings", "Save", "Cancel", append(append([]*widget.FormItem{
 		widget.NewFormItem("Theme", themeSel),
 		widget.NewFormItem("Text size", zoomRow),
 		widget.NewFormItem("Project colour on", colourSel),
@@ -1299,8 +1300,7 @@ func (u *ui) settingsDialog() {
 		widget.NewFormItem("Agent command", agentE),
 		widget.NewFormItem("Start agents in", agentWhere),
 		widget.NewFormItem("Agent terminal command", agentTermE),
-		widget.NewFormItem("", help),
-	}, func(confirm bool) {
+	}, agentModels.items...), widget.NewFormItem("", help)), func(confirm bool) {
 		if !confirm {
 			if zoom != origZoom || chosenTheme() != origTheme {
 				applyTheme(u.app, origZoom, origTheme)
@@ -1322,6 +1322,7 @@ func (u *ui) settingsDialog() {
 		s.AgentCmd = strings.TrimSpace(agentE.Text)
 		s.AgentTerminalCmd = strings.TrimSpace(agentTermE.Text)
 		s.AgentInOSTerminal = agentWhere.SelectedIndex() == 1
+		agentModels.save()
 		if abs := graphSel.SelectedIndex() == 1; abs != s.GraphAbsolute {
 			s.GraphAbsolute = abs
 			u.graph.SetAbsolute(abs)

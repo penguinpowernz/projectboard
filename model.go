@@ -70,6 +70,13 @@ type Settings struct {
 	AgentCommit bool `json:"agent_commit,omitempty"`
 	// AgentSubagents is the last choice to tell the agent to use subagents.
 	AgentSubagents bool `json:"agent_subagents,omitempty"`
+
+	// AgentModels are the models and effort levels the agent start dialog
+	// offers, keyed by agent provider (agentmodels.go), e.g. "claude". A
+	// provider missing here gets its defaults.
+	AgentModels map[string]AgentModelConfig `json:"agent_models,omitempty"`
+	// AgentLast is the model and effort last chosen, by agent provider.
+	AgentLast map[string]AgentChoice `json:"agent_last,omitempty"`
 }
 
 // Defaults for the agent settings, used when they are left empty.
@@ -355,6 +362,9 @@ type ContextItem struct {
 	// ClosedAt is when the item was last ticked done (Unix seconds), so
 	// done agent tasks can be listed most recently closed first.
 	ClosedAt int64 `json:"closed_at,omitempty"`
+	// Agent is the model and effort an agent task was last started with
+	// (nil if never), the start dialog's preset for it.
+	Agent *AgentChoice `json:"agent,omitempty"`
 }
 
 // setDone ticks it done or open, noting when it was closed.
@@ -512,7 +522,11 @@ func (b *Board) CustomLabel(c *Component) string {
 // the agent command's words, then the task text as a single argument. A
 // text starting with "-" comes after "--", so the agent can't take it for
 // an option. It gives nil for a blank task.
-func (b *Board) AgentArgv(task string) []string {
+func (b *Board) AgentArgv(task string) []string { return b.AgentArgvWith(task, AgentChoice{}) }
+
+// AgentArgvWith is AgentArgv with the agent's flags for the model and
+// effort ch (agentmodels.go) after the agent command's words.
+func (b *Board) AgentArgvWith(task string, ch AgentChoice) []string {
 	task = strings.TrimSpace(task)
 	if task == "" {
 		return nil
@@ -521,6 +535,7 @@ func (b *Board) AgentArgv(task string) []string {
 	if len(argv) == 0 {
 		argv = []string{defaultAgentCmd}
 	}
+	argv = append(argv, b.agentChoiceArgs(ch)...)
 	if strings.HasPrefix(task, "-") {
 		argv = append(argv, "--")
 	}

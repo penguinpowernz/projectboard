@@ -25,8 +25,11 @@ import (
 // component has, or starts tab 1.
 //
 // + (or Ctrl+Shift+T) adds a tab, its x (or Ctrl+Shift+W) closes it, ending
-// its tmux session, and Ctrl+Shift+Left/Right (or PageUp/PageDown) switch
-// tabs. When tmux exits in a tab (the session ends or is detached) the tab
+// its tmux session, and Ctrl+Shift+Left/Right, Ctrl+Shift+PageUp/PageDown
+// or Ctrl+PageUp/PageDown switch tabs. With the page itself holding the
+// keyboard the plain keys work too (termtabkeys.go): PageUp/PageDown and
+// Left/Right switch tabs, n adds one and x kills the shown one, once
+// confirmed. When tmux exits in a tab (the session ends or is detached) the tab
 // is dropped; when the last one goes the board (or the component page the
 // terminal was opened from) is shown.
 //
@@ -42,6 +45,7 @@ type componentPage struct {
 	path   *PathLabel
 	hint   *widget.Label
 	task   *kbButton       // goes to the shown tab's task, if it was started for one
+	kill   *armButton      // kills the shown tab, once confirmed (x)
 	focus  *termPageFocus  // holds the keyboard while no terminal has it
 	body   *fyne.Container // holds the shown component's tabs
 	compID string          // component shown, "" when the page is hidden
@@ -83,7 +87,8 @@ func (u *ui) buildComponentPage() *componentPage {
 	cp.task = newIconButton("", theme.ListIcon(), u.goToShownTabTask)
 	cp.task.Importance = widget.LowImportance
 	cp.task.Hide()
-	head := container.NewBorder(nil, nil, back, container.NewHBox(cp.task, cp.hint),
+	cp.kill = u.newTermKillButton()
+	head := container.NewBorder(nil, nil, back, container.NewHBox(cp.task, cp.kill.b, cp.hint),
 		container.NewGridWithColumns(2, cp.title, cp.path))
 	cp.body = container.NewStack()
 	cp.focus = newTermPageFocus(u)
@@ -94,7 +99,7 @@ func (u *ui) buildComponentPage() *componentPage {
 }
 
 // termPageHint is shown in the terminal page's header.
-const termPageHint = "Ctrl+Shift+B: leave terminal · then a: agent tasks · b: back · Tab: terminal"
+const termPageHint = "Ctrl+PgUp/PgDn: switch tab · Ctrl+Shift+B: leave terminal · then ←/→ PgUp/PgDn: switch · n: new · x: kill · a: agent tasks · b: back · Tab: terminal"
 
 // terminalUnfocusShortcut (Ctrl+Shift+B), typed in a terminal, gives the
 // keyboard back to the terminal page. Like the other Ctrl+Shift keys it
@@ -127,6 +132,8 @@ func (u *ui) terminalShortcuts() []struct {
 		{&desktop.CustomShortcut{KeyName: fyne.KeyPageDown, Modifier: mod}, next},
 		{&desktop.CustomShortcut{KeyName: fyne.KeyLeft, Modifier: mod}, prev},
 		{&desktop.CustomShortcut{KeyName: fyne.KeyPageUp, Modifier: mod}, prev},
+		{termNextTabShortcut, next},
+		{termPrevTabShortcut, prev},
 	}
 }
 
@@ -194,6 +201,7 @@ func (u *ui) hideComponentPage() {
 func (u *ui) leaveComponentPage() {
 	cp := u.cpage
 	cp.compID, cp.back = "", ""
+	cp.disarmTermKill()
 	cp.body.Objects = nil
 	cp.body.Refresh()
 	cp.pane.Hide()
@@ -387,7 +395,10 @@ func (u *ui) addTerminalTab(c *Component, set *termSet, n int, spec tabSpec) *te
 func (u *ui) addTerminalShortcuts(term *terminal.Terminal) {
 	for _, sc := range u.terminalShortcuts() {
 		fn := sc.fn
-		term.AddShortcut(sc.s, func(fyne.Shortcut) { fn() })
+		term.AddShortcut(sc.s, func(s fyne.Shortcut) {
+			swallowTerminalCtrlKey(s) // Ctrl+PageUp mustn't send ^P too
+			fn()
+		})
 	}
 	// The running-terminals list: Ctrl+T itself is left to the program in
 	// the terminal (the terminal would get ^T as well as the shortcut).
@@ -469,6 +480,7 @@ func (u *ui) switchTerminalTab(delta int) {
 // focusTerminalTab (Tab on the terminal page) gives the shown tab's
 // terminal the keyboard.
 func (u *ui) focusTerminalTab() {
+	u.cpage.disarmTermKill()
 	if set := u.cpage.sets[u.cpage.compID]; set != nil {
 		if t := set.selected(); t != nil {
 			u.win.Canvas().Focus(t.Term)
@@ -479,6 +491,7 @@ func (u *ui) focusTerminalTab() {
 // focusTerminalPage gives the terminal page itself the keyboard, so no
 // terminal has it.
 func (u *ui) focusTerminalPage() {
+	u.cpage.disarmTermKill()
 	if u.cpage.compID != "" {
 		u.win.Canvas().Focus(u.cpage.focus)
 	}
@@ -502,9 +515,13 @@ func (u *ui) refocusTerminalPage() {
 }
 
 // typedRune handles a rune typed on the terminal page while no terminal
-// has the keyboard: b goes back, a opens the component's agent task picker.
+// has the keyboard: b goes back, a opens the component's agent task picker,
+// and the tab keys n and x (termTabRune) add and kill tabs.
 func (cp *componentPage) typedRune(u *ui, r rune) {
 	if cp.compID == "" || modals.top() != nil {
+		return
+	}
+	if u.termTabRune(r) {
 		return
 	}
 	switch r {
@@ -518,9 +535,13 @@ func (cp *componentPage) typedRune(u *ui, r rune) {
 }
 
 // typedKey handles a key typed on the terminal page while no terminal has
-// the keyboard: Tab focuses the shown terminal.
+// the keyboard: Tab focuses the shown terminal, and the tab keys
+// (termTabKey) switch tabs and confirm or cancel a kill.
 func (cp *componentPage) typedKey(u *ui, k *fyne.KeyEvent) {
 	if cp.compID == "" || modals.top() != nil {
+		return
+	}
+	if u.termTabKey(k.Name) {
 		return
 	}
 	if k.Name == fyne.KeyTab {

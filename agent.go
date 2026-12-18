@@ -249,14 +249,32 @@ func sortDone(done []*ContextItem) {
 // (taskterm.go), so each can be reached from the other.
 //
 // It asks first which extra instructions to add to the task (see
-// agentOptions): a review for bugs and security issues, and a commit.
+// agentOptions): a review for bugs and security issues, and a commit, and
+// which model and effort to run it with, kept on the task for next time.
 func (u *ui) startAgent(c *Component, it *ContextItem) {
-	u.agentOptions(c, it.Text, func(prompt string) {
+	u.agentOptions(c, it.Text, it.Agent, func(prompt string, ch AgentChoice) {
 		if u.componentByID(c.ID) != c {
 			return
 		}
-		u.startAgentTitled(c, agentName(u.board), prompt, it.ID)
+		u.keepAgentChoice(ch, it)
+		u.startAgentTitled(c, agentName(u.board), prompt, it.ID, ch)
 	})
+}
+
+// keepAgentChoice notes ch on each of tasks, as the model and effort they
+// were last started with, and saves the board if that changed anything.
+func (u *ui) keepAgentChoice(ch AgentChoice, tasks ...*ContextItem) {
+	changed := false
+	for _, t := range tasks {
+		if t.Agent == nil || *t.Agent != ch {
+			c := ch
+			t.Agent = &c
+			changed = true
+		}
+	}
+	if changed {
+		u.save()
+	}
 }
 
 // startAgentOnTasks runs the configured agent on several of c's agent
@@ -272,11 +290,12 @@ func (u *ui) startAgentOnTasks(c *Component, tasks []*ContextItem) {
 	for i, t := range tasks {
 		texts[i] = t.Text
 	}
-	u.agentOptions(c, agentTasksText(texts), func(prompt string) {
+	u.agentOptions(c, agentTasksText(texts), tasks[0].Agent, func(prompt string, ch AgentChoice) {
 		if u.componentByID(c.ID) != c {
 			return
 		}
-		u.startAgentTitled(c, agentName(u.board), prompt, tasks[0].ID)
+		u.keepAgentChoice(ch, tasks...)
+		u.startAgentTitled(c, agentName(u.board), prompt, tasks[0].ID, ch)
 	})
 }
 
@@ -302,9 +321,9 @@ func agentTasksText(tasks []string) string {
 
 // startAgentTitled runs the agent on task (the prompt) in c's folder,
 // with title for the terminal tab, which is linked to the context item
-// with ID taskID (if not "").
-func (u *ui) startAgentTitled(c *Component, title, task, taskID string) {
-	argv := u.board.AgentArgv(task)
+// with ID taskID (if not ""), and with the model and effort ch.
+func (u *ui) startAgentTitled(c *Component, title, task, taskID string, ch AgentChoice) {
+	argv := u.board.AgentArgvWith(task, ch)
 	if argv == nil {
 		showErr(errors.New("the agent task is empty"), u.win)
 		return

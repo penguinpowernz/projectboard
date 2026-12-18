@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/test"
 )
 
@@ -153,4 +154,63 @@ func TestReadmeModalKeys(t *testing.T) {
 		t.Fatal("component page not shown after p")
 	}
 	u.hideInfoPage()
+}
+
+// TestInfoPageTerminals checks that the component page lists the
+// component's running terminals in a card heading the third column, and
+// hides the card when it has none.
+func TestInfoPageTerminals(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	b := &Board{
+		path: filepath.Join(t.TempDir(), "board.json"),
+		Components: []*Component{
+			{ID: "c1", Name: "one", Path: t.TempDir()},
+			{ID: "c2", Name: "two", Path: t.TempDir()},
+		},
+	}
+	u := newUI(a, b)
+	c := b.Components[0]
+	u.showInfoPage(c)
+	p := u.info
+
+	p.setTermPanes(nil)
+	if p.termCard.Visible() {
+		t.Fatal("terminals card shown with no terminals running")
+	}
+
+	p.setTermPanes([]tmuxPane{
+		{Session: tabSession("c1", 2), PWD: c.Path, Command: "claude", Title: "fix it"},
+		{Session: tabSession("c1", 1), PWD: c.Path, Command: "bash"},
+		{Session: tabSession("c2", 1), PWD: "/", Command: "vim"},
+		{Session: "other", PWD: "/", Command: "top"},
+	})
+	if !p.termCard.Visible() {
+		t.Fatal("terminals card hidden with terminals running")
+	}
+	var got []string
+	for _, o := range p.termList.Objects {
+		got = append(got, o.(*kbButton).Text)
+	}
+	want := []string{"#1  ·  idle (bash)", "#2  ·  fix it  ·  running claude"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("terminals card lists %q, want %q", got, want)
+	}
+
+	// The card follows the panes tmux reports, via setTaskTerms.
+	u.setTaskTerms([]tmuxPane{{Session: tabSession("c2", 1), Command: "vim"}})
+	if p.termCard.Visible() {
+		t.Fatal("terminals card still shown once the component's terminals ended")
+	}
+}
+
+// TestInfoPageCardHeight checks that the third column's context cards are
+// half as tall again as their content needs.
+func TestInfoPageCardHeight(t *testing.T) {
+	r := canvas.NewRectangle(nil)
+	r.SetMinSize(fyne.NewSize(40, 100))
+	l := &tallLayout{scale: infoCardHeight}
+	if got := l.MinSize([]fyne.CanvasObject{r}); got.Height != 150 || got.Width != 40 {
+		t.Fatalf("tall card min size %v, want 40x150", got)
+	}
 }

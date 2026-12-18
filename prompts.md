@@ -417,3 +417,14 @@ the cards on the right column each need to be 1.5x as high
 --on the agent tasks table only the direct project parent need to be shown. the
 text of the task should be given a bit more space and there should be a play
 button that will send it to claude.--
+
+# task 72
+
+on the component page, if the component currently has active terminals they
+should be shown in a card at the top of the right hand column.
+
+# task 73
+
+the cards on the component page seem to have a min height. but they should be
+able to be pretty small if its just the title and the text entry. so the space
+in the middle should collapse.

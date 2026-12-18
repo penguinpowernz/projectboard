@@ -50,13 +50,9 @@ func (u *ui) currentComponentActions() {
 }
 
 // currentComponentHeader is the glass modal's header: the component's
-// project's name in big letters (its own name if it has no project), with
-// its path beneath.
+// name in big letters, with its path beneath.
 func (u *ui) currentComponentHeader(c *Component) fyne.CanvasObject {
 	name := c.Name
-	if p := u.board.Project(c.ProjectID); p != nil && strings.TrimSpace(p.Name) != "" {
-		name = p.Name
-	}
 	if strings.TrimSpace(name) == "" {
 		name = "Component"
 	}

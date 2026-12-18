@@ -340,10 +340,10 @@ func sectionTitle(s *ctxSection, items []*ContextItem) string {
 // itemRow is one item of the drawer's context. A component's agent tasks
 // end with a blue play button that starts the agent on the task, asking
 // first for the extra instructions (agentOptions), as Enter does in the
-// agent task picker.
+// agent task picker. Done tasks get no play button.
 func (d *contextDrawer) itemRow(s *ctxSection, it *ContextItem) fyne.CanvasObject {
 	row := d.u.ctxItemRow(d.key, s, it, d.changed)
-	if s.key != 'a' || !strings.HasPrefix(d.key, "c:") {
+	if s.key != 'a' || !strings.HasPrefix(d.key, "c:") || it.Done {
 		return row
 	}
 	c := d.u.componentByID(strings.TrimPrefix(d.key, "c:"))

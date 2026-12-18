@@ -151,6 +151,37 @@ func TestAgentTasksPage(t *testing.T) {
 	}
 }
 
+func TestAgentTasksPageDoneHasNoPlay(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	b := &Board{
+		path:       filepath.Join(t.TempDir(), "board.json"),
+		Projects:   []*Project{{ID: "p1", Name: "Inner", Color: "#ff0000"}},
+		Components: []*Component{{ID: "c1", Name: "zeta", Path: "/tmp/z", ProjectID: "p1"}},
+		Contexts: map[string]*Context{
+			"c:c1": {AgentTasks: []*ContextItem{{ID: "1", Text: "open"}, {ID: "2", Text: "closed", Done: true, ClosedAt: 1}}},
+		},
+	}
+	u := newUI(a, b)
+	u.setView(viewAgentTasks)
+	p := u.itemPages[viewAgentTasks]
+	p.hide.SetChecked(false)
+	if n := len(p.rows.Objects); n != 2 {
+		t.Fatalf("%d agent task rows, want 2", n)
+	}
+	for i, want := range []int{1, 0} { // open first, done last
+		n := 0
+		walkObjects(t, p.rows.Objects[i], func(o fyne.CanvasObject) {
+			if b, ok := o.(*kbButton); ok && b.Icon == theme.MediaPlayIcon() {
+				n++
+			}
+		})
+		if n != want {
+			t.Fatalf("row %d has %d play buttons, want %d", i, n, want)
+		}
+	}
+}
+
 // walkObjects calls f on o and everything inside it, widgets' parts too.
 func walkObjects(t *testing.T, o fyne.CanvasObject, f func(fyne.CanvasObject)) {
 	f(o)

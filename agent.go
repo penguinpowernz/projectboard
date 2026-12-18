@@ -80,6 +80,7 @@ func (u *ui) agentTaskPickerAt(c *Component, current string) {
 		reload:          load,
 		createWhat:      "agent task",
 		createKeepsOpen: true,
+		createOnlyOver:  35, // longer text is a new task, not a search
 		create: func(text string) {
 			if u.componentByID(c.ID) != c {
 				return

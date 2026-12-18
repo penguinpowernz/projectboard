@@ -274,7 +274,7 @@ func (u *ui) itemRowView(p *itemsPage, r itemRow) fyne.CanvasObject {
 	if r.comp != nil {
 		compName = componentTitle(r.comp)
 	}
-	if p.view == viewAgentTasks && r.comp != nil {
+	if p.view == viewAgentTasks && r.comp != nil && !r.item.Done {
 		item = container.NewBorder(nil, nil, u.agentPlayButton(r.comp, p.section, r.item), nil, item)
 	}
 	row := container.New(&columnsLayout{widths: p.cols}, item, colourChip(projName, col), colourChip(compName, col))

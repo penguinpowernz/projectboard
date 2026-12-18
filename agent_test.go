@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -460,5 +461,103 @@ func TestAgentTasksDoneMostRecentlyClosedFirst(t *testing.T) {
 	it.setDone(false)
 	if it.ClosedAt != 0 || it.Done {
 		t.Error("setDone(false) did not reopen the item")
+	}
+}
+
+// TestAgentPickerLongTextOnlyCreates checks that once the filter text is
+// longer than 35 characters the agent task picker stops filtering: an
+// existing task the text still matches is no longer offered, and Enter
+// adds the text as a new task.
+func TestAgentPickerLongTextOnlyCreates(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	b := &Board{
+		path:       filepath.Join(t.TempDir(), "board.json"),
+		Components: []*Component{{ID: "c1", Name: "one", Path: t.TempDir()}},
+	}
+	long := "fix the login page so the session cookie persists"
+	b.EnsureContext("c:c1").AgentTasks = []*ContextItem{{ID: "t1", Text: long}}
+	u := newUI(a, b)
+	u.agentTaskPicker(b.Components[0])
+	defer func() {
+		for modals.closeTop() {
+		}
+	}()
+	e, ok := u.win.Canvas().Focused().(*switcherEntry)
+	if !ok {
+		t.Fatalf("focus on %T, want the picker's filter", u.win.Canvas().Focused())
+	}
+	tasks := func() []*ContextItem { return b.ContextFor("c:c1").AgentTasks }
+
+	// 36 characters of the task's text: it no longer matches, so Enter
+	// creates rather than starting the agent on the existing task.
+	q := long[:36]
+	e.SetText(q)
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
+	if n := len(tasks()); n != 2 || tasks()[1].Text != q {
+		t.Fatalf("Enter on %d-char text: %d tasks, want the text added", len(q), n)
+	}
+	if modals.top() == nil {
+		t.Fatal("picker closed after create")
+	}
+
+	// The exact text of an existing task isn't offered as a new one.
+	e.SetText(long)
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
+	if n := len(tasks()); n != 2 {
+		t.Fatalf("Enter on an existing task's text: %d tasks, want 2", n)
+	}
+}
+
+// TestAgentPickerArmedRowRed checks that while d (delete) or x (kill its
+// terminals) asks "Really?" in the agent task picker, the selected row's
+// whole background turns red, and goes back once cancelled.
+func TestAgentPickerArmedRowRed(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	b := &Board{
+		path:       filepath.Join(t.TempDir(), "board.json"),
+		Components: []*Component{{ID: "c1", Name: "one", Path: t.TempDir()}},
+	}
+	b.EnsureContext("c:c1").AgentTasks = []*ContextItem{{ID: "t1", Text: "first"}, {ID: "t2", Text: "second"}}
+	u := newUI(a, b)
+	u.agentTaskPicker(b.Components[0])
+	defer func() {
+		for modals.closeTop() {
+		}
+	}()
+	e, ok := u.win.Canvas().Focused().(*switcherEntry)
+	if !ok {
+		t.Fatalf("focus on %T, want the picker's filter", u.win.Canvas().Focused())
+	}
+	red := func() (rows []string) {
+		walkObjects(t, u.win.Canvas().Overlays().Top(), func(o fyne.CanvasObject) {
+			st, ok := o.(*fyne.Container)
+			if !ok || len(st.Objects) != 2 {
+				return
+			}
+			bg, ok := st.Objects[0].(*canvas.Rectangle)
+			row, ok2 := st.Objects[1].(*fyne.Container)
+			if !ok || !ok2 || len(row.Objects) == 0 {
+				return
+			}
+			if lbl, ok := row.Objects[0].(*widget.Label); ok && lbl.Text != "" && bg.FillColor == armedRowColor {
+				rows = append(rows, lbl.Text)
+			}
+		})
+		return rows
+	}
+	if got := red(); len(got) != 0 {
+		t.Fatalf("red rows before arming: %v", got)
+	}
+	for _, r := range []rune{'d', 'x'} {
+		e.TypedRune(r)
+		if got := red(); len(got) != 1 || !strings.HasPrefix(got[0], armText) || !strings.HasSuffix(got[0], "“first”") {
+			t.Fatalf("%c: red rows %v, want just the armed first row", r, got)
+		}
+		e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyEscape})
+		if got := red(); len(got) != 0 {
+			t.Fatalf("%c: red rows after Escape: %v", r, got)
+		}
 	}
 }

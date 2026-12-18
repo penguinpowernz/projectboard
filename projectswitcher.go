@@ -4,6 +4,7 @@ import (
 	"image/color"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -88,6 +89,10 @@ var currentRowColor = color.NRGBA{R: 0x26, G: 0x8b, B: 0xd2, A: 0x50}
 // markedRowColor is the background of a switcher row marked by the user.
 var markedRowColor = color.NRGBA{R: 0x26, G: 0x8b, B: 0xd2, A: 0xc0}
 
+// armedRowColor is the background of a switcher row asking "Really?" (an
+// action with confirm set, e.g. delete, armed on it).
+var armedRowColor = color.NRGBA{R: 0xdc, G: 0x32, B: 0x2f, A: 0xc0}
+
 // switcher describes a fuzzy-select modal.
 type switcher struct {
 	title       string
@@ -111,6 +116,10 @@ type switcher struct {
 	// cleared, the items reloaded and the new item (by its match text)
 	// selected.
 	createKeepsOpen bool
+	// createOnlyOver, if positive, stops filtering once the trimmed filter
+	// text is longer than this many characters: only the create row is
+	// shown then (or an item whose match text is exactly that text).
+	createOnlyOver int
 
 	// keys are extra actions on the selected item, e.g. x to kill a
 	// terminal. reload, if set, gives the items afresh after an action
@@ -210,6 +219,9 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 			}
 			if it.marked {
 				bg.FillColor = markedRowColor
+			}
+			if armed >= 0 && id == sel {
+				bg.FillColor = armedRowColor
 			}
 			bg.Refresh()
 			row := stack.Objects[1].(*fyne.Container)
@@ -378,6 +390,14 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 				if strings.EqualFold(strings.TrimSpace(t), name) {
 					newName = "" // already exists
 					break
+				}
+			}
+		}
+		if name := strings.TrimSpace(q); s.createOnlyOver > 0 && utf8.RuneCountInString(name) > s.createOnlyOver {
+			matches = nil // too long to be a search: just the create row
+			for i, t := range texts {
+				if strings.EqualFold(strings.TrimSpace(t), name) {
+					matches = append(matches, i)
 				}
 			}
 		}

@@ -61,6 +61,12 @@ type Settings struct {
 	// sh -c in the component's folder, with the agent's argv as the
 	// positional parameters ("$@"). Empty means defaultAgentTerminalCmd.
 	AgentTerminalCmd string `json:"agent_terminal_cmd,omitempty"`
+
+	// AgentReview and AgentCommit are the last choices in the agent start
+	// dialog (agentoptions.go): ask the agent to review its changes for
+	// bugs and security issues, and to commit them, when it is done.
+	AgentReview bool `json:"agent_review,omitempty"`
+	AgentCommit bool `json:"agent_commit,omitempty"`
 }
 
 // Defaults for the agent settings, used when they are left empty.

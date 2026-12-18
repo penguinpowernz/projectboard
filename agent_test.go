@@ -92,8 +92,16 @@ func TestAgentPickerStartsInOSTerminal(t *testing.T) {
 	}
 	entry.SetText("pwned")
 	entry.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
+	// The start options dialog comes next; Enter starts with none ticked.
+	top = modals.top()
+	if top == nil || top.onKey == nil || top.onRune == nil {
+		t.Fatal("agent options dialog not open after Enter")
+	}
+	if !top.onKey(&fyne.KeyEvent{Name: fyne.KeyReturn}) {
+		t.Fatal("Enter not taken by the options dialog")
+	}
 	if modals.top() != nil {
-		t.Fatal("picker still open after Enter")
+		t.Fatal("a modal is still open after starting")
 	}
 
 	var out []byte

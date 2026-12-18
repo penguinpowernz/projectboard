@@ -138,8 +138,16 @@ func openFirst(items []*ContextItem) []*ContextItem {
 // embedded tab quotes every word for tmux (shellJoin), and the OS terminal
 // command gets them as "$@". An embedded tab is linked to the task
 // (taskterm.go), so each can be reached from the other.
+//
+// It asks first which extra instructions to add to the task (see
+// agentOptions): a review for bugs and security issues, and a commit.
 func (u *ui) startAgent(c *Component, it *ContextItem) {
-	u.startAgentTitled(c, agentName(u.board), it.Text, it.ID)
+	u.agentOptions(c, it.Text, func(prompt string) {
+		if u.componentByID(c.ID) != c {
+			return
+		}
+		u.startAgentTitled(c, agentName(u.board), prompt, it.ID)
+	})
 }
 
 // startAgentTitled runs the agent on task (the prompt) in c's folder,

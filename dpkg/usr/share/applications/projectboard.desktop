@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Project Board
+GenericName=Project Manager
+Comment=Manage projects, components and tasks
+Exec=projectboard
+Icon=projectboard
+Terminal=false
+Categories=Development;ProjectManagement;
+Keywords=project;tasks;kanban;board;
+StartupNotify=true
+Actions=toggle;hidden;
+
+[Desktop Action toggle]
+Name=Show/Hide Window
+Exec=projectboard --toggle
+
+[Desktop Action hidden]
+Name=Start in Tray
+Exec=projectboard --hidden

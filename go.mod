@@ -4,11 +4,11 @@ go 1.27.4
 
 require (
 	fyne.io/fyne/v2 v2.8.4-rc2
+	fyne.io/systray v1.12.3-0.20260810170012-af4e8e793ec4
 	github.com/fyne-io/terminal v0.0.0-20261212211132-0b02288ed32b
 )
 
 require (
-	fyne.io/systray v1.12.3-0.20260810170012-af4e8e793ec4 // indirect
 	github.com/ActiveState/termtest/conpty v0.5.0 // indirect
 	github.com/Azure/go-ansiterm v0.0.0-20170929234023-d6e3b3328b78 // indirect
 	github.com/BurntSushi/toml v1.6.0 // indirect

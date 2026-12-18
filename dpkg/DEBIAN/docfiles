@@ -1,0 +1,6 @@
+# Files listed here are installed into usr/share/doc/<package> under their base
+# name, rather than at their own path in the repo.  One path per line, relative
+# to the package directory.  Lines starting with '#' are comments.
+#
+# Use `ian doc <file>` to add a file here, which also records its
+# destination and md5 sum in DEBIAN/md5sums.

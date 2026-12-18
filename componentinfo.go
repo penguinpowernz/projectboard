@@ -462,8 +462,8 @@ func (p *infoPage) buildBar(c *Component) {
 		actions = p.u.componentKeyActions(c)
 	}
 	for _, a := range actions {
-		if p.sub == nil && (a.key == 'p' || a.key == 'P' || a.key == 'c') {
-			continue // this page, its README, and Copy path (the button by the path)
+		if p.sub == nil && (a.key == 'p' || a.key == 'c') {
+			continue // its README (this page's), and Copy path (the button by the path)
 		}
 		run := a.run
 		press := func() {

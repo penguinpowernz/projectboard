@@ -103,11 +103,12 @@ func TestCtrlGShowsCurrentActions(t *testing.T) {
 	if !top.onRune('p') {
 		t.Fatal("p not taken")
 	}
-	if modals.top() != nil {
-		t.Fatal("modal still open after p")
+	readme := modals.top()
+	if readme == nil || !readme.onRune('p') {
+		t.Fatal("p did not open the README modal, or p again was not taken")
 	}
 	if !u.info.visible() || u.info.compID != b.Components[0].ID {
-		t.Fatal("p did not open c1's page")
+		t.Fatal("p, p did not open c1's page")
 	}
 }
 

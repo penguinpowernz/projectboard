@@ -65,6 +65,9 @@ func terminalItem(r runningTerminal, projectPath string) switcherItem {
 	} else if r.Command != "" {
 		status = "idle (" + r.Command + ")"
 	}
+	if txt, c := agentStateLabel(r.State); txt != "" && !isShellCommand(r.Command) {
+		status, col = txt+" ("+r.Command+")", c
+	}
 	where := tildePath(r.PWD)
 	if where == "" {
 		where = "?"

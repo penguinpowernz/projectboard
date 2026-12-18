@@ -27,8 +27,8 @@ func (u *ui) componentActions(c *Component) {
 // componentKeyActions lists what can be done with c, each with its key. The
 // actions modal and the graph's floating action bar both use it, so a key
 // does the same thing in each (the component page shows them all but p,
-// which opens that page, and Shift+P, which shows the README that page
-// does, in a modal: readme.go). t opens a Terminal sub-menu (sub): t
+// which shows the README that page already shows, in a modal: readme.go;
+// p again there opens the component page). t opens a Terminal sub-menu (sub): t
 // again for the embedded terminal page, o for the configured OS terminal.
 // a picks one of c's agent tasks to start the agent on (agent.go); it
 // takes the place of the context drawer's a hotkey (add an agent task)
@@ -48,8 +48,7 @@ func (u *ui) componentKeyActions(c *Component) []keyAction {
 		custom = "Editor"
 	}
 	return []keyAction{
-		{key: 'p', label: "Open component page", short: "Page", icon: theme.InfoIcon(), run: func() { u.showInfoPage(c) }},
-		{key: 'P', label: "Show README", short: "README", icon: theme.FileTextIcon(), run: func() { u.showReadmeModal(c) }},
+		{key: 'p', label: "Show README", short: "README", icon: theme.FileTextIcon(), run: func() { u.showReadmeModal(c) }},
 		{key: 't', label: "Terminal…", short: "Terminal…", icon: theme.ComputerIcon(), sub: []keyAction{
 			{key: 't', label: "Open embedded terminal", short: "Embedded", icon: theme.ComputerIcon(), run: func() { u.showComponentPage(c) }},
 			cmd('o', "Open OS terminal", "OS terminal", theme.ComputerIcon(), u.board.TerminalCmd(c)),

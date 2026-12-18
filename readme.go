@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -168,8 +167,8 @@ func (u *ui) readmeModalWidth() float32 {
 
 // showReadmeModal shows c's README rendered as markdown in a floating
 // modal, sized by readmeModalWidth and most of the window's height. It is
-// opened with Shift+P on a component's actions (graph bar or actions
-// modal); p (or P again) closes it and opens the component page, and the
+// opened with p on a component's actions (graph bar or actions
+// modal); p again closes it and opens the component page, and the
 // arrow and page keys scroll it.
 func (u *ui) showReadmeModal(c *Component) {
 	rt := widget.NewRichText()
@@ -177,7 +176,7 @@ func (u *ui) showReadmeModal(c *Component) {
 	rt.ParseMarkdown("*Loading README…*")
 	scroll := container.NewVScroll(rt)
 
-	hint := widget.NewLabel("P opens the component page · Esc to close")
+	hint := widget.NewLabel("p opens the component page · Esc to close")
 	hint.Importance = widget.LowImportance
 	content := container.NewBorder(NewPathLabel(tildePath(c.Path)), hint, nil, nil, scroll)
 
@@ -212,7 +211,7 @@ func (u *ui) showReadmeModal(c *Component) {
 	}
 	line := theme.TextSize() * 3
 	modals.showWithKeys(d, func(r rune) bool {
-		if unicode.ToLower(r) == 'p' {
+		if r == 'p' {
 			d.Hide()
 			u.showInfoPage(c)
 			return true

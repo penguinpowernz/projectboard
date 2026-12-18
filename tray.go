@@ -62,7 +62,12 @@ func (u *ui) listen() {
 			}
 			line, _ := bufio.NewReader(conn).ReadString('\n')
 			conn.Close()
-			switch strings.TrimSpace(line) {
+			line = strings.TrimSpace(line)
+			if st, session, ok := parseStateCmd(line); ok {
+				fyne.Do(func() { u.agentStateReported(st, session) })
+				continue
+			}
+			switch line {
 			case cmdToggle:
 				fyne.Do(u.summonWindow)
 			case cmdShow:

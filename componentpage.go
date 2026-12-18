@@ -637,6 +637,7 @@ type runningTerminal struct {
 	PWD     string   // working directory of the session's active pane
 	Command string   // what runs in that pane, e.g. "bash" or "claude"
 	PID     int
+	State   string    // what a Claude Code hook last reported (hook.go), "" if none
 	Active  time.Time // last activity in the session, zero if unknown
 }
 
@@ -658,7 +659,7 @@ func (u *ui) runningTerminalsFrom(panes []tmuxPane) []runningTerminal {
 		for _, c := range u.board.Components {
 			if n, ok := parseTabSession(c.ID, p.Session); ok {
 				r := runningTerminal{Comp: c, N: n, Session: p.Session, Tab: open[p.Session],
-					PWD: p.PWD, Command: p.Command, PID: p.PID}
+					PWD: p.PWD, Command: p.Command, PID: p.PID, State: p.State}
 				if p.Activity > 0 {
 					r.Active = time.Unix(p.Activity, 0)
 				}

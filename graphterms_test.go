@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/driver/desktop"
 )
 
 func TestGraphTermsFrom(t *testing.T) {
@@ -111,5 +113,34 @@ func TestGraphTerminalDots(t *testing.T) {
 	g.Stop()
 	if g.termAnim != nil {
 		t.Fatal("stopping the graph should stop the pulse")
+	}
+}
+
+func TestTermTitleLabelOnHover(t *testing.T) {
+	if got := termTitle(graphTerm{n: 2, title: "build"}); got != "build" {
+		t.Fatalf("title = %q", got)
+	}
+	if got := termTitle(graphTerm{n: 2}); got != "Terminal #2" {
+		t.Fatalf("fallback title = %q", got)
+	}
+	panes := []tmuxPane{{Session: "pb-c1_3", Command: "bash", Title: "build"}}
+	got := graphTermsFrom(panes, []*Component{{ID: "c1"}}, nil)
+	if got["c1"][0].title != "build" {
+		t.Fatalf("title not carried from the pane: %+v", got["c1"])
+	}
+
+	g := &GraphView{}
+	tn := &termNode{t: got["c1"][0]}
+	tn.label = canvas.NewText(termTitle(tn.t), termGreen)
+	tn.label.Hide()
+	c := canvas.NewCircle(termGreen)
+	tn.w = newTermNodeWidget(g, tn, c)
+	tn.w.MouseIn(&desktop.MouseEvent{})
+	if !tn.label.Visible() {
+		t.Fatal("label should show while hovered")
+	}
+	tn.w.MouseOut()
+	if tn.label.Visible() {
+		t.Fatal("label should hide when the mouse leaves")
 	}
 }

@@ -123,7 +123,7 @@ func TestInfoPageLock(t *testing.T) {
 	}
 }
 
-// TestReadmeModalKeys checks that Shift+P on a component's actions grid
+// TestReadmeModalKeys checks that p on a component's actions grid
 // opens its README in a modal, and that p there opens the component page.
 func TestReadmeModalKeys(t *testing.T) {
 	a := test.NewApp()
@@ -138,8 +138,8 @@ func TestReadmeModalKeys(t *testing.T) {
 
 	u.componentActions(c)
 	grid := modals.top()
-	if grid == nil || !grid.onRune('P') {
-		t.Fatal("Shift+P not taken by the actions grid")
+	if grid == nil || !grid.onRune('p') {
+		t.Fatal("p not taken by the actions grid")
 	}
 	readme := modals.top()
 	if readme == nil || readme == grid {

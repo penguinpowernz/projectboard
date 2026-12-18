@@ -82,7 +82,7 @@ func (u *ui) agentTaskPickerAt(c *Component, current string) {
 		title:           "Start agent – " + componentTitle(c),
 		placeholder:     "type to filter agent tasks, or a new one…",
 		empty:           "No agent tasks for this component yet. Type one and Enter to add it · Esc to close",
-		hint:            "↑/↓ select · Enter for the task's actions, Enter again to start " + agentName(u.board) + " in " + where + " (on the marked tasks, if any), or go to a running task's terminal · Ctrl+M mark · Ctrl+E edit · Ctrl+D delete · Ctrl+X kill terminals · Esc close",
+		hint:            "↑/↓ select · Enter for the task's actions, Enter again to start " + agentName(u.board) + " in " + where + " (on the marked tasks, if any), or go to a running task's terminal · Ctrl+M mark · Ctrl+L link to the shown terminal · Ctrl+E edit · Ctrl+D delete · Ctrl+X kill terminals · Esc close",
 		items:           load(),
 		reload:          load,
 		createWhat:      "agent task",
@@ -137,6 +137,11 @@ func (u *ui) agentTaskPickerAt(c *Component, current string) {
 			{r: 'd', name: fyne.KeyD, label: "Delete", icon: theme.DeleteIcon(), confirm: "delete", fn: func(i int) {
 				if it := task(i); it != nil {
 					u.removeCtxItem(key, sec, it, u.itemsChanged)
+				}
+			}},
+			{r: 'l', name: fyne.KeyL, label: "Link to shown terminal", icon: theme.ComputerIcon(), fn: func(i int) {
+				if it := task(i); it != nil {
+					u.tieTaskToShownTab(c, it)
 				}
 			}},
 			{r: 'x', name: fyne.KeyX, label: "Kill terminals", icon: theme.CancelIcon(), confirm: "kill its terminals", fn: func(i int) {

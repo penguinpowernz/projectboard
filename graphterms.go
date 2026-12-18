@@ -44,6 +44,7 @@ type graphTerm struct {
 	n       int    // tab number
 	task    string // ID of the task it was started for, "" if none
 	command string // what runs in it now
+	title   string // the tab title it was started with, "" if none
 }
 
 // graphTermsFrom groups the component terminals among panes by component
@@ -68,7 +69,7 @@ func graphTermsFrom(panes []tmuxPane, comps []*Component, tabs []*termTab) map[s
 				task = tabTask[p.Session]
 			}
 			out[c.ID] = append(out[c.ID], graphTerm{compID: c.ID, session: p.Session, n: n,
-				task: task, command: p.Command})
+				task: task, command: p.Command, title: p.Title})
 			break
 		}
 	}
@@ -103,8 +104,17 @@ type termNode struct {
 	w      *termNodeWidget
 	glow   *canvas.Circle // pulsing ring around the dot
 	line   *canvas.Line   // to the component's node
+	label  *canvas.Text   // the terminal's title, shown while hovered
 
 	cx, cy, sr float32 // screen centre and radius, for the pulse
+}
+
+// termTitle is the name a terminal's dot shows on hover.
+func termTitle(t graphTerm) string {
+	if t.title != "" {
+		return t.title
+	}
+	return fmt.Sprintf("Terminal #%d", t.n)
 }
 
 // termOffset is where (world units, from its component's centre) the i'th
@@ -169,6 +179,10 @@ func (g *GraphView) rebuildTerms() {
 			tn.glow.StrokeWidth = 2
 			tn.line = canvas.NewLine(withAlpha(termGreen, 0xa0))
 			tn.line.StrokeWidth = 1.5
+			tn.label = canvas.NewText(termTitle(t), termGreen)
+			tn.label.TextSize = 12
+			tn.label.TextStyle.Bold = true
+			tn.label.Hide()
 			g.termNodes = append(g.termNodes, tn)
 		}
 	}
@@ -215,6 +229,9 @@ func (g *GraphView) termObjs() (under, over []fyne.CanvasObject) {
 		under = append(under, tn.line, tn.glow)
 		over = append(over, tn.w)
 	}
+	for _, tn := range g.termNodes {
+		over = append(over, tn.label) // above every dot
+	}
 	return under, over
 }
 
@@ -238,6 +255,9 @@ func (g *GraphView) layoutTerms() {
 		tn.line.Position1 = g.toScreen(p.x+ux*p.r, p.y+uy*p.r)
 		tn.line.Position2 = g.toScreen(p.x+dx-ux*termRadius, p.y+dy-uy*termRadius)
 		tn.line.Refresh()
+		ls := tn.label.MinSize()
+		tn.label.Resize(ls)
+		tn.label.Move(fyne.NewPos(c.X+r+4, c.Y-ls.Height/2))
 		if g.termAnim == nil { // no pulse to place the ring
 			tn.glow.Hide()
 		} else {
@@ -301,6 +321,7 @@ func (w *termNodeWidget) DoubleTapped(*fyne.PointEvent) {
 func (w *termNodeWidget) MouseIn(*desktop.MouseEvent) {
 	w.circle.StrokeWidth = 3
 	w.circle.Refresh()
+	w.tn.label.Show()
 	if w.g.OnHover == nil {
 		return
 	}
@@ -318,6 +339,7 @@ func (w *termNodeWidget) MouseMoved(ev *desktop.MouseEvent) { w.g.moveRightDrag(
 func (w *termNodeWidget) MouseOut() {
 	w.circle.StrokeWidth = 1.5
 	w.circle.Refresh()
+	w.tn.label.Hide()
 	if w.g.OnHover != nil {
 		w.g.OnHover("")
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 
 	"fyne.io/fyne/v2"
@@ -29,6 +30,43 @@ type taskTerm struct {
 	session string
 }
 
+// A terminal can be tied to several tasks. Wherever a task is kept as a
+// string (a pane's or tab's Task, the @pb_task option) it is the task IDs
+// joined by commas, so a single ID, as saved before terminals could have
+// several, reads as a list of one.
+
+// splitTasks lists the task IDs in a comma separated string, without blanks
+// or repeats.
+func splitTasks(s string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, id := range strings.Split(s, ",") {
+		if id = strings.TrimSpace(id); id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// joinTasks is the string form of a list of task IDs.
+func joinTasks(ids ...string) string {
+	return strings.Join(splitTasks(strings.Join(ids, ",")), ",")
+}
+
+// hasTask reports whether id is among the tasks in s.
+func hasTask(s, id string) bool {
+	for _, t := range splitTasks(s) {
+		if t == id {
+			return true
+		}
+	}
+	return false
+}
+
+// addTask is s with task id added to it.
+func addTask(s, id string) string { return joinTasks(s, id) }
+
 // taskTermsFrom works out from panes which terminal each task runs in.
 // A task run more than once goes to its most recently active terminal.
 // Tabs open on the terminal page count whatever tmux said, as one may
@@ -37,23 +75,24 @@ func taskTermsFrom(panes []tmuxPane, comps []*Component, tabs []*termTab) map[st
 	links := map[string]taskTerm{}
 	active := map[string]int64{}
 	for _, p := range panes {
-		if p.Task == "" {
-			continue
-		}
-		if a, seen := active[p.Task]; seen && a >= p.Activity {
-			continue
-		}
-		for _, c := range comps {
-			if _, ok := parseTabSession(c.ID, p.Session); ok {
-				links[p.Task] = taskTerm{compID: c.ID, session: p.Session}
-				active[p.Task] = p.Activity
-				break
+		for _, id := range splitTasks(p.Task) {
+			if a, seen := active[id]; seen && a >= p.Activity {
+				continue
+			}
+			for _, c := range comps {
+				if _, ok := parseTabSession(c.ID, p.Session); ok {
+					links[id] = taskTerm{compID: c.ID, session: p.Session}
+					active[id] = p.Activity
+					break
+				}
 			}
 		}
 	}
 	for _, t := range tabs {
-		if _, ok := links[t.Task]; t.Task != "" && !ok {
-			links[t.Task] = taskTerm{compID: t.CompID, session: t.Session}
+		for _, id := range splitTasks(t.Task) {
+			if _, ok := links[id]; !ok {
+				links[id] = taskTerm{compID: t.CompID, session: t.Session}
+			}
 		}
 	}
 	return links
@@ -168,20 +207,22 @@ func (u *ui) goToTaskTerminal(id string) {
 	u.goToTerminal(l.compID, l.session)
 }
 
-// findTask finds the agent or research task with the given ID in the
+// findTask (id may list several tasks, as a terminal's does) finds the agent or research task with the given ID in the
 // context of the component with ID compID, and says which kind it is.
 func (u *ui) findTask(compID, id string) (it *ContextItem, kind string) {
 	ctx := u.board.ContextFor("c:" + compID)
 	if ctx == nil || id == "" {
 		return nil, ""
 	}
-	for _, s := range []struct {
-		kind  string
-		items []*ContextItem
-	}{{"Agent task", ctx.AgentTasks}, {"Research", ctx.Research}} {
-		for _, o := range s.items {
-			if o != nil && o.ID == id {
-				return o, s.kind
+	for _, want := range splitTasks(id) { // a terminal's first task still there
+		for _, s := range []struct {
+			kind  string
+			items []*ContextItem
+		}{{"Agent task", ctx.AgentTasks}, {"Research", ctx.Research}} {
+			for _, o := range s.items {
+				if o != nil && o.ID == want {
+					return o, s.kind
+				}
 			}
 		}
 	}
@@ -202,7 +243,11 @@ func (u *ui) updateTabTaskButton() {
 	b := u.cpage.task
 	if t := u.shownTab(); t != nil {
 		if it, kind := u.findTask(t.CompID, t.Task); it != nil {
-			b.SetText(kind + ": " + clip(oneLine(it.Text), 48))
+			text := kind + ": " + clip(oneLine(it.Text), 48)
+			if n := len(splitTasks(t.Task)); n > 1 {
+				text += fmt.Sprintf(" (+%d more)", n-1)
+			}
+			b.SetText(text)
 			b.Show()
 			return
 		}
@@ -259,7 +304,7 @@ func (u *ui) killTaskTerminals(id string) int {
 	}
 	sessions := map[string]bool{}
 	for _, p := range tmuxPanes() {
-		if p.Task == id {
+		if hasTask(p.Task, id) {
 			sessions[p.Session] = true
 		}
 	}
@@ -268,7 +313,7 @@ func (u *ui) killTaskTerminals(id string) int {
 	}
 	n := 0
 	for _, t := range u.TerminalTabs() {
-		if t.Task == id || sessions[t.Session] {
+		if hasTask(t.Task, id) || sessions[t.Session] {
 			delete(sessions, t.Session)
 			u.closeTerminalTab(t)
 			u.unlinkTaskTerm(t.Session)
@@ -284,4 +329,41 @@ func (u *ui) killTaskTerminals(id string) int {
 		n++
 	}
 	return n
+}
+
+// tieTaskToTerminal ties one more task to the terminal in session, which
+// keeps the tasks it already has.
+func (u *ui) tieTaskToTerminal(compID, session, task string) {
+	if task == "" {
+		return
+	}
+	tasks := task
+	for _, p := range tmuxPanes() {
+		if p.Session == session {
+			tasks = addTask(p.Task, task)
+		}
+	}
+	for _, t := range u.TerminalTabs() {
+		if t.Session == session {
+			tasks = addTask(t.Task, tasks)
+			t.Task = tasks
+		}
+	}
+	if err := tmuxSetTask(session, tasks); err != nil {
+		fyne.LogError("tagging tmux session "+session, err)
+	}
+	u.linkTaskTerm(task, compID, session)
+	u.updateTabTaskButton()
+}
+
+// tieTaskToShownTab ties the task to the terminal tab shown on c's terminal
+// page, if one is, else says so.
+func (u *ui) tieTaskToShownTab(c *Component, it *ContextItem) {
+	t := u.shownTab()
+	if t == nil || t.CompID != c.ID {
+		u.toast.show("No terminal tab is shown for this component")
+		return
+	}
+	u.tieTaskToTerminal(c.ID, t.Session, it.ID)
+	u.toast.show("Task tied to terminal " + t.Session)
 }

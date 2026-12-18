@@ -1,3 +1,2 @@
-./dpkg/usr/bin/projectboard
-./dpkg/pkg/
+dpkg/usr/bin/projectboard
 *.deb

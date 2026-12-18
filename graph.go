@@ -337,8 +337,8 @@ func (g *GraphView) setSelection(n *gnode) {
 	g.selRing.Show()
 }
 
-// actionBar builds the floating grid of buttons for actions (rows of 3, or
-// of 4 when there are more than 6) and the key -> action map. The grid has
+// actionBar builds the floating grid of buttons for actions (rows of at
+// most 3) and the key -> action map. The grid has
 // no background of its own, so the buttons, each with a drop shadow, look
 // like they hover over the graph. Each button has a small light key cell on
 // its left showing the letter that presses it. Using an action deselects the
@@ -382,11 +382,7 @@ func (g *GraphView) actionBar(actions []keyAction) (fyne.CanvasObject, map[rune]
 		}
 		cells = append(cells, container.NewPadded(cell))
 	}
-	cols := 3
-	if len(cells) > 6 {
-		cols = 4
-	}
-	cols = max(1, min(cols, len(cells)))
+	cols := max(1, min(3, len(cells)))
 	hint := widget.NewLabel("Context: " + ctxHotkeyHint())
 	hint.Importance = widget.LowImportance
 	return container.NewVBox(container.NewGridWithColumns(cols, cells...), hint), keys

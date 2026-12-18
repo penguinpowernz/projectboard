@@ -144,7 +144,8 @@ func (u *ui) taskTermButton(key string, it *ContextItem) *kbButton {
 		return nil
 	}
 	id := it.ID
-	b := newIconButton("", theme.ComputerIcon(), func() { u.goToTaskTerminal(id) })
+	// Green, so a running task stands out in the list.
+	b := newIconButton("", theme.NewSuccessThemedResource(theme.ComputerIcon()), func() { u.goToTaskTerminal(id) })
 	b.Importance = widget.LowImportance
 	return b
 }

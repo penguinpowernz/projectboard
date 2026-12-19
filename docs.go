@@ -460,7 +460,7 @@ func (u *ui) buildDocsPage() *docsPage {
 	p.pdfScrl = container.NewScroll(container.NewVBox(p.pdfNote, container.NewCenter(p.pdfBox)))
 	p.pdfScrl.Hide()
 	right := container.NewBorder(container.NewBorder(nil, nil, nil, p.docTime, p.docHead), nil, nil, nil,
-		container.NewStack(p.mdScroll, p.pdfScrl))
+		container.NewStack(p.mdScroll, newWheelForward(p.activeScroll), p.pdfScrl))
 
 	// Neither side has a minimum width, so the divider can be dragged all
 	// the way across either way.
@@ -778,12 +778,13 @@ func clampDocZoom(z float64) float64 {
 	return math.Max(docsZoomMin, math.Min(docsZoomMax, z))
 }
 
-// docTheme is the app's theme with its text scaled by the page's zoom.
+// docTheme is the app's theme with its text scaled by the page's zoom,
+// as the prose theme (prose.go).
 func (p *docsPage) docTheme() fyne.Theme {
 	if t, ok := p.u.app.Settings().Theme().(*zoomTheme); ok {
-		return &zoomTheme{base: t.base, scale: t.scale * float32(p.zoom), palette: t.palette}
+		return &proseTheme{base: &zoomTheme{base: t.base, scale: t.scale * float32(p.zoom), palette: t.palette}}
 	}
-	return newZoomTheme(textZoom(p.u.app)*p.zoom, themeName(p.u.app))
+	return &proseTheme{base: newZoomTheme(textZoom(p.u.app)*p.zoom, themeName(p.u.app))}
 }
 
 func (p *docsPage) errFn() func(error) {
@@ -1088,4 +1089,33 @@ func (f *docsFocus) TypedKey(k *fyne.KeyEvent) {
 		return
 	}
 	f.p.typedKey(k)
+}
+
+// wheelForward is a transparent widget stacked over the markdown scroller
+// that passes vertical wheel events to it. Fyne delivers a wheel event only
+// to the innermost scroller under the pointer, and a rendered code block is
+// a horizontal-only scroller, so over one the wheel was swallowed and the
+// document stopped scrolling. It forwards to whichever of the markdown and
+// PDF scrollers is showing. It implements only Scrollable, so clicks and
+// hovers still reach the text and links underneath.
+type wheelForward struct {
+	widget.BaseWidget
+	to func() *container.Scroll
+}
+
+func newWheelForward(to func() *container.Scroll) *wheelForward {
+	w := &wheelForward{to: to}
+	w.ExtendBaseWidget(w)
+	return w
+}
+
+func (w *wheelForward) CreateRenderer() fyne.WidgetRenderer {
+	return widget.NewSimpleRenderer(canvas.NewRectangle(color.Transparent))
+}
+
+func (w *wheelForward) Scrolled(ev *fyne.ScrollEvent) {
+	w.to().Scrolled(&fyne.ScrollEvent{
+		PointEvent: ev.PointEvent,
+		Scrolled:   fyne.NewDelta(0, ev.Scrolled.DY),
+	})
 }

@@ -2,7 +2,9 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -77,8 +79,8 @@ func sendToRunning(cmd string) bool {
 }
 
 // listen accepts show/toggle requests from later invocations. A stale socket
-// left by a crashed instance is removed first (sendToRunning already found
-// nobody answering on it).
+// left by a crashed instance is removed first; only the holder of the
+// instance lock (claimInstance) gets here, so it is nobody else's socket.
 func (u *ui) listen() {
 	path := socketPath()
 	if path == "" {
@@ -91,32 +93,82 @@ func (u *ui) listen() {
 		fyne.LogError("listening for --toggle requests", err)
 		return
 	}
-	u.app.Lifecycle().SetOnStopped(func() { ln.Close(); os.Remove(path) })
-	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			line, _ := bufio.NewReader(conn).ReadString('\n')
-			conn.Close()
-			line = strings.TrimSpace(line)
-			if st, session, ok := parseStateCmd(line); ok {
-				fyne.Do(func() { u.agentStateReported(st, session) })
-				continue
-			}
-			switch line {
-			case cmdToggle:
-				fyne.Do(u.summonWindow)
-			case cmdShow:
-				fyne.Do(func() {
-					if !u.shown || !u.focused {
-						u.summonWindow()
-					}
-				})
-			}
+	u.app.Lifecycle().SetOnStopped(func() { ln.Close(); os.Remove(path) }) // lock still held, so it is ours
+	go u.serve(ln)
+}
+
+// Limits on what a client of the socket may do. The commands are a few words.
+const (
+	connReadLimit    = 512
+	connReadDeadline = 2 * time.Second
+)
+
+// instanceLock is held for the life of the process once claimed.
+var instanceLock *os.File
+
+// claimInstance takes the single-instance lock. When another instance holds
+// it, that one is starting up (or running): cmd is sent to it, retrying for
+// a couple of seconds, and false is returned so this process exits instead
+// of starting a second board.
+func claimInstance(cmd string) bool {
+	path := socketPath()
+	if path == "" {
+		return true
+	}
+	f, err := acquireInstanceLock(path + ".lock")
+	if err == nil {
+		instanceLock = f
+		return true
+	}
+	if !errors.Is(err, errLockHeld) {
+		fyne.LogError("locking the instance", err)
+		return true
+	}
+	for i := 0; i < 10; i++ {
+		if sendToRunning(cmd) {
+			return false
 		}
-	}()
+		time.Sleep(200 * time.Millisecond)
+	}
+	fyne.LogError("another instance is starting", fmt.Errorf("it never answered on %s", path))
+	return false
+}
+
+// serve accepts connections on ln until it is closed, each in its own
+// goroutine so a stalled client blocks no one else.
+func (u *ui) serve(ln net.Listener) {
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		go u.handleConn(conn)
+	}
+}
+
+// handleConn reads one bounded line from conn within a deadline and acts on it.
+func (u *ui) handleConn(conn net.Conn) {
+	defer conn.Close()
+	conn.SetReadDeadline(time.Now().Add(connReadDeadline))
+	line, err := bufio.NewReader(io.LimitReader(conn, connReadLimit)).ReadString('\n')
+	if err != nil {
+		return // too long, no newline, or too slow
+	}
+	line = strings.TrimSpace(line)
+	if st, session, ok := parseStateCmd(line); ok {
+		fyne.Do(func() { u.agentStateReported(st, session) })
+		return
+	}
+	switch line {
+	case cmdToggle:
+		fyne.Do(u.summonWindow)
+	case cmdShow:
+		fyne.Do(func() {
+			if !u.shown || !u.focused {
+				u.summonWindow()
+			}
+		})
+	}
 }
 
 // setupTray adds the system tray icon and makes closing the window hide it

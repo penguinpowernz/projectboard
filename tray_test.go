@@ -1,9 +1,15 @@
 package main
 
 import (
+	"errors"
+	"fmt"
+	"fyne.io/fyne/v2/test"
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestSocketPathFallbackIsPrivate(t *testing.T) {
@@ -54,4 +60,79 @@ func TestPrivateDirRefusesUnsafe(t *testing.T) {
 	if _, err := privateDir(filepath.Join(tmp, "new")); err != nil {
 		t.Errorf("fresh dir: %v", err)
 	}
+}
+
+func startTestServer(t *testing.T) (*ui, string) {
+	t.Helper()
+	a := test.NewApp()
+	t.Cleanup(a.Quit)
+	u := newUI(a, &Board{path: filepath.Join(t.TempDir(), "board.json")})
+	dir, err := os.MkdirTemp("", "pb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	path := filepath.Join(dir, "s.sock")
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go u.serve(ln)
+	return u, path
+}
+
+func TestStalledClientDoesNotBlockOthers(t *testing.T) {
+	u, path := startTestServer(t)
+	stalled, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stalled.Close() // connects, sends nothing
+
+	c, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintln(c, cmdShow)
+	c.Close()
+	deadline := time.Now().Add(time.Second)
+	for !u.shown && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !u.shown {
+		t.Fatal("show was not handled while another client stalled")
+	}
+}
+
+func TestOverlongLineIgnored(t *testing.T) {
+	u, path := startTestServer(t)
+	c, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// "show" padded past the limit, newline only after it.
+	fmt.Fprint(c, cmdShow+strings.Repeat(" ", connReadLimit)+"\n")
+	c.Close()
+	time.Sleep(200 * time.Millisecond)
+	if u.shown {
+		t.Fatal("overlong line was acted on")
+	}
+}
+
+func TestInstanceLockExclusive(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "x.lock")
+	f, err := acquireInstanceLock(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := acquireInstanceLock(p); !errors.Is(err, errLockHeld) {
+		t.Fatalf("second lock err = %v, want errLockHeld", err)
+	}
+	f.Close()
+	f2, err := acquireInstanceLock(p)
+	if err != nil {
+		t.Fatalf("lock after release: %v", err)
+	}
+	f2.Close()
 }

@@ -36,6 +36,10 @@ func main() {
 		return
 	}
 
+	if !claimInstance(cmd) {
+		return
+	}
+
 	board, err := loadBoard(boardPath())
 	if err != nil {
 		log.Fatalf("loading board: %v", err)

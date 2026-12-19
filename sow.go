@@ -6,14 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
-// A statement of work (SoW) belongs to a component: a description and
-// phases, each with a description and its tasks. It is pasted in as JSON or
-// built by hand in the SoW modal (sowmodal.go), where tasks can be ignored
-// or dragged to another phase.
+// A statement of work (SoW) belongs to a component, which can have several,
+// each with a name: a description and phases, each with a description and
+// its tasks. It is pasted in as JSON or built by hand in the SoW modal
+// (sowmodal.go), where tasks can be ignored or dragged to another phase.
 //
 // The pasted JSON is read leniently, since it is often written by an agent
 // or a person rather than by this program:
@@ -37,10 +39,21 @@ const (
 	sowMaxPhases    = 100
 	sowMaxTasks     = 2000 // across all phases
 	sowMaxText      = 4000 // runes in any one text field
+	sowMaxName      = 80   // runes in a SoW's name
+	sowMaxPerComp   = 100  // statements of work on one component
 )
 
-// SoW is a component's statement of work.
+// sowDefaultName names a statement of work that came without one, e.g. the
+// single one of a board saved before components could have several.
+const sowDefaultName = "Statement of work"
+
+// SoW is one of a component's statements of work.
 type SoW struct {
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name,omitempty"`
+	// Used is when it was last opened or changed (Unix seconds), so the
+	// most recently used can be offered first.
+	Used        int64       `json:"used,omitempty"`
 	Description string      `json:"description,omitempty"`
 	Phases      []*SoWPhase `json:"phases,omitempty"`
 }
@@ -65,6 +78,23 @@ type SoWTask struct {
 // empty reports whether there is nothing worth saving in s.
 func (s *SoW) empty() bool {
 	return s == nil || (strings.TrimSpace(s.Description) == "" && len(s.Phases) == 0)
+}
+
+// touch notes that s is being used now.
+func (s *SoW) touch() { s.Used = time.Now().Unix() }
+
+// summary is s's size in words, e.g. "2 phases · 5 tasks · 1 ignored".
+func (s *SoW) summary() string {
+	total, ignored := s.taskCount()
+	phases := 0
+	if s != nil {
+		phases = len(s.Phases)
+	}
+	sum := fmt.Sprintf("%d phase%s · %d task%s", phases, plural(phases), total, plural(total))
+	if ignored > 0 {
+		sum += fmt.Sprintf(" · %d ignored", ignored)
+	}
+	return sum
 }
 
 // taskCount is how many tasks there are in all, and how many of them are
@@ -230,6 +260,108 @@ func (s *SoW) normalize() {
 	}
 	clear(s.Phases[len(phases):])
 	s.Phases = phases
+}
+
+// clipName makes a SoW name of s: on one line, with its spaces tidied and
+// cut to sowMaxName runes. It is "" if there is nothing in s.
+func clipName(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) <= sowMaxName {
+		return s
+	}
+	return strings.TrimSpace(string([]rune(s)[:sowMaxName]))
+}
+
+// ----------------------------------------------- a component's SoWs
+
+// FindSoW finds one of c's statements of work by id, or nil.
+func (c *Context) FindSoW(id string) *SoW {
+	if c != nil {
+		for _, s := range c.SoWs {
+			if s.ID == id {
+				return s
+			}
+		}
+	}
+	return nil
+}
+
+// AddSoW makes an empty statement of work with the given name and adds it,
+// as the most recently used. The name is required, and there is a limit to
+// how many there can be.
+func (c *Context) AddSoW(name string) (*SoW, error) {
+	name = clipName(name)
+	if name == "" {
+		return nil, errors.New("a statement of work needs a name")
+	}
+	if len(c.SoWs) >= sowMaxPerComp {
+		return nil, fmt.Errorf("too many statements of work (at most %d)", sowMaxPerComp)
+	}
+	s := &SoW{ID: newID(), Name: name}
+	s.touch()
+	c.SoWs = append(c.SoWs, s)
+	return s, nil
+}
+
+// RemoveSoW deletes the statement of work with that id.
+func (c *Context) RemoveSoW(id string) {
+	if c == nil {
+		return
+	}
+	out := c.SoWs[:0]
+	for _, s := range c.SoWs {
+		if s.ID != id {
+			out = append(out, s)
+		}
+	}
+	clear(c.SoWs[len(out):])
+	c.SoWs = out
+}
+
+// RecentSoWs lists up to n of c's statements of work, the most recently
+// used first. Of those used in the same second, the one added last is
+// first.
+func (c *Context) RecentSoWs(n int) []*SoW {
+	if c == nil || n <= 0 {
+		return nil
+	}
+	all := make([]*SoW, len(c.SoWs))
+	for i, s := range c.SoWs {
+		all[len(all)-1-i] = s
+	}
+	sort.SliceStable(all, func(i, j int) bool { return all[i].Used > all[j].Used })
+	return all[:min(n, len(all))]
+}
+
+// normalizeSoWs makes the statements of work read from a hand-edited or
+// damaged board file safe to use: a board from before components had
+// several has its one (in SoW) moved into SoWs, nothing is nil, and every
+// one has an id (unique) and a name.
+func (c *Context) normalizeSoWs() {
+	if old := c.SoW; old != nil {
+		c.SoW = nil
+		if !old.empty() {
+			c.SoWs = append(c.SoWs, old)
+		}
+	}
+	seen := map[string]bool{}
+	out := c.SoWs[:0]
+	for _, s := range c.SoWs {
+		if s == nil {
+			continue
+		}
+		if s.ID == "" || seen[s.ID] {
+			s.ID = newID()
+		}
+		seen[s.ID] = true
+		if s.Name = clipName(s.Name); s.Name == "" {
+			s.Name = sowDefaultName
+		}
+		s.normalize()
+		out = append(out, s)
+	}
+	clear(c.SoWs[len(out):])
+	c.SoWs = out
 }
 
 // clipText cuts text to sowMaxText runes.

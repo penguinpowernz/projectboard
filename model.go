@@ -175,8 +175,8 @@ func loadBoard(path string) (*Board, error) {
 	b.path = path
 	b.fixParents()
 	for _, c := range b.Contexts {
-		if c != nil && c.SoW != nil {
-			c.SoW.normalize()
+		if c != nil {
+			c.normalizeSoWs()
 		}
 	}
 	b.PruneContexts()
@@ -364,7 +364,11 @@ type Context struct {
 	// Daemons are the component's binaries set up to run as children of
 	// the app (daemons.go). Only the specs are saved, never running state.
 	Daemons []*DaemonSpec `json:"daemons,omitempty"`
-	// SoW is the component's statement of work (sow.go).
+	// SoWs are the component's statements of work (sow.go).
+	SoWs []*SoW `json:"sows,omitempty"`
+	// SoW is the one statement of work that a board saved before there
+	// could be several has. Loading moves it into SoWs (normalizeSoWs); it
+	// is never set otherwise, so it is never saved again.
 	SoW *SoW `json:"sow,omitempty"`
 }
 
@@ -394,7 +398,7 @@ func (it *ContextItem) setDone(done bool) {
 
 // empty reports whether there is nothing worth saving in c.
 func (c *Context) empty() bool {
-	return c == nil || len(c.Notes)+len(c.Tasks)+len(c.AgentTasks)+len(c.Research)+len(c.Reminders)+len(c.Daemons) == 0 && c.Wiki == "" && c.SoW.empty()
+	return c == nil || len(c.Notes)+len(c.Tasks)+len(c.AgentTasks)+len(c.Research)+len(c.Reminders)+len(c.Daemons) == 0 && c.Wiki == "" && len(c.SoWs) == 0 && c.SoW.empty()
 }
 
 // ContextFor returns the context stored under key ("p:<id>" or "c:<id>"),

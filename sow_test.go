@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -245,7 +246,7 @@ func TestSoWNormalize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := b.ContextFor("c:c1").SoW
+	s := b.ContextFor("c:c1").SoWs[0]
 	if len(s.Phases) != 2 || len(s.Phases[0].Tasks) != 3 {
 		t.Fatalf("not cleaned: %s", s.JSON())
 	}
@@ -268,14 +269,18 @@ func TestSoWNormalize(t *testing.T) {
 	}
 }
 
-// TestSoWPersists checks the statement of work is saved with the board, and
-// that a context holding nothing else but an empty one is pruned.
+// TestSoWPersists checks the statements of work are saved with the board,
+// and that a context holding nothing else but none is pruned.
 func TestSoWPersists(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "board.json")
 	b := &Board{path: path, Components: []*Component{{ID: "c1", Path: "/tmp"}}}
-	s := &SoW{Description: "d"}
+	ctx := b.EnsureContext("c:c1")
+	s, err := ctx.AddSoW("First")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Description = "d"
 	s.AddPhase("P").AddTask("t").Ignored = true
-	b.EnsureContext("c:c1").SoW = s
 	if err := b.Save(); err != nil {
 		t.Fatal(err)
 	}
@@ -284,13 +289,153 @@ func TestSoWPersists(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := back.ContextFor("c:c1")
-	if got == nil || !reflect.DeepEqual(got.SoW, s) {
+	if got == nil || len(got.SoWs) != 1 || !reflect.DeepEqual(got.SoWs[0], s) || got.SoW != nil {
 		t.Fatalf("not saved: %+v", got)
 	}
-	got.SoW = &SoW{}
+	// Named but empty is still worth keeping.
+	if _, err := got.AddSoW("Second"); err != nil {
+		t.Fatal(err)
+	}
+	back.PruneContexts()
+	if back.ContextFor("c:c1") == nil {
+		t.Fatal("context with statements of work pruned")
+	}
+	got.RemoveSoW(got.SoWs[0].ID)
+	got.RemoveSoW(got.SoWs[0].ID)
 	back.PruneContexts()
 	if back.ContextFor("c:c1") != nil {
-		t.Fatal("context with an empty SoW kept")
+		t.Fatal("context with no statements of work kept")
+	}
+}
+
+// TestSoWsMigrate checks the single statement of work an older board has
+// becomes the first of several, named, and is not saved in the old place.
+func TestSoWsMigrate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "board.json")
+	raw := `{"components":[{"id":"c1","path":"/tmp"}],"contexts":{
+		"c:c1":{"sow":{"description":"old","phases":[{"id":"p","name":"One"}]}}}}`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b, err := loadBoard(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := b.ContextFor("c:c1")
+	if c == nil || c.SoW != nil || len(c.SoWs) != 1 {
+		t.Fatalf("not migrated: %+v", c)
+	}
+	if s := c.SoWs[0]; s.Name != sowDefaultName || s.ID == "" || s.Description != "old" || len(s.Phases) != 1 {
+		t.Fatalf("migrated SoW: %+v", s)
+	}
+	if err := b.Save(); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if strings.Contains(string(data), `"sow":`) || !strings.Contains(string(data), `"sows":`) {
+		t.Fatalf("saved in the old place: %s", data)
+	}
+
+	// An empty old one isn't worth a statement of work.
+	if err := os.WriteFile(path, []byte(`{"components":[{"id":"c1","path":"/tmp"}],"contexts":{"c:c1":{"sow":{}}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if b, err = loadBoard(path); err != nil || b.ContextFor("c:c1") != nil {
+		t.Fatalf("empty old SoW kept: %v %+v", err, b.ContextFor("c:c1"))
+	}
+}
+
+// TestSoWsDamaged checks that nil entries, blank names and repeated ids in
+// a hand-edited board are repaired.
+func TestSoWsDamaged(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "board.json")
+	raw := `{"components":[{"id":"c1","path":"/tmp"}],"contexts":{"c:c1":{"sows":[
+		null,{"id":"x","name":"  A\n  b "},{"id":"x","name":""},{"name":"` + strings.Repeat("n", 500) + `"}]}}}`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b, err := loadBoard(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := b.ContextFor("c:c1").SoWs
+	if len(all) != 3 {
+		t.Fatalf("%d SoWs, want 3", len(all))
+	}
+	ids := map[string]bool{}
+	for _, s := range all {
+		if s.ID == "" || ids[s.ID] {
+			t.Fatalf("id %q missing or repeated", s.ID)
+		}
+		ids[s.ID] = true
+	}
+	if all[0].Name != "A b" || all[1].Name != sowDefaultName || len([]rune(all[2].Name)) != sowMaxName {
+		t.Fatalf("names %q %q %d runes", all[0].Name, all[1].Name, len([]rune(all[2].Name)))
+	}
+}
+
+// TestSoWNames checks adding statements of work: a name is required and
+// tidied, and there is a limit.
+func TestSoWNames(t *testing.T) {
+	c := &Context{}
+	for _, bad := range []string{"", "   ", "\n\t"} {
+		if _, err := c.AddSoW(bad); err == nil {
+			t.Errorf("AddSoW(%q) worked", bad)
+		}
+	}
+	s, err := c.AddSoW("  Launch \n plan  ")
+	if err != nil || s.Name != "Launch plan" || s.ID == "" || s.Used == 0 {
+		t.Fatalf("AddSoW: %+v %v", s, err)
+	}
+	if c.FindSoW(s.ID) != s || c.FindSoW("nope") != nil {
+		t.Fatal("FindSoW")
+	}
+	var nilCtx *Context
+	if nilCtx.FindSoW("x") != nil || nilCtx.RecentSoWs(3) != nil {
+		t.Fatal("nil context misbehaves")
+	}
+	nilCtx.RemoveSoW("x")
+	for len(c.SoWs) < sowMaxPerComp {
+		if _, err := c.AddSoW("n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := c.AddSoW("one too many"); err == nil {
+		t.Fatal("no limit on statements of work")
+	}
+}
+
+// TestRecentSoWs checks the most recently used come first, the later added
+// first among those used at the same time, and that n limits them.
+func TestRecentSoWs(t *testing.T) {
+	c := &Context{}
+	names := func(n int) []string {
+		var out []string
+		for _, s := range c.RecentSoWs(n) {
+			out = append(out, s.Name)
+		}
+		return out
+	}
+	for _, n := range []string{"a", "b", "c", "d", "e"} {
+		s, _ := c.AddSoW(n)
+		s.Used = 100 // all at once
+	}
+	if got := names(3); !reflect.DeepEqual(got, []string{"e", "d", "c"}) {
+		t.Fatalf("ties: %v", got)
+	}
+	c.SoWs[0].Used = 200 // a, used last
+	c.SoWs[2].Used = 150 // c
+	if got := names(3); !reflect.DeepEqual(got, []string{"a", "c", "e"}) {
+		t.Fatalf("by use: %v", got)
+	}
+	if got := names(99); len(got) != 5 {
+		t.Fatalf("n beyond the count: %v", got)
+	}
+	if got := names(0); got != nil {
+		t.Fatalf("n=0: %v", got)
+	}
+	if order := c.SoWs[0].Name + c.SoWs[1].Name; order != "ab" {
+		t.Fatalf("RecentSoWs reordered the context's own list: %s", order)
 	}
 }
 

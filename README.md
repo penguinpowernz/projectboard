@@ -34,11 +34,19 @@ Add to `~/.claude/settings.json`:
 
 ## Statement of work
 
-Each component can have a statement of work (SoW): a description and phases,
-each with a description and tasks. Press `S` on a component's actions (the
-Ctrl+G menu, the graph's action bar or the component page) to open it.
+A component can have several statements of work (SoWs), each with a name, a
+description, and phases with a description and tasks. Press `S` on a
+component's actions (the Ctrl+G menu, the graph's action bar or the component
+page) for a sub-menu:
 
-- **Paste JSON…** replaces the SoW with one read from JSON, or build it by
+- `N` **Create** asks for a name and opens the new, empty SoW.
+- `L` **List** shows all of them, most recently used first: press one (or its
+  number) to open it, or the bin button to delete it.
+- `1`, `2` and `3` open the three most recently used, named on their buttons.
+
+In a SoW, its name can be changed at the top, and **Delete…** removes it.
+
+- **Paste JSON…** replaces the SoW's content (not its name) with some read from JSON, or build it by
   hand with **Add phase** and the "Add task…" box in each phase. **Copy JSON**
   puts it on the clipboard in the same form. **AI prompt…**, in the paste
   dialog, shows a prompt that has an AI model turn a markdown document into

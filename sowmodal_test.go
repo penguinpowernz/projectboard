@@ -25,6 +25,16 @@ func sowTestUI(t *testing.T) (*ui, *Component, func()) {
 	}
 }
 
+// openTestSoW makes a statement of work called "Test" on c and opens it.
+func openTestSoW(t *testing.T, u *ui, c *Component) *sowView {
+	t.Helper()
+	v := u.createSoW(c, "Test")
+	if v == nil {
+		t.Fatal("no statement of work made")
+	}
+	return v
+}
+
 const sowTestJSON = `{"description":"Do it","phases":[
 	{"name":"One","tasks":["a1","a2","a3"]},
 	{"name":"Two","tasks":["b1"]},
@@ -37,18 +47,23 @@ func dragRow(r *sowRow, p fyne.Position) {
 	r.DragEnd()
 }
 
+// TestSoWAction checks s on a component's actions is a sub-menu with
+// Create (n) and List (l), and nothing else until there are statements of
+// work.
 func TestSoWAction(t *testing.T) {
 	u, c, done := sowTestUI(t)
 	defer done()
-	found := false
+	var sub []keyAction
 	for _, a := range u.componentKeyActions(c) {
 		if a.key == 's' {
-			found = true
-			a.run()
+			sub = a.sub
+			if a.run != nil && sub == nil {
+				t.Fatal("s runs something instead of opening a sub-menu")
+			}
 		}
 	}
-	if !found || modals.top() == nil {
-		t.Fatal("component actions have no s that opens the statement of work")
+	if len(sub) != 2 || sub[0].key != 'n' || sub[1].key != 'l' {
+		t.Fatalf("component actions' s has sub-menu %+v, want n and l", sub)
 	}
 }
 
@@ -58,9 +73,9 @@ func TestSoWAction(t *testing.T) {
 func TestSoWImportAndEdit(t *testing.T) {
 	u, c, done := sowTestUI(t)
 	defer done()
-	v := u.showSoWModal(c)
-	if len(v.cards) != 0 || v.sow() != nil {
-		t.Fatal("a statement of work from nowhere")
+	v := openTestSoW(t, u, c)
+	if len(v.cards) != 0 || v.sow() == nil || !v.sow().empty() || v.name.Text != "Test" {
+		t.Fatal("a new statement of work isn't empty and named")
 	}
 
 	s, err := parseSoW([]byte(sowTestJSON))
@@ -68,13 +83,14 @@ func TestSoWImportAndEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	v.replace(s)
+	s = v.sow() // the one shown, which took s's content
 	if len(v.cards) != 3 || v.desc.Text != "Do it" || len(v.cards[0].rows) != 3 {
 		t.Fatalf("not shown: %d cards, description %q", len(v.cards), v.desc.Text)
 	}
 	if v.summary.Text != "3 phases · 4 tasks" {
 		t.Fatalf("summary %q", v.summary.Text)
 	}
-	if back, err := loadBoard(u.board.path); err != nil || back.ContextFor("c:c1").SoW.Phases[1].Name != "Two" {
+	if back, err := loadBoard(u.board.path); err != nil || back.ContextFor("c:c1").SoWs[0].Phases[1].Name != "Two" {
 		t.Fatalf("not saved with the board: %v", err)
 	}
 
@@ -130,7 +146,7 @@ func TestSoWImportAndEdit(t *testing.T) {
 	modals.closeTop() // the confirm dialog is already closed: this is the modal
 	for modals.closeTop() {
 	}
-	if back, _ := loadBoard(u.board.path); back.ContextFor("c:c1").SoW.Description != "Changed" {
+	if back, _ := loadBoard(u.board.path); back.ContextFor("c:c1").SoWs[0].Description != "Changed" {
 		t.Fatal("typed description not saved on close")
 	}
 }
@@ -165,10 +181,11 @@ func TestSoWDrag(t *testing.T) {
 	u, c, done := sowTestUI(t)
 	defer done()
 	u.win.Resize(fyne.NewSize(1200, 2400))
-	v := u.showSoWModal(c)
+	v := openTestSoW(t, u, c)
 	v.dlg.Resize(fyne.NewSize(900, 2300)) // every card in view: no scrolling by the drag
 	s, _ := parseSoW([]byte(sowTestJSON))
 	v.replace(s)
+	s = v.sow()
 	drv := fyne.CurrentApp().Driver()
 	if v.cards[1].obj.Size().Height == 0 {
 		t.Skip("the test driver didn't lay the modal out")
@@ -215,7 +232,7 @@ func TestSoWDrag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := taskTexts(back.ContextFor("c:c1").SoW.Phases[2]); !reflect.DeepEqual(got, []string{"b1"}) {
+	if got := taskTexts(back.ContextFor("c:c1").SoWs[0].Phases[2]); !reflect.DeepEqual(got, []string{"b1"}) {
 		t.Fatalf("moves not saved: %v", got)
 	}
 }
@@ -256,12 +273,12 @@ func pressOverlayButton(t *testing.T, u *ui, text string) {
 }
 
 // TestSoWImportDialog checks that bad JSON leaves the dialog open with the
-// problem shown, and that good JSON replaces an existing statement of work
-// only once confirmed.
+// problem shown, and that good JSON replaces an existing statement of
+// work's content (not its name) only once confirmed.
 func TestSoWImportDialog(t *testing.T) {
 	u, c, done := sowTestUI(t)
 	defer done()
-	v := u.showSoWModal(c)
+	v := openTestSoW(t, u, c)
 	open := len(modals.open)
 
 	imp := v.importDialog()
@@ -270,7 +287,7 @@ func TestSoWImportDialog(t *testing.T) {
 	}
 	imp.text.SetText(`{"phases": [`)
 	imp.do()
-	if imp.problem.Text == "" || len(modals.open) != open+1 || v.sow() != nil {
+	if imp.problem.Text == "" || len(modals.open) != open+1 || !v.sow().empty() {
 		t.Fatalf("bad JSON: problem %q, %d dialogs, sow %v", imp.problem.Text, len(modals.open), v.sow())
 	}
 	imp.text.SetText(sowTestJSON) // typing clears the problem
@@ -299,11 +316,9 @@ func TestSoWImportDialog(t *testing.T) {
 		t.Fatalf("not replaced after Yes: %d cards, %q, %d dialogs", len(v.cards), v.desc.Text, len(modals.open))
 	}
 
-	// Clear asks too.
-	v.clear()
-	pressOverlayButton(t, u, "Yes")
-	if !v.sow().empty() || len(v.cards) != 0 || v.desc.Text != "" {
-		t.Fatalf("not cleared: %+v", v.sow())
+	// The name is kept through an import.
+	if v.sow().Name != "Test" || v.name.Text != "Test" {
+		t.Fatalf("name lost on import: %q", v.sow().Name)
 	}
 }
 
@@ -312,7 +327,7 @@ func TestSoWImportDialog(t *testing.T) {
 func TestSoWAutoScroll(t *testing.T) {
 	u, c, done := sowTestUI(t)
 	defer done()
-	v := u.showSoWModal(c)
+	v := openTestSoW(t, u, c)
 	var tasks []string
 	for i := 0; i < 40; i++ {
 		tasks = append(tasks, "task")
@@ -356,14 +371,14 @@ func TestSoWAutoScroll(t *testing.T) {
 func TestSoWSaveOnExit(t *testing.T) {
 	u, c, done := sowTestUI(t)
 	defer done()
-	v := u.showSoWModal(c)
+	v := openTestSoW(t, u, c)
 	if u.sow != v {
 		t.Fatal("open modal not tracked")
 	}
 	v.desc.SetText("typed, never blurred")
 	u.sowSaveOnExit()
 	back, err := loadBoard(u.board.path)
-	if err != nil || back.ContextFor("c:c1") == nil || back.ContextFor("c:c1").SoW.Description != "typed, never blurred" {
+	if err != nil || back.ContextFor("c:c1") == nil || back.ContextFor("c:c1").SoWs[0].Description != "typed, never blurred" {
 		t.Fatalf("not saved on exit: %v", err)
 	}
 
@@ -391,7 +406,7 @@ func TestSoWSaveOnExit(t *testing.T) {
 func TestSoWPromptDialog(t *testing.T) {
 	u, c, done := sowTestUI(t)
 	defer done()
-	v := u.showSoWModal(c)
+	v := openTestSoW(t, u, c)
 	v.importDialog()
 	open := len(modals.open)
 

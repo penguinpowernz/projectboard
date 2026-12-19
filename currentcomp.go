@@ -74,15 +74,34 @@ func (u *ui) showGlassActions(c *Component) {
 	var keys map[rune]func()
 	inSub := false
 	body := container.NewStack()
+	var termList fyne.CanvasObject // the terminals, if any
+	var hint *widget.Label         // the line below them
+	hintText := "Press a button's letter to use it · Esc to close"
 	var show func(actions []keyAction, sub bool)
 	show = func(actions []keyAction, sub bool) {
 		armed, inSub = nil, sub
+		// Digits belong to a sub-menu's own keys (e.g. 1-3 for the SoWs).
+		if termList != nil {
+			if sub {
+				termList.Hide()
+			} else {
+				termList.Show()
+			}
+		}
+		if hint != nil {
+			if sub {
+				hint.SetText("Press a button's key to use it · Esc to go back")
+			} else {
+				hint.SetText(hintText)
+			}
+		}
 		var bar fyne.CanvasObject
 		bar, keys = keyBar(actions, func() { d.Hide() },
 			func(s []keyAction) { show(s, true) }, &armed, u.win.Canvas().Unfocus)
 		body.Objects = []fyne.CanvasObject{bar}
 		body.Refresh()
 		if d != nil && d.shown {
+			d.Refresh()              // the content's size changed
 			u.win.Canvas().Unfocus() // keys must reach the modal's handlers
 		}
 	}
@@ -92,15 +111,15 @@ func (u *ui) showGlassActions(c *Component) {
 	if len(terms) > maxGlassTerminals {
 		terms = terms[:maxGlassTerminals]
 	}
-	hintText := "Press a button's letter to use it · Esc to close"
 	if len(terms) > 0 {
 		hintText = "Press a button's letter to use it · 1-" + string(rune('0'+len(terms))) + " for a terminal · Esc to close"
 	}
-	hint := widget.NewLabel(hintText)
+	hint = widget.NewLabel(hintText)
 	hint.Importance = widget.LowImportance
 	items := []fyne.CanvasObject{u.currentComponentHeader(c), body}
 	if len(terms) > 0 {
-		items = append(items, glassTerminalList(terms))
+		termList = glassTerminalList(terms)
+		items = append(items, termList)
 	}
 	items = append(items, hint)
 	bg := canvas.NewRectangle(glassBackground)
@@ -108,8 +127,9 @@ func (u *ui) showGlassActions(c *Component) {
 	d = newGlassModal(u.win, container.NewStack(bg, container.NewPadded(container.NewVBox(items...))))
 	ctxKey := "c:" + c.ID
 	modals.showWithKeys(d, func(r rune) bool {
-		// Digits pick a terminal, ahead of the buttons' keys.
-		if i := int(r - '1'); r >= '1' && r <= '9' && i < len(terms) {
+		// Digits pick a terminal, ahead of the buttons' keys (but not a
+		// sub-menu's: they are its own).
+		if i := int(r - '1'); !inSub && r >= '1' && r <= '9' && i < len(terms) {
 			d.Hide()
 			u.goToTerminal(terms[i].Comp.ID, terms[i].Session)
 			return true

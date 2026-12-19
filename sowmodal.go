@@ -14,16 +14,20 @@ import (
 	"fyne.io/fyne/v2/widget"
 )
 
-// The statement of work modal (s on a component's actions) shows the
-// component's SoW (sow.go): its description and a card for each phase with
-// the phase's description and tasks. A task can be ticked off as ignored
+// s on a component's actions opens a sub-menu for its statements of work
+// (sow.go), of which it can have several, each with a name: n creates one
+// (asking its name), l lists them all, and 1, 2 and 3 open the three most
+// recently used.
+//
+// The statement of work modal shows one: its name, description and a card
+// for each phase with the phase's description and tasks. A task can be ticked off as ignored
 // (the eye button: it stays, dimmed, as not part of the work), edited or
 // deleted, and dragged by its row to another phase or another place in its
 // phase; a line shows where it will land. The window scrolls while a task
 // is dragged near its top or bottom edge.
 //
 // The SoW can be pasted in as JSON (Paste JSON…, which replaces the
-// current one once confirmed), copied out as JSON, or made by hand: add
+// current content once confirmed), copied out as JSON, or made by hand: add
 // phases, then type tasks into a phase's box and press Enter. Everything is
 // saved as it is changed; text typed into a box is saved when the box
 // loses focus or the modal closes.
@@ -82,12 +86,14 @@ type sowView struct {
 	u      *ui
 	compID string
 	key    string // the component's context: "c:<id>"
+	id     string // the statement of work shown
 	dlg    *dialog.CustomDialog
 
+	name    *sowEntry
 	desc    *sowEntry
 	summary *widget.Label
 	copyBtn *kbButton
-	clrBtn  *kbButton
+	delBtn  *kbButton
 	body    *fyne.Container // a card for each phase
 	scroll  *container.Scroll
 	overlay *fyne.Container
@@ -95,7 +101,7 @@ type sowView struct {
 	marker  *canvas.Rectangle // shows where it will land
 
 	cards    []*sowCard
-	loading  bool   // setting the description, not the user typing
+	loading  bool   // setting the name or description, not the user typing
 	dirty    bool   // text edited since last save
 	focusAdd string // phase whose add box gets the keyboard after the next rebuild
 	focusNew string // phase whose name box does
@@ -120,31 +126,59 @@ type sowDrag struct {
 	index  int    // place among that phase's other tasks
 }
 
-// showSoWModal shows c's statement of work.
-func (u *ui) showSoWModal(c *Component) *sowView {
+// showSoWModal shows c's statement of work with that id, which becomes its
+// most recently used. It gives nil if c has no such one.
+func (u *ui) showSoWModal(c *Component, id string) *sowView {
+	cur := u.board.ContextFor("c:" + c.ID).FindSoW(id)
+	if cur == nil {
+		return nil
+	}
 	u.curComp = c.ID // the current component (currentcomp.go)
-	v := &sowView{u: u, compID: c.ID, key: "c:" + c.ID}
+	v := &sowView{u: u, compID: c.ID, key: "c:" + c.ID, id: id}
+	cur.touch()
+	u.save()
+
+	v.name = newSowEntry(false)
+	v.name.TextStyle = fyne.TextStyle{Bold: true}
+	v.name.SetPlaceHolder("Name")
+	v.name.OnChanged = func(t string) {
+		if v.loading {
+			return
+		}
+		// A blank name isn't taken: the old one stays until the box is left.
+		if s, n := v.sow(), clipName(t); s != nil && n != "" && n != s.Name {
+			s.Name = n
+			v.dirty = true
+		}
+	}
+	v.name.onBlur = func() {
+		if s := v.sow(); s != nil && v.name.Text != s.Name { // blank, or tidied up
+			v.loading = true
+			v.name.SetText(s.Name)
+			v.loading = false
+		}
+		v.flush()
+	}
 
 	v.desc = newSowEntry(true)
 	v.desc.SetMinRowsVisible(3)
 	v.desc.SetPlaceHolder("What the work is…")
 	v.desc.OnChanged = func(t string) {
-		if v.loading {
-			return
+		if s := v.sow(); s != nil && !v.loading {
+			s.Description = clipText(t)
+			v.dirty = true
 		}
-		v.ensure().Description = clipText(t)
-		v.dirty = true
 	}
 	v.desc.onBlur = v.flush
 
 	v.summary = widget.NewLabel("")
 	v.summary.Importance = widget.LowImportance
 	v.copyBtn = newIconButton("Copy JSON", theme.ContentCopyIcon(), v.copyJSON)
-	v.clrBtn = newIconButton("Clear…", theme.DeleteIcon(), v.clear)
+	v.delBtn = newIconButton("Delete…", theme.DeleteIcon(), v.deleteSoW)
 	toolbar := container.NewHBox(
 		newIconButton("Paste JSON…", theme.ContentPasteIcon(), func() { v.importDialog() }),
 		newIconButton("Add phase", theme.ContentAddIcon(), v.addPhase),
-		v.copyBtn, v.clrBtn, v.summary)
+		v.copyBtn, v.delBtn, v.summary)
 
 	v.body = container.NewVBox()
 	v.source = canvas.NewRectangle(withAlpha(toNRGBA(theme.Color(theme.ColorNameBackground)), 0xaa))
@@ -159,6 +193,8 @@ func (u *ui) showSoWModal(c *Component) *sowView {
 	hint.Importance = widget.LowImportance
 	top := container.NewVBox(
 		NewPathLabel(tildePath(c.Path)),
+		widget.NewLabelWithStyle("Name", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+		v.name,
 		widget.NewLabelWithStyle("Description", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 		v.desc, toolbar, widget.NewSeparator())
 	content := container.NewBorder(top, hint, nil, nil, v.scroll)
@@ -200,32 +236,23 @@ func (u *ui) sowSaveOnExit() {
 	}
 }
 
-// sow is the component's statement of work, nil if it has none.
+// sow is the statement of work shown, nil if it has been deleted.
 func (v *sowView) sow() *SoW {
-	if c := v.u.board.ContextFor(v.key); c != nil {
-		return c.SoW
-	}
-	return nil
-}
-
-// ensure is sow, made if there isn't one.
-func (v *sowView) ensure() *SoW {
-	c := v.u.board.EnsureContext(v.key)
-	if c.SoW == nil {
-		c.SoW = &SoW{}
-	}
-	return c.SoW
+	return v.u.board.ContextFor(v.key).FindSoW(v.id)
 }
 
 // live reports whether the component is still on the board.
 func (v *sowView) live() bool { return v.u.componentByID(v.compID) != nil }
 
-// load shows the description and the phases.
+// load shows the name, the description and the phases.
 func (v *sowView) load() {
 	v.loading = true
-	text := ""
+	name, text := "", ""
 	if s := v.sow(); s != nil {
-		text = s.Description
+		name, text = s.Name, s.Description
+	}
+	if v.name.Text != name {
+		v.name.SetText(name)
 	}
 	if v.desc.Text != text {
 		v.desc.SetText(text)
@@ -240,7 +267,8 @@ func (v *sowView) flush() {
 		return
 	}
 	v.dirty = false
-	if v.live() {
+	if s := v.sow(); s != nil && v.live() {
+		s.touch()
 		v.u.save()
 	}
 }
@@ -252,6 +280,9 @@ func (v *sowView) changed() {
 		return
 	}
 	v.dirty = false
+	if s := v.sow(); s != nil {
+		s.touch()
+	}
 	v.u.save()
 	v.rebuild()
 }
@@ -281,15 +312,9 @@ func (v *sowView) rebuild() {
 	v.scroll.Offset = off
 	v.scroll.Refresh()
 
-	total, ignored := s.taskCount()
-	sum := fmt.Sprintf("%d phases · %d tasks", len(v.cards), total)
-	if ignored > 0 {
-		sum += fmt.Sprintf(" · %d ignored", ignored)
-	}
-	v.summary.SetText(sum)
+	v.summary.SetText(s.summary())
 	v.copyBtn.SetText("Copy JSON")
 	setEnabled(v.copyBtn, !s.empty())
-	setEnabled(v.clrBtn, !s.empty())
 
 	for _, c := range v.cards {
 		switch c.phase.ID {
@@ -365,7 +390,11 @@ func (v *sowView) buildCard(idx, n int, p *SoWPhase) *sowCard {
 
 // addPhase adds an empty phase and puts the cursor in its name.
 func (v *sowView) addPhase() {
-	p := v.ensure().AddPhase("")
+	s := v.sow()
+	if s == nil {
+		return
+	}
+	p := s.AddPhase("")
 	v.focusNew = p.ID
 	v.changed()
 	v.scroll.ScrollToBottom()
@@ -392,18 +421,26 @@ func (v *sowView) deletePhase(p *SoWPhase) {
 		}, v.u.win)
 }
 
-// clear deletes the whole statement of work, once confirmed.
-func (v *sowView) clear() {
-	showConfirm("Clear statement of work", "Delete the description, all the phases and their tasks?",
+// deleteSoW deletes the statement of work, once confirmed, and closes the
+// modal.
+func (v *sowView) deleteSoW() {
+	s := v.sow()
+	if s == nil {
+		return
+	}
+	showConfirm("Delete statement of work",
+		fmt.Sprintf("Delete %q with its description, phases and tasks?", s.Name),
 		func(ok bool) {
 			if !ok {
 				return
 			}
-			if c := v.u.board.ContextFor(v.key); c != nil {
-				c.SoW = nil
+			v.u.board.ContextFor(v.key).RemoveSoW(v.id)
+			v.u.board.PruneContexts()
+			v.dirty = false // nothing left to save but the deletion
+			if v.live() {
+				v.u.save()
 			}
-			v.load()
-			v.changed()
+			v.dlg.Hide()
 		}, v.u.win)
 }
 
@@ -415,9 +452,14 @@ func (v *sowView) copyJSON() {
 	}
 }
 
-// replace makes s the component's statement of work.
+// replace gives the statement of work shown the description and phases of
+// s, keeping its name.
 func (v *sowView) replace(s *SoW) {
-	v.u.board.EnsureContext(v.key).SoW = s
+	cur := v.sow()
+	if cur == nil {
+		return
+	}
+	cur.Description, cur.Phases = s.Description, s.Phases
 	v.load()
 	v.changed()
 }

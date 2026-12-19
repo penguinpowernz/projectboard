@@ -15,9 +15,9 @@ import (
 
 // Every terminal a component has running in tmux (open in a tab of its
 // terminal page or not) shows on the graph as a small dot (coloured by
-// what runs in it, see termColor)
-// beside the component's node, linked to it by a short line, pulsing so a
-// busy component stands out. Clicking a dot says which agent task (or
+// what runs in it, see termColor) beside the component's node, linked to it
+// by a short line, pulsing while something runs so a busy component stands
+// out (an idle shell's dot stays steady). Clicking a dot says which agent task (or
 // research task) the terminal is working on; double-clicking it goes to
 // the terminal.
 //

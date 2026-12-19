@@ -124,9 +124,19 @@ func sameTaskTerms(a, b map[string]taskTerm) bool {
 	return true
 }
 
+// taskTermsInline makes refreshTaskTerms ask tmux on the calling goroutine.
+// The tests set it: Fyne's test driver runs fyne.Do on the calling
+// goroutine, so a background refresh would redraw the UI of a finished
+// test while the next one is drawing, racing on Fyne's global theme stack.
+var taskTermsInline bool
+
 // refreshTaskTerms asks tmux for the links off the UI thread; one asking
 // at a time.
 func (u *ui) refreshTaskTerms() {
+	if taskTermsInline {
+		u.setTaskTerms(tmuxPanes())
+		return
+	}
 	if u.taskTermsBusy {
 		return
 	}

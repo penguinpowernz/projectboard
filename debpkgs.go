@@ -203,18 +203,19 @@ func (u *ui) loadDebPkgs() {
 	type target struct {
 		proj *Project
 		comp *Component
+		path string // copied on the UI thread: the goroutine must not read comp.Path
 	}
 	var targets []target
 	for _, c := range u.board.Components {
-		targets = append(targets, target{u.board.Project(c.ProjectID), c})
+		targets = append(targets, target{u.board.Project(c.ProjectID), c, c.Path})
 	}
 	go func() {
 		var rows []debPkgRow
 		for _, t := range targets {
-			if strings.TrimSpace(t.comp.Path) == "" {
+			if strings.TrimSpace(t.path) == "" {
 				continue
 			}
-			for _, f := range findDebControls(t.comp.Path) {
+			for _, f := range findDebControls(t.path) {
 				b, err := os.ReadFile(f)
 				if err != nil {
 					continue

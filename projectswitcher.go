@@ -104,6 +104,9 @@ type switcher struct {
 	onTab       func()      // optional; Tab closes the modal and calls it
 	start       int         // row selected at first (with an empty filter)
 	closed      func()      // optional; runs however the modal closes, before choose
+	// halfWidth sizes the modal to half the window's width (never under
+	// 480) instead of to fit its hint, which the hint then truncates to.
+	halfWidth bool
 
 	// create, if set, adds a last row offering to create an item named
 	// after the filter text, whenever that text isn't already exactly (case
@@ -160,6 +163,15 @@ type switcherKey struct {
 	// label and icon are the key's button, for a switcher with buttons.
 	label string
 	icon  fyne.Resource
+}
+
+// switcherWidth is the width a switcher's modal is given: wide enough for
+// its hint, or with half set, half the window's width, but at least 480.
+func switcherWidth(half bool, hintW, winW float32) float32 {
+	if half {
+		return max(480, winW/2)
+	}
+	return max(480, hintW)
 }
 
 // showSwitcher opens a modal list with a fuzzy filter. Typing filters,
@@ -602,7 +614,7 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 	}
 
 	sizer := canvas.NewRectangle(nil)
-	sizer.SetMinSize(fyne.NewSize(max(480, hintW), 320))
+	sizer.SetMinSize(fyne.NewSize(switcherWidth(s.halfWidth, hintW, u.win.Canvas().Size().Width), 320))
 	bottom := fyne.CanvasObject(hint)
 	if bar != nil {
 		bottom = container.NewVBox(bar, hint)

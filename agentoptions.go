@@ -20,6 +20,7 @@ const (
 // agentExtras are the extra instructions chosen in the agent start dialog.
 type agentExtras struct {
 	subagents, review, commit bool
+	context                   string // additional context typed in the dialog
 }
 
 // agentPrompt is task with the chosen extra instructions after it: the
@@ -27,6 +28,9 @@ type agentExtras struct {
 // are committed too.
 func agentPrompt(task string, o agentExtras) string {
 	task = strings.TrimSpace(task)
+	if c := strings.TrimSpace(o.context); c != "" && task != "" {
+		task += "\n\nAdditional context:\n" + c
+	}
 	var extra []string
 	if o.subagents {
 		extra = append(extra, agentSubagentsText)
@@ -48,7 +52,8 @@ func agentPrompt(task string, o agentExtras) string {
 }
 
 // agentOptions asks, before an agent task is started in c, which extra
-// instructions to give the agent: S ticks "use subagents", B ticks
+// instructions to give the agent: X expands a box for additional context to append to the prompt (not
+// remembered), S ticks "use subagents", B ticks
 // "review for bugs and security after the changes", C ticks "commit the changes when done" (also
 // clickable), Enter or Start runs start with the task's prompt, and Escape
 // or Cancel starts nothing. The choices are remembered in the settings for
@@ -71,6 +76,16 @@ func (u *ui) agentOptions(c *Component, task string, preset *AgentChoice, start 
 	unfocus := func(bool) { u.win.Canvas().Unfocus(); refresh() }
 	subagents.OnChanged, review.OnChanged, commit.OnChanged = unfocus, unfocus, unfocus
 
+	// Optional extra context for the prompt, collapsed until asked for.
+	ctxEntry := newEscEntry()
+	ctxEntry.MultiLine = true
+	ctxEntry.Wrapping = fyne.TextWrapWord
+	ctxEntry.SetPlaceHolder("Anything else the agent should know (optional)")
+	ctxEntry.SetMinRowsVisible(4)
+	extras := func() agentExtras {
+		return agentExtras{subagents: subagents.Checked, review: review.Checked, commit: commit.Checked, context: ctxEntry.Text}
+	}
+
 	preview := widget.NewLabel(oneLine(task))
 	preview.Wrapping = fyne.TextWrapWord
 	preview.Importance = widget.LowImportance
@@ -78,15 +93,26 @@ func (u *ui) agentOptions(c *Component, task string, preset *AgentChoice, start 
 	payload := widget.NewLabel("")
 	payload.Wrapping = fyne.TextWrapWord
 	refresh = func() {
-		payload.SetText(agentPrompt(task, agentExtras{subagents: subagents.Checked, review: review.Checked, commit: commit.Checked}))
+		payload.SetText(agentPrompt(task, extras()))
 	}
 	refresh()
+	ctxEntry.OnChanged = func(string) { refresh() }
+	ctxAcc := widget.NewAccordion(widget.NewAccordionItem("Additional context", ctxEntry))
+	toggleCtx := func() {
+		if ctxAcc.Items[0].Open {
+			ctxAcc.Close(0)
+			u.win.Canvas().Unfocus()
+		} else {
+			ctxAcc.Open(0)
+			u.win.Canvas().Focus(ctxEntry)
+		}
+	}
 	payloadAcc := widget.NewAccordion(widget.NewAccordionItem("Payload", payload))
-	content := container.NewVBox(preview, payloadAcc, widget.NewSeparator(), subagents, review, commit)
+	content := container.NewVBox(preview, payloadAcc, ctxAcc, widget.NewSeparator(), subagents, review, commit)
 
 	provider := u.board.agentProviderKey()
 	ms := newAgentModelPicker(u.board.AgentModelConfig(provider), preset, u.board.lastAgentChoice(), func() { u.win.Canvas().Unfocus() })
-	keys := "S / B / C toggle"
+	keys := "S / B / C toggle · X add context"
 	if rows := ms.rows(); len(rows) > 0 {
 		content.Add(widget.NewSeparator())
 		for _, r := range rows {
@@ -105,7 +131,7 @@ func (u *ui) agentOptions(c *Component, task string, preset *AgentChoice, start 
 			return
 		}
 		started = true
-		o := agentExtras{subagents: subagents.Checked, review: review.Checked, commit: commit.Checked}
+		o := extras()
 		ch := ms.choice()
 		changed := false
 		if s.AgentSubagents != o.subagents || s.AgentReview != o.review || s.AgentCommit != o.commit {
@@ -137,6 +163,8 @@ func (u *ui) agentOptions(c *Component, task string, preset *AgentChoice, start 
 			review.SetChecked(!review.Checked)
 		case 'c', 'C':
 			commit.SetChecked(!commit.Checked)
+		case 'x', 'X':
+			toggleCtx()
 		case 'm':
 			return ms.stepModel(1)
 		case 'M':

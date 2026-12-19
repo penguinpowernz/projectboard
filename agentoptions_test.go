@@ -34,6 +34,16 @@ func TestAgentPrompt(t *testing.T) {
 	}
 }
 
+func TestAgentPromptContext(t *testing.T) {
+	got := agentPrompt("fix it", agentExtras{context: "  use the v2 API \n", commit: true})
+	if want := "fix it\n\nAdditional context:\nuse the v2 API\n\n" + agentCommitText; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got := agentPrompt("fix it", agentExtras{context: "  "}); got != "fix it" {
+		t.Errorf("blank context: got %q", got)
+	}
+}
+
 func TestAgentTasksText(t *testing.T) {
 	if got := agentTasksText([]string{" one ", ""}); got != "one" {
 		t.Errorf("single: got %q", got)

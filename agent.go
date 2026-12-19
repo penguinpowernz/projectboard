@@ -89,6 +89,7 @@ func (u *ui) agentTaskPickerAt(c *Component, current string) {
 		createKeepsOpen: true,
 		createOnlyOver:  35, // longer text is a new task, not a search
 		buttons:         true,
+		halfWidth:       true,
 		chooseLabel:     "Send to " + capitalize(agentName(u.board)),
 		chooseIcon:      theme.MailSendIcon(),
 		create: func(text string) {

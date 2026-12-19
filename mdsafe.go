@@ -59,3 +59,10 @@ func sanitize(segs []widget.RichTextSegment, links linkPolicy) []widget.RichText
 	}
 	return segs
 }
+
+// setSafeMarkdown renders user-written markdown (the wiki) into rt without
+// images, and with only web and mail links left clickable.
+func setSafeMarkdown(rt *widget.RichText, md string) {
+	rt.Segments = sanitizeSegments(widget.NewRichTextFromMarkdown(md).Segments, true)
+	rt.Refresh()
+}

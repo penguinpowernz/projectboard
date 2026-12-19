@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 )
 
@@ -78,3 +79,43 @@ func TestSanitizeSegmentsUnknownContainer(t *testing.T) {
 type unknownSeg struct{ widget.TextSegment }
 
 func (*unknownSeg) Textual() string { return "hidden" }
+
+const wikiMD = "text\n\n![px](https://example.invalid/p.png)\n\n[x](file:///etc/passwd) [ok](https://x.org)\n"
+
+func checkWikiSafe(t *testing.T, where string, rt *widget.RichText) {
+	t.Helper()
+	ok := false
+	walkSegments(rt.Segments, func(s widget.RichTextSegment) {
+		switch v := s.(type) {
+		case *widget.ImageSegment:
+			t.Errorf("%s: image survived", where)
+		case *widget.HyperlinkSegment:
+			if v.URL.Scheme != "https" {
+				t.Errorf("%s: link %v survived", where, v.URL)
+			} else {
+				ok = true
+			}
+		}
+	})
+	if !ok {
+		t.Errorf("%s: https link was dropped", where)
+	}
+}
+
+func TestWikiSanitised(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	b := drawerBoard(t)
+	u := newUI(a, b)
+
+	u.showInfoPage(b.Components[0])
+	u.info.renderWiki(wikiMD)
+	checkWikiSafe(t, "info page", u.info.wikiView)
+
+	u.ctx.wiki.SetText(wikiMD)
+	u.ctx.toggleWikiPreview()
+	if !u.ctx.wikiPreview.Visible() {
+		t.Fatal("preview not shown")
+	}
+	checkWikiSafe(t, "drawer preview", u.ctx.wikiPreview)
+}

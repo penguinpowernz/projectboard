@@ -622,7 +622,7 @@ func (p *infoPage) renderWiki(md string) {
 	if strings.TrimSpace(md) == "" {
 		md = "*No wiki page yet. Double-click here to write one.*"
 	}
-	p.wikiView.ParseMarkdown(md)
+	setSafeMarkdown(p.wikiView, md)
 }
 
 // editWiki swaps the rendered wiki for a text box holding its markdown.

@@ -319,7 +319,7 @@ func (d *contextDrawer) refresh() {
 		d.loading = false
 	}
 	if d.wikiPreview.Visible() {
-		d.wikiPreview.ParseMarkdown(wiki)
+		setSafeMarkdown(d.wikiPreview, wiki)
 	}
 	d.showModules()
 }
@@ -577,7 +577,7 @@ func (d *contextDrawer) toggleWikiPreview() {
 		return
 	}
 	d.flush()
-	d.wikiPreview.ParseMarkdown(d.wiki.Text)
+	setSafeMarkdown(d.wikiPreview, d.wiki.Text)
 	d.wiki.Hide()
 	d.wikiPreview.Show()
 	d.wikiPrevBtn.SetText("Edit")

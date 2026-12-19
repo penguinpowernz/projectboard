@@ -9,6 +9,7 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"log"
 	"os"
 
@@ -19,6 +20,7 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "hook" {
 		os.Exit(runHook(os.Args[2:], os.Stdin))
 	}
+	flag.Usage = usage
 	toggle := flag.Bool("toggle", false, "show or hide the running instance's window (starts one if none is running)")
 	hidden := flag.Bool("hidden", false, "start hidden in the system tray")
 	flag.Parse()
@@ -46,4 +48,13 @@ func main() {
 	u.ctx.saveOnExit() // wiki edits still waiting for their save
 	u.sowSaveOnExit()  // so are those in an open statement of work
 	stopAllDaemons()   // the component daemons started from the app
+}
+
+// usage is the -h text: the flags plus the hook subcommand, which flag
+// knows nothing about.
+func usage() {
+	out := flag.CommandLine.Output()
+	fmt.Fprintf(out, "Usage:\n  projectboard [flags]\n  projectboard hook active|done|attention\n\nFlags:\n")
+	flag.PrintDefaults()
+	fmt.Fprint(out, hookUsage)
 }

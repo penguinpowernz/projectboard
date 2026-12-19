@@ -49,3 +49,14 @@ func TestAgentStateLabel(t *testing.T) {
 		t.Error("label for no state")
 	}
 }
+
+func TestRunHookHelp(t *testing.T) {
+	for _, a := range []string{"-h", "--help", "help"} {
+		if c := runHook([]string{a}, nil); c != 0 {
+			t.Errorf("%s exit = %d, want 0", a, c)
+		}
+	}
+	if !strings.Contains(hookUsage, "attention") {
+		t.Error("hookUsage missing states")
+	}
+}

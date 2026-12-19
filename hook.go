@@ -59,9 +59,21 @@ func agentStateLabel(state string) (string, color.Color) {
 	return "", nil
 }
 
+// hookUsage documents the hook subcommand in the CLI help.
+const hookUsage = `
+Hook subcommand (for Claude Code hooks, run inside the agent's tmux session):
+  projectboard hook active      the agent is working   (UserPromptSubmit, PreToolUse)
+  projectboard hook done        the agent finished     (Stop)
+  projectboard hook attention   the agent needs you    (Notification)
+`
+
 // runHook implements `projectboard hook <state>`; it returns the exit code.
 // stdin carries the hook's JSON, which is only drained.
 func runHook(args []string, stdin io.Reader) int {
+	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
+		fmt.Fprint(os.Stdout, "Usage: projectboard hook active|done|attention\n"+hookUsage)
+		return 0
+	}
 	if len(args) != 1 || !validState(args[0]) {
 		fmt.Fprintln(os.Stderr, "usage: projectboard hook active|done|attention")
 		return 2

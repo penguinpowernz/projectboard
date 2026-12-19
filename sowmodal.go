@@ -473,14 +473,43 @@ func (v *sowView) importDialog() *sowImport {
 		}
 		e.SetText(clip)
 	})
+	prompt := newIconButton("AI prompt…", theme.HelpIcon(), func() { v.promptDialog() })
 	imp := newIconButton("Import", theme.ConfirmIcon(), do)
 	imp.Importance = widget.HighImportance
-	content := container.NewBorder(nil, container.NewVBox(problem, container.NewHBox(paste, imp)), nil, nil, e)
+	content := container.NewBorder(nil, container.NewVBox(problem, container.NewHBox(paste, prompt, imp)), nil, nil, e)
 	d = newCustomDialog("Paste statement of work (JSON)", "Cancel", content, u.win)
 	d.Resize(u.bigDialogSize(fyne.NewSize(700, 560)))
 	modals.show(d)
 	u.win.Canvas().Focus(e)
 	return &sowImport{text: e, problem: problem, do: do}
+}
+
+// promptDialog shows the prompt that has an AI model write the JSON for the
+// import from a markdown document (sowAIPrompt), to read or copy into an
+// agent chat. The text can be edited before it is copied. It returns the
+// box with the text and the Copy button.
+func (v *sowView) promptDialog() (*sowEntry, *kbButton) {
+	u := v.u
+	e := newSowEntry(true)
+	e.Wrapping = fyne.TextWrapWord
+	e.SetMinRowsVisible(16)
+	e.SetText(sowAIPrompt())
+	note := widget.NewLabel("Give this to an AI model with your markdown document after it, then paste its JSON reply into the import box.")
+	note.Importance = widget.LowImportance
+	note.Wrapping = fyne.TextWrapWord
+
+	cp := newIconButton("Copy prompt", theme.ContentCopyIcon(), nil)
+	cp.OnTapped = func() {
+		u.app.Clipboard().SetContent(e.Text)
+		cp.SetText("Copied")
+	}
+	e.OnChanged = func(string) { cp.SetText("Copy prompt") }
+	content := container.NewBorder(note, container.NewHBox(cp), nil, nil, e)
+	d := newCustomDialog("AI prompt: markdown to statement of work", "Close", content, u.win)
+	d.Resize(u.bigDialogSize(fyne.NewSize(700, 560)))
+	modals.show(d)
+	u.win.Canvas().Focus(e)
+	return e, cp
 }
 
 // editTask changes a task's text and description in a dialog.

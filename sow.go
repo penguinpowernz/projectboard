@@ -367,3 +367,42 @@ func (s *SoW) JSON() string {
 	}
 	return string(b)
 }
+
+// ------------------------------------------------------------ AI prompt
+
+// sowAIPrompt is a prompt for an AI model that turns a markdown document
+// into the JSON parseSoW reads. The user can view it from the paste dialog
+// and copy it into an agent chat, with the document after it. The schema
+// and limits are the ones above, so it can't drift from the parser (the
+// example in it is checked by a test).
+func sowAIPrompt() string {
+	return fmt.Sprintf(`Turn the markdown document I give you into a statement of work (SoW) as one JSON object, for import into a project board.
+
+Reply with only the JSON: no markdown fences, no commentary before or after it.
+
+The JSON has this shape:
+
+%s
+
+Fields:
+- "description" (string): what the work is, in a sentence or a short paragraph.
+- "phases" (array): the stages of the work, in the order they are to be done.
+  - "name" (string, required): a short phase name.
+  - "description" (string, optional): what the phase is for.
+  - "tasks" (array): the phase's tasks, in order. Each task is either a plain string (its text) or an object:
+    - "text" (string, required): one concrete, actionable step.
+    - "description" (string, optional): details, acceptance criteria or notes.
+    - "ignored" (boolean, optional): true only if the document says the task is out of scope, skipped or already decided against. Leave it out otherwise.
+
+Rules:
+- Use only the keys above. Do not include ids: they are made on import.
+- Group the document's headings, milestones or sections into phases; if it has no structure, make one phase. Turn its bullet points, checklist items and requirements into tasks. Do not invent work that is not in the document.
+- Keep wording close to the document's. Text is plain text, not markdown.
+- Limits: at most %d phases, %d tasks in all, and %d characters in any one text.
+- The result must be valid JSON: double-quoted strings, no comments, no trailing commas.
+
+The markdown document follows.
+
+---
+`, sowJSONExample, sowMaxPhases, sowMaxTasks, sowMaxText)
+}

@@ -305,3 +305,24 @@ func TestSoWDropSlot(t *testing.T) {
 		t.Error("slot among no rows")
 	}
 }
+
+// TestSoWAIPrompt checks the AI prompt carries an example the importer
+// reads, and the limits it enforces.
+func TestSoWAIPrompt(t *testing.T) {
+	p := sowAIPrompt()
+	if !strings.Contains(p, sowJSONExample) {
+		t.Fatal("prompt lacks the example JSON")
+	}
+	s, err := parseSoW([]byte(sowJSONExample))
+	if err != nil || len(s.Phases) != 1 || len(s.Phases[0].Tasks) != 2 {
+		t.Fatalf("the prompt's example doesn't import: %v %+v", err, s)
+	}
+	for _, want := range []string{"100 phases", "2000 tasks", "4000 characters", `"ignored"`, `"text"`, `"phases"`} {
+		if !strings.Contains(p, want) {
+			t.Errorf("prompt lacks %q", want)
+		}
+	}
+	if strings.Contains(p, "%!") {
+		t.Fatalf("bad format in prompt:\n%s", p)
+	}
+}

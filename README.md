@@ -40,7 +40,9 @@ Ctrl+G menu, the graph's action bar or the component page) to open it.
 
 - **Paste JSON…** replaces the SoW with one read from JSON, or build it by
   hand with **Add phase** and the "Add task…" box in each phase. **Copy JSON**
-  puts it on the clipboard in the same form.
+  puts it on the clipboard in the same form. **AI prompt…**, in the paste
+  dialog, shows a prompt that has an AI model turn a markdown document into
+  this JSON; copy it into an agent chat, followed by the document.
 - The eye button on a task marks it ignored (or includes it again). Drag a
   task by its row to another phase, or to another place in its phase.
 

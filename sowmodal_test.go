@@ -385,3 +385,29 @@ func TestSoWSaveOnExit(t *testing.T) {
 		t.Fatal("closed modal still tracked")
 	}
 }
+
+// TestSoWPromptDialog checks the import dialog's AI prompt button shows the
+// prompt and copies it.
+func TestSoWPromptDialog(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	v := u.showSoWModal(c)
+	v.importDialog()
+	open := len(modals.open)
+
+	pressOverlayButton(t, u, "AI prompt…")
+	if len(modals.open) != open+1 {
+		t.Fatalf("prompt dialog not shown: %d dialogs, was %d", len(modals.open), open)
+	}
+	u.app.Clipboard().SetContent("")
+	pressOverlayButton(t, u, "Copy prompt")
+	if got := u.app.Clipboard().Content(); got != sowAIPrompt() {
+		t.Fatalf("copied %q", got)
+	}
+	pressOverlayButton(t, u, "Close")
+	if len(modals.open) != open {
+		t.Fatal("prompt dialog not closed")
+	}
+	for modals.closeTop() {
+	}
+}

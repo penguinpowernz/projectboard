@@ -8,9 +8,8 @@ import (
 type linkPolicy int
 
 const (
-	linksUntouched linkPolicy = iota // leave every link as it is
-	linksWebOnly                     // keep http/https/mailto, others become text
-	linksNone                        // every link becomes text
+	linksWebOnly linkPolicy = iota // keep http/https/mailto, others become text
+	linksNone                      // every link becomes text
 )
 
 // sanitizeSegments replaces images with their alt text and, if
@@ -22,11 +21,6 @@ func sanitizeSegments(segs []widget.RichTextSegment, keepWebLinks bool) []widget
 		return sanitize(segs, linksWebOnly)
 	}
 	return sanitize(segs, linksNone)
-}
-
-// stripImages replaces images only, leaving links alone.
-func stripImages(segs []widget.RichTextSegment) []widget.RichTextSegment {
-	return sanitize(segs, linksUntouched)
 }
 
 func sanitize(segs []widget.RichTextSegment, links linkPolicy) []widget.RichTextSegment {

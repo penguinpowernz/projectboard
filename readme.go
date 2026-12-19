@@ -57,7 +57,9 @@ func readReadme(dir string) (md string, truncated bool, err error) {
 // readmeSegments renders a README read by readReadme as rich text, or a
 // note saying there is none. Images are shown as their alt text rather than loaded:
 // a README from someone else's repository could otherwise make the board
-// fetch remote URLs (tracking pixels) or read arbitrary local files.
+// fetch remote URLs (tracking pixels) or read arbitrary local files. Links
+// other than http/https/mailto become plain text, since a clicked link goes
+// to xdg-open.
 func readmeSegments(md string, truncated bool, err error) []widget.RichTextSegment {
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -68,7 +70,7 @@ func readmeSegments(md string, truncated bool, err error) []widget.RichTextSegme
 		md += "\n\n*… (README cut short: only the first 512 KiB is shown)*"
 	}
 	rt := widget.NewRichTextFromMarkdown(md)
-	return stripImages(rt.Segments)
+	return sanitizeSegments(rt.Segments, true)
 }
 
 // trailingLayout puts a button (the second object) right after a label

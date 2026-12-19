@@ -47,3 +47,26 @@ func TestReadmeImagesNotLoaded(t *testing.T) {
 		}
 	})
 }
+
+func TestReadmeLinksFiltered(t *testing.T) {
+	md := "[web](https://example.com/a)\n\n[f](file:///tmp/x.desktop) [v](vscode://open) [r](docs/a.md)\n\n- item [nested](file:///etc/passwd)\n"
+	raw := widget.NewRichTextFromMarkdown(md)
+	nraw := 0
+	walkSegments(raw.Segments, func(s widget.RichTextSegment) {
+		if _, ok := s.(*widget.HyperlinkSegment); ok {
+			nraw++
+		}
+	})
+	if nraw != 5 {
+		t.Fatalf("markdown parsed with %d links, test needs updating", nraw)
+	}
+	var kept []string
+	walkSegments(readmeSegments(md, false, nil), func(s widget.RichTextSegment) {
+		if h, ok := s.(*widget.HyperlinkSegment); ok {
+			kept = append(kept, h.URL.String())
+		}
+	})
+	if len(kept) != 1 || kept[0] != "https://example.com/a" {
+		t.Fatalf("surviving links = %v, want only the https one", kept)
+	}
+}

@@ -250,8 +250,8 @@ func (d *glassModal) Refresh()                  { d.pane.Refresh() }
 func (d *glassModal) Resize(size fyne.Size)     { d.pane.Resize(size) }
 func (d *glassModal) MinSize() fyne.Size        { return d.pane.MinSize() }
 
-// glassPane is the glass modal's full-window overlay: transparent, with the
-// content centred; tapping it (off the content) calls tapped.
+// glassPane is the glass modal's full-window overlay: a translucent scrim
+// over the whole app, with the content centred; tapping it (off the content) calls tapped.
 type glassPane struct {
 	widget.BaseWidget
 	content *tapSink
@@ -259,7 +259,8 @@ type glassPane struct {
 }
 
 func (p *glassPane) CreateRenderer() fyne.WidgetRenderer {
-	return widget.NewSimpleRenderer(container.NewCenter(p.content))
+	scrim := canvas.NewRectangle(color.NRGBA{A: 140})
+	return widget.NewSimpleRenderer(container.NewStack(scrim, container.NewCenter(p.content)))
 }
 
 func (p *glassPane) Tapped(*fyne.PointEvent) { p.tapped() }

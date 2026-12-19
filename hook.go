@@ -135,6 +135,9 @@ func stateToast(comps []*Component, state, session string) string {
 // agentStateReported runs on the UI goroutine when a hook reports a state.
 func (u *ui) agentStateReported(state, session string) {
 	u.refreshTaskTerms()
+	if state == stateDone {
+		u.sowAgentDone(session) // a played statement of work sends its next task
+	}
 	if msg := stateToast(u.board.Components, state, session); msg != "" && u.toast != nil {
 		u.toast.show(msg)
 	}

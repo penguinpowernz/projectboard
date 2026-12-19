@@ -116,8 +116,19 @@ func TestSoWImportAndEdit(t *testing.T) {
 		t.Fatal("blank task added")
 	}
 
+	// Tick a task as done with its tick button, then untick it.
+	ticked := s.Phases[0].Tasks[0]
+	test.Tap(findButton(v.cards[0].rows[0].content, 1))
+	if !ticked.Done {
+		t.Fatal("not done")
+	}
+	test.Tap(findButton(v.cards[0].rows[0].content, 1))
+	if ticked.Done {
+		t.Fatal("still done")
+	}
+
 	// Delete a task.
-	test.Tap(findButton(v.cards[0].rows[0].content, 2))
+	test.Tap(findButton(v.cards[0].rows[0].content, 3))
 	if got := taskTexts(s.Phases[0]); !reflect.DeepEqual(got, []string{"a2", "a3"}) {
 		t.Fatalf("after delete: %v", got)
 	}

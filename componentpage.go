@@ -452,6 +452,7 @@ func (u *ui) dropTerminalTab(t *termTab) {
 	}
 	set.list = append(set.list[:i], set.list[i+1:]...)
 	set.tabs.Remove(t.item)
+	u.sowTerminalEnded(t.Session)
 	// Detaching (prefix d) also ends the terminal but leaves the session
 	// running, so ask tmux which task links are left.
 	u.refreshTaskTerms()

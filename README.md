@@ -53,6 +53,13 @@ In a SoW, its name can be changed at the top, and **Delete…** removes it.
   this JSON; copy it into an agent chat, followed by the document.
 - The eye button on a task marks it ignored (or includes it again). Drag a
   task by its row to another phase, or to another place in its phase.
+- **Play** sends the SoW's tasks to the agent one at a time, in order, skipping
+  ignored and done ones. Each goes to a new terminal tab; when the agent's Stop
+  hook reports it is done (see `projectboard hook`), the task is ticked off and
+  the next is sent. **Pause** lets the running task carry on but sends nothing
+  more once it finishes, until Play is pressed again. The tick button on a task
+  marks it done (or not). Closing a running task's terminal stops the run. A
+  turn that ends with the agent asking a question counts as done.
 
 ```json
 {

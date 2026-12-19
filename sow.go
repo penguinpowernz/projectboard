@@ -73,6 +73,9 @@ type SoWTask struct {
 	Text        string `json:"text"`
 	Description string `json:"description,omitempty"`
 	Ignored     bool   `json:"ignored,omitempty"`
+	// Done is set once the agent has finished the task when the statement
+	// of work is played (sowrun.go), or by the user.
+	Done bool `json:"done,omitempty"`
 }
 
 // empty reports whether there is nothing worth saving in s.
@@ -85,7 +88,7 @@ func (s *SoW) touch() { s.Used = time.Now().Unix() }
 
 // summary is s's size in words, e.g. "2 phases · 5 tasks · 1 ignored".
 func (s *SoW) summary() string {
-	total, ignored := s.taskCount()
+	total, ignored, done := s.taskCounts()
 	phases := 0
 	if s != nil {
 		phases = len(s.Phases)
@@ -94,14 +97,23 @@ func (s *SoW) summary() string {
 	if ignored > 0 {
 		sum += fmt.Sprintf(" · %d ignored", ignored)
 	}
+	if done > 0 {
+		sum += fmt.Sprintf(" · %d done", done)
+	}
 	return sum
 }
 
 // taskCount is how many tasks there are in all, and how many of them are
 // ignored.
 func (s *SoW) taskCount() (total, ignored int) {
+	total, ignored, _ = s.taskCounts()
+	return total, ignored
+}
+
+// taskCounts is taskCount with how many of the tasks are done.
+func (s *SoW) taskCounts() (total, ignored, done int) {
 	if s == nil {
-		return 0, 0
+		return 0, 0, 0
 	}
 	for _, p := range s.Phases {
 		for _, t := range p.Tasks {
@@ -109,9 +121,12 @@ func (s *SoW) taskCount() (total, ignored int) {
 			if t.Ignored {
 				ignored++
 			}
+			if t.Done {
+				done++
+			}
 		}
 	}
-	return total, ignored
+	return total, ignored, done
 }
 
 // Phase finds a phase by id, or nil.

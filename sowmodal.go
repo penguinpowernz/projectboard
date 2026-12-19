@@ -93,6 +93,7 @@ type sowView struct {
 	desc    *sowEntry
 	summary *widget.Label
 	copyBtn *kbButton
+	playBtn *kbButton // plays the statement of work, or pauses it (sowrun.go)
 	delBtn  *kbButton
 	body    *fyne.Container // a card for each phase
 	scroll  *container.Scroll
@@ -175,7 +176,9 @@ func (u *ui) showSoWModal(c *Component, id string) *sowView {
 	v.summary.Importance = widget.LowImportance
 	v.copyBtn = newIconButton("Copy JSON", theme.ContentCopyIcon(), v.copyJSON)
 	v.delBtn = newIconButton("Delete…", theme.DeleteIcon(), v.deleteSoW)
+	v.playBtn = newIconButton("Play", theme.MediaPlayIcon(), v.togglePlay)
 	toolbar := container.NewHBox(
+		v.playBtn,
 		newIconButton("Paste JSON…", theme.ContentPasteIcon(), func() { v.importDialog() }),
 		newIconButton("Add phase", theme.ContentAddIcon(), v.addPhase),
 		v.copyBtn, v.delBtn, v.summary)
@@ -312,7 +315,8 @@ func (v *sowView) rebuild() {
 	v.scroll.Offset = off
 	v.scroll.Refresh()
 
-	v.summary.SetText(s.summary())
+	v.summary.SetText(s.summary() + v.runNote())
+	v.updatePlay()
 	v.copyBtn.SetText("Copy JSON")
 	setEnabled(v.copyBtn, !s.empty())
 
@@ -621,11 +625,27 @@ func newSowRow(v *sowView, p *SoWPhase, t *SoWTask) *sowRow {
 		text.TextStyle = fyne.TextStyle{Italic: true}
 		text.SetText(t.Text + "  (ignored)")
 	}
+	if t.Done && !t.Ignored {
+		text.Importance = widget.LowImportance
+		text.SetText(t.Text + "  (done)")
+	}
+	if run := v.u.sowRunOf(v.id); run != nil && run.taskID == t.ID {
+		text.SetText(t.Text + "  (running)")
+	}
 	toggle := newIconButton("", eye, func() {
 		t.Ignored = !t.Ignored
 		v.changed()
 	})
 	toggle.Importance = widget.LowImportance
+	var tick fyne.Resource = theme.NewDisabledResource(theme.ConfirmIcon())
+	if t.Done {
+		tick = theme.NewSuccessThemedResource(theme.ConfirmIcon())
+	}
+	doneBtn := newIconButton("", tick, func() {
+		t.Done = !t.Done
+		v.changed()
+	})
+	doneBtn.Importance = widget.LowImportance
 	edit := newIconButton("", theme.DocumentCreateIcon(), func() { v.editTask(t) })
 	edit.Importance = widget.LowImportance
 	del := newIconButton("", theme.DeleteIcon(), func() {
@@ -637,7 +657,7 @@ func newSowRow(v *sowView, p *SoWPhase, t *SoWTask) *sowRow {
 	del.Importance = widget.LowImportance
 
 	grip := widget.NewIcon(theme.MenuIcon())
-	r.content = container.NewBorder(nil, nil, container.NewHBox(grip, toggle), container.NewHBox(edit, del), body)
+	r.content = container.NewBorder(nil, nil, container.NewHBox(grip, toggle, doneBtn), container.NewHBox(edit, del), body)
 	r.ExtendBaseWidget(r)
 	return r
 }

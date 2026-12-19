@@ -41,18 +41,9 @@ func TestReadmeImagesNotLoaded(t *testing.T) {
 		t.Fatalf("markdown image parsed as %T, test needs updating", raw.Segments[0])
 	}
 	segs := readmeSegments("intro\n\n![logo](https://example.com/t.png)\n\n- ![x](/etc/passwd)\n", false, nil)
-	var walk func([]widget.RichTextSegment)
-	walk = func(ss []widget.RichTextSegment) {
-		for _, s := range ss {
-			switch seg := s.(type) {
-			case *widget.ImageSegment:
-				t.Fatalf("image segment left in: %v", seg.Source)
-			case *widget.ParagraphSegment:
-				walk(seg.Texts)
-			case *widget.ListSegment:
-				walk(seg.Items)
-			}
+	walkSegments(segs, func(s widget.RichTextSegment) {
+		if seg, ok := s.(*widget.ImageSegment); ok {
+			t.Fatalf("image segment left in: %v", seg.Source)
 		}
-	}
-	walk(segs)
+	})
 }

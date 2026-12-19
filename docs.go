@@ -220,7 +220,7 @@ func readDoc(p string) (md string, truncated bool, err error) {
 }
 
 // docSegments renders markdown read by readDoc, images shown as their alt
-// text (stripImages) so a document can't make the board fetch URLs.
+// text (and non-web links as plain text: a tapped link goes to xdg-open) so a document can't make the board fetch URLs.
 func docSegments(md string, truncated bool, err error) []widget.RichTextSegment {
 	switch {
 	case err != nil:
@@ -230,27 +230,7 @@ func docSegments(md string, truncated bool, err error) []widget.RichTextSegment 
 	case truncated:
 		md += "\n\n*… (cut short: only the first 2 MiB is shown; press o to open it)*"
 	}
-	return stripLinks(stripImages(widget.NewRichTextFromMarkdown(md).Segments))
-}
-
-// stripLinks turns every link that isn't to a web page or an email
-// address into plain text: tapping a link hands it to xdg-open, and a
-// document's file:, custom-scheme or relative links could open local
-// files or start other programs.
-func stripLinks(segs []widget.RichTextSegment) []widget.RichTextSegment {
-	for i, s := range segs {
-		switch t := s.(type) {
-		case *widget.HyperlinkSegment:
-			if t.URL == nil || !safeLinkScheme(t.URL.Scheme) {
-				segs[i] = &widget.TextSegment{Text: t.Text, Style: widget.RichTextStyleInline}
-			}
-		case *widget.ParagraphSegment:
-			t.Texts = stripLinks(t.Texts)
-		case *widget.ListSegment:
-			t.Items = stripLinks(t.Items)
-		}
-	}
-	return segs
+	return sanitizeSegments(widget.NewRichTextFromMarkdown(md).Segments, true)
 }
 
 func safeLinkScheme(s string) bool {

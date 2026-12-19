@@ -71,26 +71,6 @@ func readmeSegments(md string, truncated bool, err error) []widget.RichTextSegme
 	return stripImages(rt.Segments)
 }
 
-// stripImages replaces every image segment, however deeply nested, with
-// a text segment naming it.
-func stripImages(segs []widget.RichTextSegment) []widget.RichTextSegment {
-	for i, s := range segs {
-		switch t := s.(type) {
-		case *widget.ImageSegment:
-			label := "[image]"
-			if t.Title != "" {
-				label = "[image: " + t.Title + "]"
-			}
-			segs[i] = &widget.TextSegment{Text: label, Style: widget.RichTextStyleEmphasis}
-		case *widget.ParagraphSegment:
-			t.Texts = stripImages(t.Texts)
-		case *widget.ListSegment:
-			t.Items = stripImages(t.Items)
-		}
-	}
-	return segs
-}
-
 // trailingLayout puts a button (the second object) right after a label
 // (the first), rather than at the far edge of the row. The label gets its
 // one-line width or, if that doesn't fit, all the width the button leaves

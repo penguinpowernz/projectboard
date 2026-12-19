@@ -82,20 +82,11 @@ func TestFindDocs(t *testing.T) {
 func TestDocLinks(t *testing.T) {
 	md := "[w](https://x.org) [f](file:///etc/passwd) [r](docs/a.md) [m](mailto:a@b.c)\n\n- [s](steam://run/1)\n"
 	var links []string
-	var walk func([]widget.RichTextSegment)
-	walk = func(segs []widget.RichTextSegment) {
-		for _, s := range segs {
-			switch t := s.(type) {
-			case *widget.HyperlinkSegment:
-				links = append(links, t.URL.String())
-			case *widget.ParagraphSegment:
-				walk(t.Texts)
-			case *widget.ListSegment:
-				walk(t.Items)
-			}
+	walkSegments(docSegments(md, false, nil), func(s widget.RichTextSegment) {
+		if h, ok := s.(*widget.HyperlinkSegment); ok {
+			links = append(links, h.URL.String())
 		}
-	}
-	walk(docSegments(md, false, nil))
+	})
 	if got := strings.Join(links, " "); got != "https://x.org mailto:a@b.c" {
 		t.Fatalf("clickable links %q", got)
 	}

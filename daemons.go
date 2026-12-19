@@ -19,9 +19,11 @@ import (
 )
 
 // Daemons: binaries from a component's folder run as children of the app,
-// each started straight with exec (no shell, never sudo or any other way of
-// gaining privileges), in its own process group so a stop reaches anything
-// it forked. The specs are saved in the component's context (model.go);
+// each started straight with exec (no shell, never sudo), in its own
+// process group so a stop reaches anything it forked. What enforces "no way
+// of gaining privileges" is no_new_privs, set by the __daemon-exec step
+// (daemonexec.go) just before the binary runs; the name deny list and the
+// setuid check below only give friendlier early errors. The specs are saved in the component's context (model.go);
 // whether they are running lives only here, in one manager shared by the
 // drawer's and the page's sections.
 
@@ -176,9 +178,8 @@ func (m *daemonManager) start(compID, dir string, spec *DaemonSpec) error {
 	m.mu.Unlock()
 
 	ring := newLineRing(daemonLogLines)
-	cmd := exec.Command(bin, spec.Args...)
-	cmd.Args[0] = spec.Binary // argv[0] as set up, not the resolved path
-	cmd.Dir = dir
+	self, _ := os.Executable()
+	cmd := daemonCommand(self, dir, bin, spec)
 	cmd.Stdout, cmd.Stderr = ring, ring
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGTERM}
 	cmd.WaitDelay = time.Second // don't hang on output pipes a grandchild holds

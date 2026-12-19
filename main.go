@@ -20,6 +20,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "hook" {
 		os.Exit(runHook(os.Args[2:], os.Stdin))
 	}
+	if len(os.Args) > 1 && os.Args[1] == daemonExecArg {
+		os.Exit(runDaemonExec(os.Args[2:]))
+	}
 	flag.Usage = usage
 	toggle := flag.Bool("toggle", false, "show or hide the running instance's window (starts one if none is running)")
 	hidden := flag.Bool("hidden", false, "start hidden in the system tray")

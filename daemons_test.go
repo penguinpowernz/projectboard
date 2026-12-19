@@ -365,3 +365,38 @@ func TestDaemonPortsOfSelf(t *testing.T) {
 		t.Errorf("udp port %d not in %v", uport, ports)
 	}
 }
+
+func TestDaemonCommandArgv(t *testing.T) {
+	if !noNewPrivsSupported {
+		t.Skip("no_new_privs is Linux only")
+	}
+	spec := &DaemonSpec{ID: "d", Binary: "/comp/link", Args: []string{"-a", "b"}}
+	cmd := daemonCommand("/self", "/comp", "/comp/real", spec)
+	want := []string{"/self", daemonExecArg, "/comp/link", "/comp/real", "-a", "b"}
+	if !reflect.DeepEqual(cmd.Args, want) || cmd.Path != "/self" || cmd.Dir != "/comp" {
+		t.Errorf("argv = %q path %q dir %q, want %q", cmd.Args, cmd.Path, cmd.Dir, want)
+	}
+}
+
+func TestDaemonNoNewPrivs(t *testing.T) {
+	if !noNewPrivsSupported {
+		t.Skip("no_new_privs is Linux only")
+	}
+	dir := t.TempDir()
+	script := filepath.Join(dir, "nnp.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\ngrep NoNewPrivs /proc/self/status\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := newDaemonManager()
+	spec := &DaemonSpec{ID: "nnp", Binary: script}
+	if err := m.start("c1", dir, spec); err != nil {
+		t.Fatal(err)
+	}
+	daemonWaitFor(t, "exit", 5*time.Second, func() bool { st, _ := m.status("nnp"); return st.Exited })
+	if st, _ := m.status("nnp"); st.Exit != "exit 0" {
+		t.Errorf("exit = %q", st.Exit)
+	}
+	if log := m.logText("nnp"); !strings.Contains(log, "NoNewPrivs:\t1") {
+		t.Errorf("log = %q, want NoNewPrivs 1", log)
+	}
+}

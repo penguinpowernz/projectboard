@@ -7,7 +7,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 )
 
-// A statement of work can be played (the Play button in its modal): its
+// A statement of work can be played (the Play button on its page): its
 // tasks are then given to the agent one at a time, in order, phase by
 // phase, skipping those that are ignored or done. Each task starts the
 // agent in a new terminal tab (as the agent task picker does, with the
@@ -192,7 +192,7 @@ func (u *ui) sowTerminalEnded(session string) {
 	}
 }
 
-// sowRunChanged redraws the statement of work modal if it shows that one.
+// sowRunChanged redraws the statement of work page if it shows that one.
 func (u *ui) sowRunChanged(sowID string) {
 	if v := u.sow; v != nil && v.id == sowID {
 		v.rebuild()

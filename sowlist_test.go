@@ -141,6 +141,7 @@ func TestSoWCreate(t *testing.T) {
 	// Cancelling makes nothing.
 	for modals.closeTop() {
 	}
+	u.hideSoWPage()
 	_, dlg = u.sowCreateDialog(c)
 	dlg.Hide()
 	if len(sowNames(u.board, "c:c1")) != 1 || u.sow != nil {
@@ -216,6 +217,7 @@ func TestSoWList(t *testing.T) {
 	}
 
 	// Out of range does nothing.
+	u.hideSoWPage()
 	l = u.showSoWList(c)
 	l.openAt(9)
 	l.openAt(-1)

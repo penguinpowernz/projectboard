@@ -39,10 +39,10 @@ func quickDebControls(dir string) []string {
 	return out
 }
 
-// showDebianModal prints c's DEBIAN/control file(s) in a modal.
-func (u *ui) showDebianModal(c *Component) {
+// debControlText is the content of the control files, headed by their paths
+// when there are several, or a note when there are none.
+func debControlText(files []string) string {
 	var b strings.Builder
-	files := quickDebControls(c.Path)
 	for _, f := range files {
 		if len(files) > 1 {
 			b.WriteString("# " + tildePath(f) + "\n")
@@ -60,7 +60,13 @@ func (u *ui) showDebianModal(c *Component) {
 	if len(files) == 0 {
 		b.WriteString("No DEBIAN/control file found.")
 	}
-	txt := widget.NewLabel(strings.TrimRight(b.String(), "\n"))
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// showDebianModal prints c's DEBIAN/control file(s) in a modal.
+func (u *ui) showDebianModal(c *Component) {
+	text := debControlText(quickDebControls(c.Path))
+	txt := widget.NewLabel(text)
 	txt.TextStyle = fyne.TextStyle{Monospace: true}
 	txt.Wrapping = fyne.TextWrapWord
 	title := strings.TrimSpace(c.Name)

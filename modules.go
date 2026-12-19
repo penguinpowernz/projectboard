@@ -36,4 +36,5 @@ var moduleFactories = []func(u *ui) componentModule{
 	newGitStatusModule,
 	newBinariesModule,
 	newDaemonsModule,
+	newDebianModule,
 }

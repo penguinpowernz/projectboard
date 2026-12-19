@@ -47,6 +47,8 @@ func (u *ui) researchTarget() (c *Component, ok bool) {
 		return u.componentByID(id), true
 	}
 	switch {
+	case u.sow != nil:
+		return u.componentByID(u.sow.compID), true
 	case u.cpage.compID != "":
 		return u.componentByID(u.cpage.compID), true
 	case u.info.visible():

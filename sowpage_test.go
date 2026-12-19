@@ -154,9 +154,13 @@ func TestSoWImportAndEdit(t *testing.T) {
 	if v.sow().Description != "Changed" || !v.dirty {
 		t.Fatal("description not kept")
 	}
-	modals.closeTop() // the confirm dialog is already closed: this is the modal
+	modals.closeTop() // the confirm dialog is already closed
 	for modals.closeTop() {
 	}
+	if u.sow != v {
+		t.Fatal("closing dialogs left the page")
+	}
+	u.hideSoWPage()
 	if back, _ := loadBoard(u.board.path); back.ContextFor("c:c1").SoWs[0].Description != "Changed" {
 		t.Fatal("typed description not saved on close")
 	}
@@ -193,7 +197,7 @@ func TestSoWDrag(t *testing.T) {
 	defer done()
 	u.win.Resize(fyne.NewSize(1200, 2400))
 	v := openTestSoW(t, u, c)
-	v.dlg.Resize(fyne.NewSize(900, 2300)) // every card in view: no scrolling by the drag
+	v.pane.Resize(fyne.NewSize(900, 2300)) // every card in view: no scrolling by the drag
 	s, _ := parseSoW([]byte(sowTestJSON))
 	v.replace(s)
 	s = v.sow()
@@ -384,7 +388,7 @@ func TestSoWSaveOnExit(t *testing.T) {
 	defer done()
 	v := openTestSoW(t, u, c)
 	if u.sow != v {
-		t.Fatal("open modal not tracked")
+		t.Fatal("open page not tracked")
 	}
 	v.desc.SetText("typed, never blurred")
 	u.sowSaveOnExit()
@@ -407,8 +411,9 @@ func TestSoWSaveOnExit(t *testing.T) {
 
 	for modals.closeTop() {
 	}
-	if u.sow != nil {
-		t.Fatal("closed modal still tracked")
+	u.hideSoWPage()
+	if u.sow != nil || !u.root.Visible() || u.sowPane.Visible() {
+		t.Fatal("left page still tracked or board hidden")
 	}
 }
 
@@ -435,5 +440,30 @@ func TestSoWPromptDialog(t *testing.T) {
 		t.Fatal("prompt dialog not closed")
 	}
 	for modals.closeTop() {
+	}
+}
+
+// TestSoWPageNav checks the SoW page takes the window, Esc goes back to the
+// board (also from a focused entry), and switching view leaves it.
+func TestSoWPageNav(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	v := openTestSoW(t, u, c)
+	if u.root.Visible() || !u.sowPane.Visible() {
+		t.Fatal("page not shown full-window")
+	}
+	v.desc.TypedKey(&fyne.KeyEvent{Name: fyne.KeyEscape})
+	if u.sow != nil || !u.root.Visible() || u.sowPane.Visible() {
+		t.Fatal("Esc in an entry did not go back")
+	}
+	openTestSoW(t, u, c)
+	u.win.Canvas().OnTypedKey()(&fyne.KeyEvent{Name: fyne.KeyEscape})
+	if u.sow != nil || !u.root.Visible() {
+		t.Fatal("Esc did not go back")
+	}
+	openTestSoW(t, u, c)
+	u.setView(viewGraph)
+	if u.sow != nil || !u.root.Visible() {
+		t.Fatal("switching view left the page open")
 	}
 }

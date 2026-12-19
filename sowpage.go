@@ -19,7 +19,8 @@ import (
 // (asking its name), l lists them all, and 1, 2 and 3 open the three most
 // recently used.
 //
-// The statement of work modal shows one: its name, description and a card
+// The statement of work page takes over the window (like the documents
+// page) and shows one: its name, description and a card
 // for each phase with the phase's description and tasks. A task can be ticked off as ignored
 // (the eye button: it stays, dimmed, as not part of the work), edited or
 // deleted, and dragged by its row to another phase or another place in its
@@ -30,7 +31,8 @@ import (
 // current content once confirmed), copied out as JSON, or made by hand: add
 // phases, then type tasks into a phase's box and press Enter. Everything is
 // saved as it is changed; text typed into a box is saved when the box
-// loses focus or the modal closes.
+// loses focus or the page is left. Esc or the Back button goes back to
+// where the page was opened from.
 
 // sowEdge is how close to the top or bottom of the list, in text-scaled
 // pixels, a dragged task has to be for the list to scroll, and sowScroll
@@ -54,11 +56,21 @@ const sowJSONExample = `{
   ]
 }`
 
-// sowEntry is an entry that closes the topmost dialog on Escape and tells
-// onBlur when it loses focus.
+// sowEntry is an entry on which Escape closes the topmost dialog, or with
+// none open calls onEsc (leaving the page), and that tells onBlur when it
+// loses focus.
 type sowEntry struct {
 	escEntry
 	onBlur func()
+	onEsc  func()
+}
+
+func (e *sowEntry) TypedKey(k *fyne.KeyEvent) {
+	if k.Name == fyne.KeyEscape && e.onEsc != nil && modals.top() == nil {
+		e.onEsc()
+		return
+	}
+	e.escEntry.TypedKey(k)
 }
 
 func newSowEntry(multiLine bool) *sowEntry {
@@ -81,13 +93,14 @@ func (e *sowEntry) FocusLost() {
 	}
 }
 
-// sowView is an open SoW modal.
+// sowView is the open SoW page.
 type sowView struct {
 	u      *ui
 	compID string
 	key    string // the component's context: "c:<id>"
 	id     string // the statement of work shown
-	dlg    *dialog.CustomDialog
+	back   string // component whose info page to go back to, "" for the board
+	pane   *fyne.Container
 
 	name    *sowEntry
 	desc    *sowEntry
@@ -127,19 +140,33 @@ type sowDrag struct {
 	index  int    // place among that phase's other tasks
 }
 
-// showSoWModal shows c's statement of work with that id, which becomes its
+// showSoWPage shows c's statement of work with that id, which becomes its
 // most recently used. It gives nil if c has no such one.
-func (u *ui) showSoWModal(c *Component, id string) *sowView {
+func (u *ui) showSoWPage(c *Component, id string) *sowView {
 	cur := u.board.ContextFor("c:" + c.ID).FindSoW(id)
 	if cur == nil {
 		return nil
 	}
 	u.curComp = c.ID // the current component (currentcomp.go)
-	v := &sowView{u: u, compID: c.ID, key: "c:" + c.ID, id: id}
+	back := ""
+	if u.sow != nil {
+		back = u.sow.back // switching statements of work keeps the way back
+		u.leaveSoWPage()
+	}
+	u.docs.leave()
+	if u.info.visible() {
+		back = u.info.compID
+		u.info.leave()
+	}
+	if u.cpage.compID != "" {
+		u.leaveComponentPage()
+	}
+	v := &sowView{back: back, u: u, compID: c.ID, key: "c:" + c.ID, id: id}
 	cur.touch()
 	u.save()
 
 	v.name = newSowEntry(false)
+	v.name.onEsc = v.exit
 	v.name.TextStyle = fyne.TextStyle{Bold: true}
 	v.name.SetPlaceHolder("Name")
 	v.name.OnChanged = func(t string) {
@@ -162,6 +189,7 @@ func (u *ui) showSoWModal(c *Component, id string) *sowView {
 	}
 
 	v.desc = newSowEntry(true)
+	v.desc.onEsc = v.exit
 	v.desc.SetMinRowsVisible(3)
 	v.desc.SetPlaceHolder("What the work is…")
 	v.desc.OnChanged = func(t string) {
@@ -192,7 +220,7 @@ func (u *ui) showSoWModal(c *Component, id string) *sowView {
 	v.overlay = container.NewWithoutLayout(v.source, v.marker)
 	v.scroll = container.NewVScroll(container.NewStack(v.body, v.overlay))
 
-	hint := widget.NewLabel("Drag a task by its row to move it · eye: ignore or include it · Esc to close")
+	hint := widget.NewLabel("Drag a task by its row to move it · eye: ignore or include it · Esc to go back")
 	hint.Importance = widget.LowImportance
 	top := container.NewVBox(
 		NewPathLabel(tildePath(c.Path)),
@@ -206,23 +234,61 @@ func (u *ui) showSoWModal(c *Component, id string) *sowView {
 	if n := strings.TrimSpace(c.Name); n != "" {
 		title += " · " + n
 	}
-	v.dlg = newCustomDialog(title, "Close", content, u.win)
-	v.dlg.SetOnClosed(func() {
-		v.flush()
-		if u.sow == v {
-			u.sow = nil
-		}
-	})
+	backBtn := newIconButton("Back", theme.NavigateBackIcon(), v.exit)
+	backBtn.Importance = widget.LowImportance
+	heading := widget.NewLabelWithStyle(title, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	heading.Truncation = fyne.TextTruncateEllipsis
+	content = container.NewBorder(container.NewVBox(container.NewBorder(nil, nil, backBtn, nil, heading), widget.NewSeparator()),
+		nil, nil, nil, content)
+	v.pane = u.sowPane
+	v.pane.Objects = []fyne.CanvasObject{container.NewPadded(content)}
 	u.sow = v
-	size := u.bigDialogSize(fyne.NewSize(860, 900))
-	v.dlg.Resize(size)
 
 	v.load()
-	modals.showWithKeys(v.dlg, func(rune) bool { return true }, nil) // letters aren't the board's now
+	u.root.Hide()
+	v.pane.Show()
+	v.pane.Refresh()
+	u.win.Canvas().Unfocus()
 	return v
 }
 
-// sowSaveOnExit saves text typed into an open statement of work modal
+// exit goes back to where the page was opened from.
+func (v *sowView) exit() { v.u.hideSoWPage() }
+
+// hideSoWPage goes back to the component's info page the SoW page was
+// opened from, or the board.
+func (u *ui) hideSoWPage() {
+	v := u.sow
+	if v == nil {
+		return
+	}
+	back := v.back
+	u.leaveSoWPage()
+	if back != "" {
+		if c := u.componentByID(back); c != nil {
+			u.showInfoPage(c)
+			return
+		}
+	}
+	u.root.Show()
+	u.win.Canvas().Unfocus()
+}
+
+// leaveSoWPage takes the page off the window without showing anything in
+// its place, saving what was typed.
+func (u *ui) leaveSoWPage() {
+	v := u.sow
+	if v == nil {
+		return
+	}
+	v.flush()
+	u.sow = nil
+	u.sowPane.Objects = nil
+	u.sowPane.Hide()
+	u.win.Canvas().Unfocus()
+}
+
+// sowSaveOnExit saves text typed into an open statement of work page
 // that hasn't been saved yet, once the app has stopped, when error dialogs
 // can no longer be shown.
 func (u *ui) sowSaveOnExit() {
@@ -279,7 +345,8 @@ func (v *sowView) flush() {
 // changed saves a change to the structure and shows it.
 func (v *sowView) changed() {
 	if !v.live() {
-		v.dlg.Hide()
+		v.u.leaveSoWPage()
+		v.u.root.Show()
 		return
 	}
 	v.dirty = false
@@ -336,6 +403,7 @@ func (v *sowView) buildCard(idx, n int, p *SoWPhase) *sowCard {
 	c := &sowCard{phase: p}
 
 	c.name = newSowEntry(false)
+	c.name.onEsc = v.exit
 	c.name.TextStyle = fyne.TextStyle{Bold: true}
 	c.name.SetPlaceHolder("Phase name")
 	c.name.SetText(p.Name)
@@ -379,6 +447,7 @@ func (v *sowView) buildCard(idx, n int, p *SoWPhase) *sowCard {
 	}
 
 	c.add = newSowEntry(false)
+	c.add.onEsc = v.exit
 	c.add.SetPlaceHolder("Add task…  (Enter)")
 	c.add.OnSubmitted = func(text string) {
 		if p.AddTask(text) == nil {
@@ -425,8 +494,8 @@ func (v *sowView) deletePhase(p *SoWPhase) {
 		}, v.u.win)
 }
 
-// deleteSoW deletes the statement of work, once confirmed, and closes the
-// modal.
+// deleteSoW deletes the statement of work, once confirmed, and leaves the
+// page.
 func (v *sowView) deleteSoW() {
 	s := v.sow()
 	if s == nil {
@@ -444,7 +513,7 @@ func (v *sowView) deleteSoW() {
 			if v.live() {
 				v.u.save()
 			}
-			v.dlg.Hide()
+			v.exit()
 		}, v.u.win)
 }
 

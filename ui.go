@@ -78,12 +78,13 @@ type ui struct {
 	compactLabels map[*kbButton]string // icon-only view buttons' labels, shown while lit
 	viewBar       *container.Scroll    // the view buttons
 
-	root  fyne.CanvasObject // the board: toolbar, sidebar and views
-	cpage *componentPage    // full-window component terminal (componentpage.go)
-	info  *infoPage         // full-window component page (componentinfo.go)
-	docs  *docsPage         // full-window documents page (docs.go)
-	toast *toaster          // short self-dismissing messages (toast.go)
-	sow   *sowView          // the open statement of work modal, if any (sowmodal.go)
+	root    fyne.CanvasObject // the board: toolbar, sidebar and views
+	cpage   *componentPage    // full-window component terminal (componentpage.go)
+	info    *infoPage         // full-window component page (componentinfo.go)
+	docs    *docsPage         // full-window documents page (docs.go)
+	toast   *toaster          // short self-dismissing messages (toast.go)
+	sow     *sowView          // the open statement of work page, if any (sowpage.go)
+	sowPane *fyne.Container   // holds its content, hidden when it isn't open
 	// statements of work being played (or paused), by SoW ID (sowrun.go)
 	sowRuns map[string]*sowRun
 
@@ -115,6 +116,9 @@ func newUI(a fyne.App, b *Board) *ui {
 	// graph (Space for key hints). Installed before modals so an open
 	// dialog gets them first.
 	u.win.Canvas().SetOnTypedRune(func(r rune) {
+		if u.sow != nil {
+			return // letters aren't the board's while the statement of work shows
+		}
 		if u.docs.visible() {
 			u.docs.typedRune(r) // documents page, nothing focused
 			return
@@ -132,6 +136,12 @@ func newUI(a fyne.App, b *Board) *ui {
 		}
 	})
 	u.win.Canvas().SetOnTypedKey(func(k *fyne.KeyEvent) {
+		if u.sow != nil {
+			if k.Name == fyne.KeyEscape && !modals.closeTop() {
+				u.hideSoWPage() // statement of work page, nothing focused
+			}
+			return
+		}
 		if u.docs.visible() {
 			u.docs.typedKey(k)
 			return
@@ -293,8 +303,10 @@ func (u *ui) build() fyne.CanvasObject {
 	u.cpage = u.buildComponentPage()
 	u.info = u.buildInfoPage()
 	u.docs = u.buildDocsPage()
+	u.sowPane = container.NewStack()
+	u.sowPane.Hide()
 	u.toast = newToaster()
-	return container.NewStack(u.root, u.cpage.pane, u.info.pane, u.docs.pane, u.toast.layer)
+	return container.NewStack(u.root, u.cpage.pane, u.info.pane, u.docs.pane, u.sowPane, u.toast.layer)
 }
 
 // toggleSidebar (Ctrl+\) hides or shows the projects sidebar. The split
@@ -586,6 +598,10 @@ func (u *ui) setView(v string) {
 	if v != viewGraph && v != viewFolders && v != viewProjects && v != viewProject &&
 		v != viewTerminals && v != viewDebPkgs && !isItemView(v) {
 		v = viewCards
+	}
+	if u.sow != nil {
+		u.leaveSoWPage() // switching view goes back to the board
+		u.root.Show()
 	}
 	if u.docs != nil && u.docs.visible() {
 		u.docs.leave() // switching view goes back to the board

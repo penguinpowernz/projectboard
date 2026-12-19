@@ -14,8 +14,8 @@ import (
 
 // A statement of work (SoW) belongs to a component, which can have several,
 // each with a name: a description and phases, each with a description and
-// its tasks. It is pasted in as JSON or built by hand in the SoW modal
-// (sowmodal.go), where tasks can be ignored or dragged to another phase.
+// its tasks. It is pasted in as JSON or built by hand on the SoW page
+// (sowpage.go), where tasks can be ignored or dragged to another phase.
 //
 // The pasted JSON is read leniently, since it is often written by an agent
 // or a person rather than by this program:

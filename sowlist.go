@@ -43,7 +43,7 @@ func (u *ui) sowActions(c *Component) []keyAction {
 // openSoW opens c's statement of work with that id, or lists them if it
 // has gone.
 func (u *ui) openSoW(c *Component, id string) {
-	if u.showSoWModal(c, id) == nil {
+	if u.showSoWPage(c, id) == nil {
 		u.showSoWList(c)
 	}
 }
@@ -88,7 +88,7 @@ func (u *ui) createSoW(c *Component, name string) *sowView {
 		return nil
 	}
 	u.save()
-	return u.showSoWModal(c, s.ID)
+	return u.showSoWPage(c, s.ID)
 }
 
 // sowList is an open list of a component's statements of work.

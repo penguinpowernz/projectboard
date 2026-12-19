@@ -1,0 +1,369 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"unicode/utf8"
+)
+
+// A statement of work (SoW) belongs to a component: a description and
+// phases, each with a description and its tasks. It is pasted in as JSON or
+// built by hand in the SoW modal (sowmodal.go), where tasks can be ignored
+// or dragged to another phase.
+//
+// The pasted JSON is read leniently, since it is often written by an agent
+// or a person rather than by this program:
+//
+//	{
+//	  "description": "What the work is",
+//	  "phases": [
+//	    {"name": "Phase 1", "description": "Groundwork",
+//	     "tasks": ["Set up the repo", {"text": "Write the parser", "ignored": true}]}
+//	  ]
+//	}
+//
+// A phase's name may be given as "title" and a task's text as "title" or
+// "name"; a task may be just a string. Any "id" in it is ignored: ids are
+// made here, so pasted JSON can't clash with them.
+
+// Limits on what is accepted, so that a huge or hostile paste (or board
+// file) can't stall the UI.
+const (
+	sowMaxJSONBytes = 1 << 20 // pasted JSON
+	sowMaxPhases    = 100
+	sowMaxTasks     = 2000 // across all phases
+	sowMaxText      = 4000 // runes in any one text field
+)
+
+// SoW is a component's statement of work.
+type SoW struct {
+	Description string      `json:"description,omitempty"`
+	Phases      []*SoWPhase `json:"phases,omitempty"`
+}
+
+// SoWPhase is one phase of a statement of work.
+type SoWPhase struct {
+	ID          string     `json:"id"`
+	Name        string     `json:"name"`
+	Description string     `json:"description,omitempty"`
+	Tasks       []*SoWTask `json:"tasks,omitempty"`
+}
+
+// SoWTask is one task of a phase. The user can mark it ignored, which
+// leaves it where it is but out of the work.
+type SoWTask struct {
+	ID          string `json:"id"`
+	Text        string `json:"text"`
+	Description string `json:"description,omitempty"`
+	Ignored     bool   `json:"ignored,omitempty"`
+}
+
+// empty reports whether there is nothing worth saving in s.
+func (s *SoW) empty() bool {
+	return s == nil || (strings.TrimSpace(s.Description) == "" && len(s.Phases) == 0)
+}
+
+// taskCount is how many tasks there are in all, and how many of them are
+// ignored.
+func (s *SoW) taskCount() (total, ignored int) {
+	if s == nil {
+		return 0, 0
+	}
+	for _, p := range s.Phases {
+		for _, t := range p.Tasks {
+			total++
+			if t.Ignored {
+				ignored++
+			}
+		}
+	}
+	return total, ignored
+}
+
+// Phase finds a phase by id, or nil.
+func (s *SoW) Phase(id string) *SoWPhase {
+	if s == nil {
+		return nil
+	}
+	for _, p := range s.Phases {
+		if p.ID == id {
+			return p
+		}
+	}
+	return nil
+}
+
+// FindTask finds a task by id, with its phase and its index there.
+func (s *SoW) FindTask(id string) (*SoWPhase, int, *SoWTask) {
+	if s != nil {
+		for _, p := range s.Phases {
+			for i, t := range p.Tasks {
+				if t.ID == id {
+					return p, i, t
+				}
+			}
+		}
+	}
+	return nil, -1, nil
+}
+
+// AddPhase appends an empty phase. A blank name becomes "Phase N".
+func (s *SoW) AddPhase(name string) *SoWPhase {
+	p := &SoWPhase{ID: newID(), Name: clipText(strings.TrimSpace(name))}
+	if p.Name == "" {
+		p.Name = fmt.Sprintf("Phase %d", len(s.Phases)+1)
+	}
+	s.Phases = append(s.Phases, p)
+	return p
+}
+
+// RemovePhase deletes a phase with its tasks.
+func (s *SoW) RemovePhase(id string) {
+	out := s.Phases[:0]
+	for _, p := range s.Phases {
+		if p.ID != id {
+			out = append(out, p)
+		}
+	}
+	clear(s.Phases[len(out):])
+	s.Phases = out
+}
+
+// MovePhase moves a phase one place up (dir < 0) or down (dir > 0),
+// reporting whether it moved.
+func (s *SoW) MovePhase(id string, dir int) bool {
+	from := -1
+	for i, p := range s.Phases {
+		if p.ID == id {
+			from = i
+		}
+	}
+	to := from + 1
+	if dir < 0 {
+		to = from - 1
+	}
+	if from < 0 || to < 0 || to >= len(s.Phases) {
+		return false
+	}
+	moveIndex(s.Phases, from, to)
+	return true
+}
+
+// AddTask appends a task to the phase, giving nil for blank text.
+func (p *SoWPhase) AddTask(text string) *SoWTask {
+	text = clipText(strings.TrimSpace(text))
+	if text == "" {
+		return nil
+	}
+	t := &SoWTask{ID: newID(), Text: text}
+	p.Tasks = append(p.Tasks, t)
+	return t
+}
+
+// RemoveTask deletes a task wherever it is.
+func (s *SoW) RemoveTask(id string) {
+	p, i, _ := s.FindTask(id)
+	if p == nil {
+		return
+	}
+	p.Tasks = append(p.Tasks[:i], p.Tasks[i+1:]...)
+}
+
+// MoveTask takes the task out of its phase and puts it in phase toID at
+// index (counted without the task, so it is where the task will end up;
+// out of range is the end or the start). It reports whether it moved
+// anything: false if the task or phase is missing, or it is already there.
+func (s *SoW) MoveTask(taskID, toID string, index int) bool {
+	from, i, t := s.FindTask(taskID)
+	to := s.Phase(toID)
+	if t == nil || to == nil {
+		return false
+	}
+	rest := len(to.Tasks)
+	if from == to {
+		rest--
+	}
+	index = max(0, min(index, rest))
+	if from == to && i == index {
+		return false
+	}
+	from.Tasks = append(from.Tasks[:i], from.Tasks[i+1:]...)
+	to.Tasks = append(to.Tasks, nil)
+	copy(to.Tasks[index+1:], to.Tasks[index:])
+	to.Tasks[index] = t
+	return true
+}
+
+// normalize makes a statement of work read from a hand-edited or damaged
+// board file safe to use: every phase and task gets an id, ids are unique
+// (moves go by id), and nothing is nil.
+func (s *SoW) normalize() {
+	seen := map[string]bool{}
+	fresh := func(id string) string {
+		if id == "" || seen[id] {
+			id = newID()
+		}
+		seen[id] = true
+		return id
+	}
+	phases := s.Phases[:0]
+	for _, p := range s.Phases {
+		if p == nil {
+			continue
+		}
+		p.ID = fresh(p.ID)
+		tasks := p.Tasks[:0]
+		for _, t := range p.Tasks {
+			if t == nil {
+				continue
+			}
+			t.ID = fresh(t.ID)
+			tasks = append(tasks, t)
+		}
+		clear(p.Tasks[len(tasks):])
+		p.Tasks = tasks
+		phases = append(phases, p)
+	}
+	clear(s.Phases[len(phases):])
+	s.Phases = phases
+}
+
+// clipText cuts text to sowMaxText runes.
+func clipText(s string) string {
+	if utf8.RuneCountInString(s) <= sowMaxText {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:sowMaxText])
+}
+
+// ----------------------------------------------------------- reading JSON
+
+// sowTaskIn is a task as pasted: a string, or an object.
+type sowTaskIn struct {
+	Text        string
+	Description string
+	Ignored     bool
+}
+
+func (t *sowTaskIn) UnmarshalJSON(data []byte) error {
+	data = bytes.TrimSpace(data)
+	if len(data) > 0 && data[0] == '"' {
+		return json.Unmarshal(data, &t.Text)
+	}
+	var o struct {
+		Text        string `json:"text"`
+		Title       string `json:"title"`
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		Ignored     bool   `json:"ignored"`
+	}
+	if err := json.Unmarshal(data, &o); err != nil {
+		return err
+	}
+	t.Text = firstNonBlank(o.Text, o.Title, o.Name)
+	t.Description, t.Ignored = o.Description, o.Ignored
+	return nil
+}
+
+func firstNonBlank(ss ...string) string {
+	for _, s := range ss {
+		if strings.TrimSpace(s) != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+type sowPhaseIn struct {
+	Name        string      `json:"name"`
+	Title       string      `json:"title"`
+	Description string      `json:"description"`
+	Tasks       []sowTaskIn `json:"tasks"`
+}
+
+type sowIn struct {
+	Description string       `json:"description"`
+	Phases      []sowPhaseIn `json:"phases"`
+}
+
+// parseSoW reads a statement of work from pasted JSON. Phases without a
+// name are called "Phase N" and tasks without text are dropped; the ids
+// are made fresh. It is an error for the JSON to be invalid, to have
+// anything after the one value, to be too big, or to have neither a
+// description nor a phase.
+func parseSoW(data []byte) (*SoW, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, errors.New("nothing to import: paste the statement of work's JSON")
+	}
+	if len(data) > sowMaxJSONBytes {
+		return nil, fmt.Errorf("the JSON is too big (over %d KiB)", sowMaxJSONBytes>>10)
+	}
+	var in sowIn
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(&in); err != nil {
+		return nil, fmt.Errorf("not valid statement of work JSON: %w", err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("not valid statement of work JSON: more after the first value")
+	}
+	if len(in.Phases) > sowMaxPhases {
+		return nil, fmt.Errorf("too many phases (%d, at most %d)", len(in.Phases), sowMaxPhases)
+	}
+	s := &SoW{Description: clipText(strings.TrimSpace(in.Description))}
+	tasks := 0
+	for _, pi := range in.Phases {
+		p := s.AddPhase(firstNonBlank(pi.Name, pi.Title))
+		p.Description = clipText(strings.TrimSpace(pi.Description))
+		for _, ti := range pi.Tasks {
+			t := p.AddTask(ti.Text)
+			if t == nil {
+				continue
+			}
+			if tasks++; tasks > sowMaxTasks {
+				return nil, fmt.Errorf("too many tasks (at most %d)", sowMaxTasks)
+			}
+			t.Description = clipText(strings.TrimSpace(ti.Description))
+			t.Ignored = ti.Ignored
+		}
+	}
+	if s.empty() {
+		return nil, errors.New("the statement of work has no description and no phases")
+	}
+	return s, nil
+}
+
+// JSON is s as pretty JSON in the form parseSoW reads (less the ids, which
+// are made again on import).
+func (s *SoW) JSON() string {
+	type task struct {
+		Text        string `json:"text"`
+		Description string `json:"description,omitempty"`
+		Ignored     bool   `json:"ignored,omitempty"`
+	}
+	type phase struct {
+		Name        string `json:"name"`
+		Description string `json:"description,omitempty"`
+		Tasks       []task `json:"tasks"`
+	}
+	out := struct {
+		Description string  `json:"description"`
+		Phases      []phase `json:"phases"`
+	}{Description: s.Description, Phases: []phase{}}
+	for _, p := range s.Phases {
+		ph := phase{Name: p.Name, Description: p.Description, Tasks: []task{}}
+		for _, t := range p.Tasks {
+			ph.Tasks = append(ph.Tasks, task{t.Text, t.Description, t.Ignored})
+		}
+		out.Phases = append(out.Phases, ph)
+	}
+	b, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return "{}"
+	}
+	return string(b)
+}

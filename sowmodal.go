@@ -1,0 +1,682 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/theme"
+	"fyne.io/fyne/v2/widget"
+)
+
+// The statement of work modal (s on a component's actions) shows the
+// component's SoW (sow.go): its description and a card for each phase with
+// the phase's description and tasks. A task can be ticked off as ignored
+// (the eye button: it stays, dimmed, as not part of the work), edited or
+// deleted, and dragged by its row to another phase or another place in its
+// phase; a line shows where it will land. The window scrolls while a task
+// is dragged near its top or bottom edge.
+//
+// The SoW can be pasted in as JSON (Paste JSON…, which replaces the
+// current one once confirmed), copied out as JSON, or made by hand: add
+// phases, then type tasks into a phase's box and press Enter. Everything is
+// saved as it is changed; text typed into a box is saved when the box
+// loses focus or the modal closes.
+
+// sowEdge is how close to the top or bottom of the list, in text-scaled
+// pixels, a dragged task has to be for the list to scroll, and sowScroll
+// how far it scrolls on each drag event.
+const (
+	sowEdge   = 36
+	sowScroll = 24
+)
+
+const sowJSONExample = `{
+  "description": "What the work is",
+  "phases": [
+    {
+      "name": "Phase 1",
+      "description": "Groundwork",
+      "tasks": [
+        "Set up the repository",
+        {"text": "Write the parser", "description": "Lenient about shape"}
+      ]
+    }
+  ]
+}`
+
+// sowEntry is an entry that closes the topmost dialog on Escape and tells
+// onBlur when it loses focus.
+type sowEntry struct {
+	escEntry
+	onBlur func()
+}
+
+func newSowEntry(multiLine bool) *sowEntry {
+	e := &sowEntry{}
+	if multiLine {
+		e.MultiLine = true
+		e.Wrapping = fyne.TextWrapWord
+		e.SetMinRowsVisible(2)
+	} else {
+		e.Wrapping = fyne.TextWrap(fyne.TextTruncateClip)
+	}
+	e.ExtendBaseWidget(e)
+	return e
+}
+
+func (e *sowEntry) FocusLost() {
+	e.escEntry.FocusLost()
+	if e.onBlur != nil {
+		e.onBlur()
+	}
+}
+
+// sowView is an open SoW modal.
+type sowView struct {
+	u      *ui
+	compID string
+	key    string // the component's context: "c:<id>"
+	dlg    *dialog.CustomDialog
+
+	desc    *sowEntry
+	summary *widget.Label
+	copyBtn *kbButton
+	clrBtn  *kbButton
+	body    *fyne.Container // a card for each phase
+	scroll  *container.Scroll
+	overlay *fyne.Container
+	source  *canvas.Rectangle // dims the task being dragged
+	marker  *canvas.Rectangle // shows where it will land
+
+	cards    []*sowCard
+	loading  bool   // setting the description, not the user typing
+	dirty    bool   // text edited since last save
+	focusAdd string // phase whose add box gets the keyboard after the next rebuild
+	focusNew string // phase whose name box does
+
+	drag sowDrag
+}
+
+// sowCard is one phase's card.
+type sowCard struct {
+	phase *SoWPhase
+	obj   fyne.CanvasObject
+	list  *fyne.Container // the task rows
+	rows  []*sowRow
+	name  *sowEntry
+	add   *sowEntry
+}
+
+// sowDrag is the task being dragged and where it would land.
+type sowDrag struct {
+	taskID string
+	phase  string // phase it would land in, "" if none yet
+	index  int    // place among that phase's other tasks
+}
+
+// showSoWModal shows c's statement of work.
+func (u *ui) showSoWModal(c *Component) *sowView {
+	u.curComp = c.ID // the current component (currentcomp.go)
+	v := &sowView{u: u, compID: c.ID, key: "c:" + c.ID}
+
+	v.desc = newSowEntry(true)
+	v.desc.SetMinRowsVisible(3)
+	v.desc.SetPlaceHolder("What the work is…")
+	v.desc.OnChanged = func(t string) {
+		if v.loading {
+			return
+		}
+		v.ensure().Description = clipText(t)
+		v.dirty = true
+	}
+	v.desc.onBlur = v.flush
+
+	v.summary = widget.NewLabel("")
+	v.summary.Importance = widget.LowImportance
+	v.copyBtn = newIconButton("Copy JSON", theme.ContentCopyIcon(), v.copyJSON)
+	v.clrBtn = newIconButton("Clear…", theme.DeleteIcon(), v.clear)
+	toolbar := container.NewHBox(
+		newIconButton("Paste JSON…", theme.ContentPasteIcon(), func() { v.importDialog() }),
+		newIconButton("Add phase", theme.ContentAddIcon(), v.addPhase),
+		v.copyBtn, v.clrBtn, v.summary)
+
+	v.body = container.NewVBox()
+	v.source = canvas.NewRectangle(withAlpha(toNRGBA(theme.Color(theme.ColorNameBackground)), 0xaa))
+	v.source.CornerRadius = 6
+	v.marker = canvas.NewRectangle(theme.Color(theme.ColorNamePrimary))
+	v.source.Hide()
+	v.marker.Hide()
+	v.overlay = container.NewWithoutLayout(v.source, v.marker)
+	v.scroll = container.NewVScroll(container.NewStack(v.body, v.overlay))
+
+	hint := widget.NewLabel("Drag a task by its row to move it · eye: ignore or include it · Esc to close")
+	hint.Importance = widget.LowImportance
+	top := container.NewVBox(
+		NewPathLabel(tildePath(c.Path)),
+		widget.NewLabelWithStyle("Description", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+		v.desc, toolbar, widget.NewSeparator())
+	content := container.NewBorder(top, hint, nil, nil, v.scroll)
+
+	title := "Statement of work"
+	if n := strings.TrimSpace(c.Name); n != "" {
+		title += " · " + n
+	}
+	v.dlg = newCustomDialog(title, "Close", content, u.win)
+	v.dlg.SetOnClosed(func() {
+		v.flush()
+		if u.sow == v {
+			u.sow = nil
+		}
+	})
+	u.sow = v
+	size := u.bigDialogSize(fyne.NewSize(860, 900))
+	v.dlg.Resize(size)
+
+	v.load()
+	modals.showWithKeys(v.dlg, func(rune) bool { return true }, nil) // letters aren't the board's now
+	return v
+}
+
+// sowSaveOnExit saves text typed into an open statement of work modal
+// that hasn't been saved yet, once the app has stopped, when error dialogs
+// can no longer be shown.
+func (u *ui) sowSaveOnExit() {
+	v := u.sow
+	if v == nil || !v.dirty {
+		return
+	}
+	v.dirty = false
+	if !v.live() {
+		return
+	}
+	if err := u.board.Save(); err != nil {
+		log.Printf("saving board: %v", err)
+	}
+}
+
+// sow is the component's statement of work, nil if it has none.
+func (v *sowView) sow() *SoW {
+	if c := v.u.board.ContextFor(v.key); c != nil {
+		return c.SoW
+	}
+	return nil
+}
+
+// ensure is sow, made if there isn't one.
+func (v *sowView) ensure() *SoW {
+	c := v.u.board.EnsureContext(v.key)
+	if c.SoW == nil {
+		c.SoW = &SoW{}
+	}
+	return c.SoW
+}
+
+// live reports whether the component is still on the board.
+func (v *sowView) live() bool { return v.u.componentByID(v.compID) != nil }
+
+// load shows the description and the phases.
+func (v *sowView) load() {
+	v.loading = true
+	text := ""
+	if s := v.sow(); s != nil {
+		text = s.Description
+	}
+	if v.desc.Text != text {
+		v.desc.SetText(text)
+	}
+	v.loading = false
+	v.rebuild()
+}
+
+// flush saves text typed since the last save.
+func (v *sowView) flush() {
+	if !v.dirty {
+		return
+	}
+	v.dirty = false
+	if v.live() {
+		v.u.save()
+	}
+}
+
+// changed saves a change to the structure and shows it.
+func (v *sowView) changed() {
+	if !v.live() {
+		v.dlg.Hide()
+		return
+	}
+	v.dirty = false
+	v.u.save()
+	v.rebuild()
+}
+
+// rebuild shows the phases from the SoW as it is now, keeping the scroll
+// place.
+func (v *sowView) rebuild() {
+	off := v.scroll.Offset
+	s := v.sow()
+	v.cards = nil
+	var objs []fyne.CanvasObject
+	if s != nil {
+		for i, p := range s.Phases {
+			c := v.buildCard(i, len(s.Phases), p)
+			v.cards = append(v.cards, c)
+			objs = append(objs, c.obj)
+		}
+	}
+	if len(objs) == 0 {
+		none := widget.NewLabel("No phases yet: paste a statement of work as JSON, or add a phase.")
+		none.Importance = widget.LowImportance
+		none.Wrapping = fyne.TextWrapWord
+		objs = append(objs, none)
+	}
+	v.body.Objects = objs
+	v.body.Refresh()
+	v.scroll.Offset = off
+	v.scroll.Refresh()
+
+	total, ignored := s.taskCount()
+	sum := fmt.Sprintf("%d phases · %d tasks", len(v.cards), total)
+	if ignored > 0 {
+		sum += fmt.Sprintf(" · %d ignored", ignored)
+	}
+	v.summary.SetText(sum)
+	v.copyBtn.SetText("Copy JSON")
+	setEnabled(v.copyBtn, !s.empty())
+	setEnabled(v.clrBtn, !s.empty())
+
+	for _, c := range v.cards {
+		switch c.phase.ID {
+		case v.focusNew:
+			v.u.win.Canvas().Focus(c.name)
+		case v.focusAdd:
+			v.u.win.Canvas().Focus(c.add)
+		}
+	}
+	v.focusNew, v.focusAdd = "", ""
+}
+
+// buildCard makes phase p's card; it is the idx'th of n.
+func (v *sowView) buildCard(idx, n int, p *SoWPhase) *sowCard {
+	c := &sowCard{phase: p}
+
+	c.name = newSowEntry(false)
+	c.name.TextStyle = fyne.TextStyle{Bold: true}
+	c.name.SetPlaceHolder("Phase name")
+	c.name.SetText(p.Name)
+	c.name.OnChanged = func(t string) { p.Name, v.dirty = clipText(t), true }
+	c.name.onBlur = v.flush
+
+	up := newIconButton("", theme.MoveUpIcon(), func() {
+		if s := v.sow(); s != nil && s.MovePhase(p.ID, -1) {
+			v.changed()
+		}
+	})
+	up.Importance = widget.LowImportance
+	setEnabled(up, idx > 0)
+	down := newIconButton("", theme.MoveDownIcon(), func() {
+		if s := v.sow(); s != nil && s.MovePhase(p.ID, 1) {
+			v.changed()
+		}
+	})
+	down.Importance = widget.LowImportance
+	setEnabled(down, idx < n-1)
+	del := newIconButton("", theme.DeleteIcon(), func() { v.deletePhase(p) })
+	del.Importance = widget.LowImportance
+	head := container.NewBorder(nil, nil, nil, container.NewHBox(up, down, del), c.name)
+
+	desc := newSowEntry(true)
+	desc.SetPlaceHolder("What this phase is for…")
+	desc.SetText(p.Description)
+	desc.OnChanged = func(t string) { p.Description, v.dirty = clipText(t), true }
+	desc.onBlur = v.flush
+
+	c.list = container.NewVBox()
+	for _, t := range p.Tasks {
+		r := newSowRow(v, p, t)
+		c.rows = append(c.rows, r)
+		c.list.Add(r)
+	}
+	if len(p.Tasks) == 0 {
+		none := widget.NewLabel("No tasks: add one below, or drag one here.")
+		none.Importance = widget.LowImportance
+		c.list.Add(none)
+	}
+
+	c.add = newSowEntry(false)
+	c.add.SetPlaceHolder("Add task…  (Enter)")
+	c.add.OnSubmitted = func(text string) {
+		if p.AddTask(text) == nil {
+			return
+		}
+		v.focusAdd = p.ID
+		v.changed()
+	}
+
+	c.obj = infoCard(container.NewVBox(head, desc, c.list, c.add))
+	return c
+}
+
+// addPhase adds an empty phase and puts the cursor in its name.
+func (v *sowView) addPhase() {
+	p := v.ensure().AddPhase("")
+	v.focusNew = p.ID
+	v.changed()
+	v.scroll.ScrollToBottom()
+}
+
+// deletePhase deletes p, once confirmed if it has tasks.
+func (v *sowView) deletePhase(p *SoWPhase) {
+	del := func() {
+		if s := v.sow(); s != nil {
+			s.RemovePhase(p.ID)
+			v.changed()
+		}
+	}
+	if len(p.Tasks) == 0 {
+		del()
+		return
+	}
+	showConfirm("Delete phase",
+		fmt.Sprintf("Delete %q and its %d tasks?", p.Name, len(p.Tasks)),
+		func(ok bool) {
+			if ok {
+				del()
+			}
+		}, v.u.win)
+}
+
+// clear deletes the whole statement of work, once confirmed.
+func (v *sowView) clear() {
+	showConfirm("Clear statement of work", "Delete the description, all the phases and their tasks?",
+		func(ok bool) {
+			if !ok {
+				return
+			}
+			if c := v.u.board.ContextFor(v.key); c != nil {
+				c.SoW = nil
+			}
+			v.load()
+			v.changed()
+		}, v.u.win)
+}
+
+// copyJSON puts the statement of work on the clipboard as JSON.
+func (v *sowView) copyJSON() {
+	if s := v.sow(); !s.empty() {
+		v.u.app.Clipboard().SetContent(s.JSON())
+		v.copyBtn.SetText("Copied")
+	}
+}
+
+// replace makes s the component's statement of work.
+func (v *sowView) replace(s *SoW) {
+	v.u.board.EnsureContext(v.key).SoW = s
+	v.load()
+	v.changed()
+}
+
+// sowImport is the import dialog's parts.
+type sowImport struct {
+	text    *sowEntry
+	problem *widget.Label
+	do      func() // what the Import button does
+}
+
+// importDialog asks for JSON to read the statement of work from. A problem
+// with it is shown in the dialog, so that what was pasted isn't lost.
+func (v *sowView) importDialog() *sowImport {
+	u := v.u
+	e := newSowEntry(true)
+	e.Wrapping = fyne.TextWrapOff
+	e.TextStyle = fyne.TextStyle{Monospace: true}
+	e.SetMinRowsVisible(16)
+	e.SetPlaceHolder(sowJSONExample)
+	problem := widget.NewLabel("")
+	problem.Importance = widget.DangerImportance
+	problem.Wrapping = fyne.TextWrapWord
+	e.OnChanged = func(string) { problem.SetText("") }
+
+	var d *dialog.CustomDialog
+	do := func() {
+		s, err := parseSoW([]byte(e.Text))
+		if err != nil {
+			problem.SetText(err.Error())
+			return
+		}
+		apply := func() {
+			d.Hide()
+			v.replace(s)
+		}
+		if !v.sow().empty() {
+			showConfirm("Replace statement of work", "This replaces the current statement of work, its phases and tasks.",
+				func(ok bool) {
+					if ok {
+						apply()
+					}
+				}, u.win)
+			return
+		}
+		apply()
+	}
+	paste := newIconButton("Paste clipboard", theme.ContentPasteIcon(), func() {
+		clip := u.app.Clipboard().Content()
+		if len(clip) > sowMaxJSONBytes { // don't load a huge clipboard into the box
+			problem.SetText(fmt.Sprintf("The clipboard is too big (over %d KiB)", sowMaxJSONBytes>>10))
+			return
+		}
+		e.SetText(clip)
+	})
+	imp := newIconButton("Import", theme.ConfirmIcon(), do)
+	imp.Importance = widget.HighImportance
+	content := container.NewBorder(nil, container.NewVBox(problem, container.NewHBox(paste, imp)), nil, nil, e)
+	d = newCustomDialog("Paste statement of work (JSON)", "Cancel", content, u.win)
+	d.Resize(u.bigDialogSize(fyne.NewSize(700, 560)))
+	modals.show(d)
+	u.win.Canvas().Focus(e)
+	return &sowImport{text: e, problem: problem, do: do}
+}
+
+// editTask changes a task's text and description in a dialog.
+func (v *sowView) editTask(t *SoWTask) {
+	u := v.u
+	text := newEscEntry()
+	text.SetText(t.Text)
+	text.Validator = func(s string) error {
+		if strings.TrimSpace(s) == "" {
+			return errors.New("text required")
+		}
+		return nil
+	}
+	desc := newSowEntry(true)
+	desc.SetText(t.Description)
+	var dlg *formDialog
+	dlg = newFormDialog("Edit task", "Save", "Cancel", []*widget.FormItem{
+		widget.NewFormItem("Task", newLargeField(u.app, text)),
+		widget.NewFormItem("Details", newLargeField(u.app, desc)),
+	}, func(ok bool) {
+		if !ok {
+			return
+		}
+		if _, _, cur := v.sow().FindTask(t.ID); cur == nil { // deleted meanwhile
+			return
+		}
+		t.Text = clipText(strings.TrimSpace(text.Text))
+		t.Description = clipText(strings.TrimSpace(desc.Text))
+		v.changed()
+	}, u.win)
+	text.OnSubmitted = func(string) { dlg.Submit() }
+	dlg.Resize(u.bigDialogSize(fyne.NewSize(560, 0)))
+	modals.show(dlg)
+	u.win.Canvas().Focus(text)
+}
+
+// ---------------------------------------------------------- task rows
+
+// sowRow is a task's row. A drag starting anywhere on it, except on its
+// buttons, moves the task.
+type sowRow struct {
+	widget.BaseWidget
+	v       *sowView
+	phaseID string
+	task    *SoWTask
+	content fyne.CanvasObject
+}
+
+var _ fyne.Draggable = (*sowRow)(nil)
+
+func newSowRow(v *sowView, p *SoWPhase, t *SoWTask) *sowRow {
+	r := &sowRow{v: v, phaseID: p.ID, task: t}
+
+	text := widget.NewLabel(t.Text)
+	text.Wrapping = fyne.TextWrapWord
+	body := fyne.CanvasObject(text)
+	if t.Description != "" {
+		d := widget.NewLabel(t.Description)
+		d.Wrapping = fyne.TextWrapWord
+		d.Importance = widget.LowImportance
+		body = container.NewVBox(text, d)
+	}
+	eye := theme.VisibilityIcon()
+	if t.Ignored {
+		eye = theme.VisibilityOffIcon()
+		text.Importance = widget.LowImportance
+		text.TextStyle = fyne.TextStyle{Italic: true}
+		text.SetText(t.Text + "  (ignored)")
+	}
+	toggle := newIconButton("", eye, func() {
+		t.Ignored = !t.Ignored
+		v.changed()
+	})
+	toggle.Importance = widget.LowImportance
+	edit := newIconButton("", theme.DocumentCreateIcon(), func() { v.editTask(t) })
+	edit.Importance = widget.LowImportance
+	del := newIconButton("", theme.DeleteIcon(), func() {
+		if s := v.sow(); s != nil {
+			s.RemoveTask(t.ID)
+			v.changed()
+		}
+	})
+	del.Importance = widget.LowImportance
+
+	grip := widget.NewIcon(theme.MenuIcon())
+	r.content = container.NewBorder(nil, nil, container.NewHBox(grip, toggle), container.NewHBox(edit, del), body)
+	r.ExtendBaseWidget(r)
+	return r
+}
+
+func (r *sowRow) CreateRenderer() fyne.WidgetRenderer { return widget.NewSimpleRenderer(r.content) }
+
+func (r *sowRow) Dragged(ev *fyne.DragEvent) { r.v.dragged(r, ev) }
+func (r *sowRow) DragEnd()                   { r.v.dragEnd(r) }
+
+// ------------------------------------------------------------- dragging
+
+// dragged follows a task's row being dragged: dims the row, scrolls the
+// list if the pointer is by its edge, and shows where the task would land.
+func (v *sowView) dragged(r *sowRow, ev *fyne.DragEvent) {
+	drv := fyne.CurrentApp().Driver()
+	origin := drv.AbsolutePositionForObject(v.body)
+	if v.drag.taskID != r.task.ID {
+		v.drag = sowDrag{taskID: r.task.ID}
+		pos := drv.AbsolutePositionForObject(r).Subtract(origin)
+		v.source.Move(pos)
+		v.source.Resize(r.Size())
+		v.source.Show()
+	}
+	v.autoScroll(ev.AbsolutePosition.Y)
+	origin = drv.AbsolutePositionForObject(v.body) // it moved if the list did
+	y := ev.AbsolutePosition.Y
+
+	v.drag.phase = ""
+	v.marker.Hide()
+	if len(v.cards) > 0 {
+		spans := make([][2]float32, len(v.cards))
+		for i, c := range v.cards {
+			top := drv.AbsolutePositionForObject(c.obj).Y
+			spans[i] = [2]float32{top, top + c.obj.Size().Height}
+		}
+		c := v.cards[spanAt(spans, y)]
+		var centers []float32
+		var rows []*sowRow // the card's rows but the dragged one
+		for _, row := range c.rows {
+			if row.task.ID != r.task.ID {
+				rows = append(rows, row)
+				centers = append(centers, drv.AbsolutePositionForObject(row).Y+row.Size().Height/2)
+			}
+		}
+		i := sowDropSlot(centers, y)
+		v.drag.phase, v.drag.index = c.phase.ID, i
+
+		listPos := drv.AbsolutePositionForObject(c.list)
+		at := listPos.Y
+		switch {
+		case i < len(rows):
+			at = drv.AbsolutePositionForObject(rows[i]).Y
+		case len(rows) > 0:
+			last := rows[len(rows)-1]
+			at = drv.AbsolutePositionForObject(last).Y + last.Size().Height
+		}
+		const thick = 3
+		v.marker.Move(fyne.NewPos(listPos.X-origin.X, at-origin.Y-thick/2))
+		v.marker.Resize(fyne.NewSize(c.list.Size().Width, thick))
+		v.marker.Show()
+	}
+	v.overlay.Refresh()
+}
+
+// dragEnd drops the dragged task where the line was.
+func (v *sowView) dragEnd(r *sowRow) {
+	d := v.drag
+	v.drag = sowDrag{}
+	v.source.Hide()
+	v.marker.Hide()
+	v.overlay.Refresh()
+	if d.taskID != r.task.ID || d.phase == "" {
+		return
+	}
+	if s := v.sow(); s != nil && s.MoveTask(d.taskID, d.phase, d.index) {
+		v.changed()
+	}
+}
+
+// autoScroll scrolls the list while the pointer (at y, on the screen) is
+// by its top or bottom edge.
+func (v *sowView) autoScroll(y float32) {
+	k := relTextScale() / textZoomDefault
+	top := fyne.CurrentApp().Driver().AbsolutePositionForObject(v.scroll).Y
+	bottom := top + v.scroll.Size().Height
+	off := v.scroll.Offset.Y
+	switch {
+	case y < top+sowEdge*k:
+		off -= sowScroll * k
+	case y > bottom-sowEdge*k:
+		off += sowScroll * k
+	default:
+		return
+	}
+	most := max(0, v.scroll.Content.MinSize().Height-v.scroll.Size().Height)
+	off = max(0, min(off, most))
+	if off != v.scroll.Offset.Y {
+		v.scroll.ScrollToOffset(fyne.NewPos(0, off))
+	}
+}
+
+// sowDropSlot is the place a dragged task takes among the other tasks of
+// a phase whose rows are centred at centers (top to bottom) when dropped at
+// y: after each row whose centre is above y.
+func sowDropSlot(centers []float32, y float32) int {
+	n := 0
+	for _, c := range centers {
+		if y > c {
+			n++
+		}
+	}
+	return n
+}

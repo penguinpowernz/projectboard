@@ -83,6 +83,7 @@ type ui struct {
 	info  *infoPage         // full-window component page (componentinfo.go)
 	docs  *docsPage         // full-window documents page (docs.go)
 	toast *toaster          // short self-dismissing messages (toast.go)
+	sow   *sowView          // the open statement of work modal, if any (sowmodal.go)
 
 	taskTerms     map[string]taskTerm // terminal each agent/research task runs in, by task ID (taskterm.go)
 	taskTermsBusy bool                // tmux is being asked for them

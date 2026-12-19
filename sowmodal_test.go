@@ -1,0 +1,387 @@
+package main
+
+import (
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/test"
+)
+
+func sowTestUI(t *testing.T) (*ui, *Component, func()) {
+	t.Helper()
+	a := test.NewApp()
+	b := &Board{
+		path:       filepath.Join(t.TempDir(), "board.json"),
+		Components: []*Component{{ID: "c1", Name: "thing", Path: t.TempDir()}},
+	}
+	u := newUI(a, b)
+	return u, b.Components[0], func() {
+		for modals.closeTop() {
+		}
+		a.Quit()
+	}
+}
+
+const sowTestJSON = `{"description":"Do it","phases":[
+	{"name":"One","tasks":["a1","a2","a3"]},
+	{"name":"Two","tasks":["b1"]},
+	{"name":"Three"}]}`
+
+// dragRow drags row r so the pointer ends at p, as the user would.
+func dragRow(r *sowRow, p fyne.Position) {
+	ev := &fyne.DragEvent{PointEvent: fyne.PointEvent{AbsolutePosition: p}, Dragged: fyne.NewDelta(0, 1)}
+	r.Dragged(ev)
+	r.DragEnd()
+}
+
+func TestSoWAction(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	found := false
+	for _, a := range u.componentKeyActions(c) {
+		if a.key == 's' {
+			found = true
+			a.run()
+		}
+	}
+	if !found || modals.top() == nil {
+		t.Fatal("component actions have no s that opens the statement of work")
+	}
+}
+
+// TestSoWImportAndEdit checks the modal shows an imported statement of
+// work, saves it with the board, and lets tasks be ignored and deleted
+// and phases added and deleted.
+func TestSoWImportAndEdit(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	v := u.showSoWModal(c)
+	if len(v.cards) != 0 || v.sow() != nil {
+		t.Fatal("a statement of work from nowhere")
+	}
+
+	s, err := parseSoW([]byte(sowTestJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.replace(s)
+	if len(v.cards) != 3 || v.desc.Text != "Do it" || len(v.cards[0].rows) != 3 {
+		t.Fatalf("not shown: %d cards, description %q", len(v.cards), v.desc.Text)
+	}
+	if v.summary.Text != "3 phases · 4 tasks" {
+		t.Fatalf("summary %q", v.summary.Text)
+	}
+	if back, err := loadBoard(u.board.path); err != nil || back.ContextFor("c:c1").SoW.Phases[1].Name != "Two" {
+		t.Fatalf("not saved with the board: %v", err)
+	}
+
+	// Ignore a task with its eye button, then include it again.
+	task := s.Phases[0].Tasks[1]
+	test.Tap(findButton(v.cards[0].rows[1].content, 0))
+	if !task.Ignored || v.summary.Text != "3 phases · 4 tasks · 1 ignored" {
+		t.Fatalf("not ignored: %v %q", task.Ignored, v.summary.Text)
+	}
+	test.Tap(findButton(v.cards[0].rows[1].content, 0))
+	if task.Ignored {
+		t.Fatal("still ignored")
+	}
+
+	// Add a task by typing it into the phase's box.
+	v.cards[2].add.SetText("c1")
+	v.cards[2].add.OnSubmitted("c1")
+	if got := taskTexts(s.Phases[2]); !reflect.DeepEqual(got, []string{"c1"}) {
+		t.Fatalf("typed task: %v", got)
+	}
+	v.cards[2].add.OnSubmitted("   ") // blank: nothing
+	if len(s.Phases[2].Tasks) != 1 {
+		t.Fatal("blank task added")
+	}
+
+	// Delete a task.
+	test.Tap(findButton(v.cards[0].rows[0].content, 2))
+	if got := taskTexts(s.Phases[0]); !reflect.DeepEqual(got, []string{"a2", "a3"}) {
+		t.Fatalf("after delete: %v", got)
+	}
+
+	// Add a phase by hand, then delete the empty one at once.
+	v.addPhase()
+	if len(s.Phases) != 4 || s.Phases[3].Name != "Phase 4" {
+		t.Fatalf("phases %d", len(s.Phases))
+	}
+	v.deletePhase(s.Phases[3])
+	if len(s.Phases) != 3 {
+		t.Fatal("empty phase not deleted")
+	}
+	// One with tasks asks first.
+	v.deletePhase(s.Phases[1])
+	if len(s.Phases) != 3 {
+		t.Fatal("phase with tasks deleted without asking")
+	}
+	modals.closeTop()
+
+	// The description is typed into, and saved when the modal closes.
+	v.desc.SetText("Changed")
+	if v.sow().Description != "Changed" || !v.dirty {
+		t.Fatal("description not kept")
+	}
+	modals.closeTop() // the confirm dialog is already closed: this is the modal
+	for modals.closeTop() {
+	}
+	if back, _ := loadBoard(u.board.path); back.ContextFor("c:c1").SoW.Description != "Changed" {
+		t.Fatal("typed description not saved on close")
+	}
+}
+
+// findButton finds the nth (from 0) kbButton in obj, in the order they are
+// laid out.
+func findButton(obj fyne.CanvasObject, n int) *kbButton {
+	var found []*kbButton
+	var walk func(o fyne.CanvasObject)
+	walk = func(o fyne.CanvasObject) {
+		if b, ok := o.(*kbButton); ok {
+			found = append(found, b)
+			return
+		}
+		if c, ok := o.(*fyne.Container); ok {
+			for _, ch := range c.Objects {
+				walk(ch)
+			}
+		}
+	}
+	walk(obj)
+	if n >= len(found) {
+		return nil
+	}
+	return found[n]
+}
+
+// TestSoWDrag checks dragging a task's row to another phase, within its
+// own phase and onto an empty phase moves it, and that dropping it where
+// it already is changes nothing.
+func TestSoWDrag(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	u.win.Resize(fyne.NewSize(1200, 2400))
+	v := u.showSoWModal(c)
+	v.dlg.Resize(fyne.NewSize(900, 2300)) // every card in view: no scrolling by the drag
+	s, _ := parseSoW([]byte(sowTestJSON))
+	v.replace(s)
+	drv := fyne.CurrentApp().Driver()
+	if v.cards[1].obj.Size().Height == 0 {
+		t.Skip("the test driver didn't lay the modal out")
+	}
+	// The pointer in the lower half of phase card i's i'th row, or just
+	// under the card's tasks when it has none.
+	below := func(card *sowCard, row int) fyne.Position {
+		if row >= len(card.rows) {
+			return drv.AbsolutePositionForObject(card.list).AddXY(5, 1)
+		}
+		r := card.rows[row]
+		return drv.AbsolutePositionForObject(r).AddXY(5, r.Size().Height*0.9)
+	}
+	above := func(card *sowCard, row int) fyne.Position {
+		r := card.rows[row]
+		return drv.AbsolutePositionForObject(r).AddXY(5, 1)
+	}
+
+	// a1 to the start of phase Two.
+	dragRow(v.cards[0].rows[0], above(v.cards[1], 0))
+	if a, b := taskTexts(s.Phases[0]), taskTexts(s.Phases[1]); !reflect.DeepEqual(a, []string{"a2", "a3"}) || !reflect.DeepEqual(b, []string{"a1", "b1"}) {
+		t.Fatalf("to the start of Two: %v %v", a, b)
+	}
+	// b1 (now the second of Two) onto the empty phase Three.
+	dragRow(v.cards[1].rows[1], below(v.cards[2], 0))
+	if got := taskTexts(s.Phases[2]); !reflect.DeepEqual(got, []string{"b1"}) {
+		t.Fatalf("to the empty phase: %v", got)
+	}
+	// a2 down past a3, within its phase.
+	dragRow(v.cards[0].rows[0], below(v.cards[0], 1))
+	if got := taskTexts(s.Phases[0]); !reflect.DeepEqual(got, []string{"a3", "a2"}) {
+		t.Fatalf("within a phase: %v", got)
+	}
+	// a3 dropped right where it is.
+	dragRow(v.cards[0].rows[0], above(v.cards[0], 0))
+	if got := taskTexts(s.Phases[0]); !reflect.DeepEqual(got, []string{"a3", "a2"}) {
+		t.Fatalf("dropped in place: %v", got)
+	}
+	if v.source.Visible() || v.marker.Visible() || v.drag.taskID != "" {
+		t.Fatal("drag indicators left showing")
+	}
+	// The moves were saved.
+	back, err := loadBoard(u.board.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := taskTexts(back.ContextFor("c:c1").SoW.Phases[2]); !reflect.DeepEqual(got, []string{"b1"}) {
+		t.Fatalf("moves not saved: %v", got)
+	}
+}
+
+// pressOverlayButton presses the button labelled text in the topmost
+// overlay (a confirm dialog's Yes).
+func pressOverlayButton(t *testing.T, u *ui, text string) {
+	t.Helper()
+	ov := u.win.Canvas().Overlays().Top()
+	var find func(o fyne.CanvasObject) *kbButton
+	find = func(o fyne.CanvasObject) *kbButton {
+		switch x := o.(type) {
+		case *kbButton:
+			if x.Text == text {
+				return x
+			}
+			return nil
+		case *fyne.Container:
+			for _, ch := range x.Objects {
+				if b := find(ch); b != nil {
+					return b
+				}
+			}
+		case fyne.Widget:
+			for _, ch := range test.WidgetRenderer(x).Objects() {
+				if b := find(ch); b != nil {
+					return b
+				}
+			}
+		}
+		return nil
+	}
+	b := find(ov)
+	if b == nil {
+		t.Fatalf("no %q button in the top overlay", text)
+	}
+	test.Tap(b)
+}
+
+// TestSoWImportDialog checks that bad JSON leaves the dialog open with the
+// problem shown, and that good JSON replaces an existing statement of work
+// only once confirmed.
+func TestSoWImportDialog(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	v := u.showSoWModal(c)
+	open := len(modals.open)
+
+	imp := v.importDialog()
+	if len(modals.open) != open+1 {
+		t.Fatal("no import dialog")
+	}
+	imp.text.SetText(`{"phases": [`)
+	imp.do()
+	if imp.problem.Text == "" || len(modals.open) != open+1 || v.sow() != nil {
+		t.Fatalf("bad JSON: problem %q, %d dialogs, sow %v", imp.problem.Text, len(modals.open), v.sow())
+	}
+	imp.text.SetText(sowTestJSON) // typing clears the problem
+	if imp.problem.Text != "" {
+		t.Fatal("problem still shown after the text changed")
+	}
+	imp.do()
+	if len(modals.open) != open || len(v.cards) != 3 || v.desc.Text != "Do it" {
+		t.Fatalf("good JSON: %d dialogs, %d cards", len(modals.open), len(v.cards))
+	}
+
+	// With one there already, importing asks first.
+	imp = v.importDialog()
+	imp.text.SetText(`{"description":"Other","phases":[{"name":"Only"}]}`)
+	imp.do()
+	if len(v.cards) != 3 || len(modals.open) != open+2 {
+		t.Fatalf("replaced without asking: %d cards, %d dialogs", len(v.cards), len(modals.open))
+	}
+	pressOverlayButton(t, u, "No")
+	if len(v.cards) != 3 || v.sow().Description != "Do it" {
+		t.Fatal("replaced after No")
+	}
+	imp.do()
+	pressOverlayButton(t, u, "Yes")
+	if len(v.cards) != 1 || v.desc.Text != "Other" || len(modals.open) != open {
+		t.Fatalf("not replaced after Yes: %d cards, %q, %d dialogs", len(v.cards), v.desc.Text, len(modals.open))
+	}
+
+	// Clear asks too.
+	v.clear()
+	pressOverlayButton(t, u, "Yes")
+	if !v.sow().empty() || len(v.cards) != 0 || v.desc.Text != "" {
+		t.Fatalf("not cleared: %+v", v.sow())
+	}
+}
+
+// TestSoWAutoScroll checks the list scrolls while a task is dragged by its
+// bottom or top edge, and not while the pointer is in the middle.
+func TestSoWAutoScroll(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	v := u.showSoWModal(c)
+	var tasks []string
+	for i := 0; i < 40; i++ {
+		tasks = append(tasks, "task")
+	}
+	s := &SoW{}
+	p := s.AddPhase("Long")
+	for _, x := range tasks {
+		p.AddTask(x)
+	}
+	v.replace(s)
+	drv := fyne.CurrentApp().Driver()
+	top := drv.AbsolutePositionForObject(v.scroll).Y
+	bottom := top + v.scroll.Size().Height
+	if v.scroll.Content.MinSize().Height <= v.scroll.Size().Height {
+		t.Fatal("list doesn't need scrolling")
+	}
+	v.autoScroll((top + bottom) / 2)
+	if v.scroll.Offset.Y != 0 {
+		t.Fatal("scrolled with the pointer in the middle")
+	}
+	v.autoScroll(bottom - 1)
+	down := v.scroll.Offset.Y
+	if down <= 0 {
+		t.Fatal("didn't scroll down by the bottom edge")
+	}
+	v.autoScroll(top + 1)
+	if v.scroll.Offset.Y >= down {
+		t.Fatal("didn't scroll up by the top edge")
+	}
+	for i := 0; i < 1000; i++ {
+		v.autoScroll(top)
+	}
+	if v.scroll.Offset.Y != 0 {
+		t.Fatalf("scrolled past the top: %v", v.scroll.Offset.Y)
+	}
+}
+
+// TestSoWSaveOnExit checks text typed into an open modal is saved when the
+// app exits with it still open, and the paste button refuses a huge
+// clipboard.
+func TestSoWSaveOnExit(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	v := u.showSoWModal(c)
+	if u.sow != v {
+		t.Fatal("open modal not tracked")
+	}
+	v.desc.SetText("typed, never blurred")
+	u.sowSaveOnExit()
+	back, err := loadBoard(u.board.path)
+	if err != nil || back.ContextFor("c:c1") == nil || back.ContextFor("c:c1").SoW.Description != "typed, never blurred" {
+		t.Fatalf("not saved on exit: %v", err)
+	}
+
+	imp := v.importDialog()
+	u.app.Clipboard().SetContent(strings.Repeat("x", sowMaxJSONBytes+1))
+	pressOverlayButton(t, u, "Paste clipboard")
+	if imp.text.Text != "" || imp.problem.Text == "" {
+		t.Fatalf("huge clipboard loaded: %d bytes, problem %q", len(imp.text.Text), imp.problem.Text)
+	}
+	u.app.Clipboard().SetContent(sowTestJSON)
+	pressOverlayButton(t, u, "Paste clipboard")
+	if imp.text.Text != sowTestJSON {
+		t.Fatal("clipboard not pasted")
+	}
+
+	for modals.closeTop() {
+	}
+	if u.sow != nil {
+		t.Fatal("closed modal still tracked")
+	}
+}

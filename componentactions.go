@@ -33,7 +33,8 @@ func (u *ui) componentActions(c *Component) {
 // a picks one of c's agent tasks to start the agent on (agent.go); it
 // takes the place of the context drawer's a hotkey (add an agent task)
 // here, since the picker can add tasks too. d opens the documents page
-// (docs.go): the component's markdown and PDF files. Remove asks in place
+// (docs.go): the component's markdown and PDF files. s opens the statement
+// of work (sowmodal.go). Remove asks in place
 // (confirm) where the bar or grid can, and with a dialog elsewhere (run).
 func (u *ui) componentKeyActions(c *Component) []keyAction {
 	cmd := func(key rune, label, short string, icon fyne.Resource, cmdline string) keyAction {
@@ -55,6 +56,7 @@ func (u *ui) componentKeyActions(c *Component) []keyAction {
 		}},
 		{key: 'a', label: "Start agent on a task…", short: "Agent", icon: theme.ListIcon(), run: func() { u.agentTaskPicker(c) }},
 		{key: 'd', label: "Documents", short: "Docs", icon: theme.DocumentIcon(), run: func() { u.showDocsPage(c) }},
+		{key: 's', label: "Statement of work", short: "SoW", icon: theme.ContentPasteIcon(), run: func() { u.showSoWModal(c) }},
 		cmd('f', "Open folder", "Folder", theme.FolderOpenIcon(), u.board.FilesCmd(c)),
 		cmd('o', openInLabel(u.board.CustomLabel(c)), custom, theme.MediaPlayIcon(), u.board.CustomCmd(c)),
 		{key: 'e', label: "Edit…", short: "Edit", icon: theme.DocumentCreateIcon(), run: func() { u.componentDialog(c) }},

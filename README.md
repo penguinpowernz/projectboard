@@ -31,3 +31,31 @@ Add to `~/.claude/settings.json`:
   }
 }
 ```
+
+## Statement of work
+
+Each component can have a statement of work (SoW): a description and phases,
+each with a description and tasks. Press `S` on a component's actions (the
+Ctrl+G menu, the graph's action bar or the component page) to open it.
+
+- **Paste JSON…** replaces the SoW with one read from JSON, or build it by
+  hand with **Add phase** and the "Add task…" box in each phase. **Copy JSON**
+  puts it on the clipboard in the same form.
+- The eye button on a task marks it ignored (or includes it again). Drag a
+  task by its row to another phase, or to another place in its phase.
+
+```json
+{
+  "description": "What the work is",
+  "phases": [
+    {
+      "name": "Phase 1",
+      "description": "Groundwork",
+      "tasks": ["Set up the repository", {"text": "Write the parser", "ignored": true}]
+    }
+  ]
+}
+```
+
+A phase may use `title` for `name`, and a task may use `title` or `name` for
+`text`, have its own `description`, or be just a string. Any `id` is ignored.

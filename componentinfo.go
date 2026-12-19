@@ -155,13 +155,13 @@ func (u *ui) buildInfoPage() *infoPage {
 	p.readme = widget.NewRichText()
 	p.readme.Wrapping = fyne.TextWrapWord
 	readmeHead := widget.NewLabelWithStyle("README.md", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-	readme := infoCard(container.NewBorder(readmeHead, nil, nil, nil, p.readme))
+	readme := infoCard(container.NewBorder(readmeHead, nil, nil, nil, proseView(p.u.app, p.readme)))
 	grid := container.New(&twoThirdsLayout{}, readme, p.list)
 
 	// The wiki: rendered markdown, double-click to edit.
 	p.wikiView = widget.NewRichText()
 	p.wikiView.Wrapping = fyne.TextWrapWord
-	p.wikiTap = newDoubleTapCard(container.NewPadded(p.wikiView), p.editWiki)
+	p.wikiTap = newDoubleTapCard(container.NewPadded(proseView(p.u.app, p.wikiView)), p.editWiki)
 	p.wikiTap.onPress = p.takeKeyboard
 	p.wikiEdit = newPageWikiEntry(p)
 	p.wikiEdit.SetPlaceHolder("Freeform notes, in markdown…")

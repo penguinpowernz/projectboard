@@ -174,7 +174,8 @@ func (u *ui) showReadmeModal(c *Component) {
 	rt := widget.NewRichText()
 	rt.Wrapping = fyne.TextWrapWord
 	rt.ParseMarkdown("*Loading README…*")
-	scroll := container.NewVScroll(rt)
+	view := proseView(u.app, rt)
+	scroll := container.NewVScroll(view)
 
 	hint := widget.NewLabel("p opens the component page · Esc to close")
 	hint.Importance = widget.LowImportance
@@ -205,7 +206,7 @@ func (u *ui) showReadmeModal(c *Component) {
 	}()
 
 	scrollBy := func(dy float32) {
-		bottom := max(0, rt.MinSize().Height-scroll.Size().Height)
+		bottom := max(0, view.MinSize().Height-scroll.Size().Height)
 		y := max(0, min(bottom, scroll.Offset.Y+dy))
 		scroll.ScrollToOffset(fyne.NewPos(0, y))
 	}

@@ -202,7 +202,7 @@ func (u *ui) buildContextDrawer() *contextDrawer {
 	d.wikiPreview.Hide()
 	d.wikiPrevBtn = newIconButton("Preview", theme.VisibilityIcon(), d.toggleWikiPreview)
 	d.wikiPrevBtn.Importance = widget.LowImportance
-	d.wikiStack = container.NewStack(d.wiki, d.wikiPreview)
+	d.wikiStack = container.NewStack(d.wiki, proseView(u.app, d.wikiPreview))
 	wikiBox := container.NewBorder(container.NewHBox(d.wikiPrevBtn), nil, nil, nil, d.wikiStack)
 	d.list.add("wiki", "Wiki page", wikiBox, nil)
 	d.list.load()

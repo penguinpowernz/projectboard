@@ -14,7 +14,8 @@ import (
 )
 
 // Every terminal a component has running in tmux (open in a tab of its
-// terminal page or not) shows on the graph as a small bright green dot
+// terminal page or not) shows on the graph as a small dot (coloured by
+// what runs in it, see termColor)
 // beside the component's node, linked to it by a short line, pulsing so a
 // busy component stands out. Clicking a dot says which agent task (or
 // research task) the terminal is working on; double-clicking it goes to
@@ -34,8 +35,39 @@ const (
 	termPulse  = 900 * time.Millisecond // one way: dim to bright
 )
 
-// termGreen is the terminal dots' bright green.
-var termGreen = color.NRGBA{0x39, 0xff, 0x14, 0xff}
+// The terminal dots' colours: green while a program runs, white when the
+// terminal is idle (at a shell), and, for a terminal whose agent reported
+// a state through a Claude Code hook (see hook.go), yellow while it works,
+// blue when it is done and dark purple when it needs attention.
+var (
+	termGreen  = color.NRGBA{0x39, 0xff, 0x14, 0xff}
+	termWhite  = color.NRGBA{0xff, 0xff, 0xff, 0xff}
+	termYellow = color.NRGBA{0xff, 0xd6, 0x0a, 0xff}
+	termBlue   = color.NRGBA{0x2e, 0x9b, 0xff, 0xff}
+	termPurple = color.NRGBA{0x8a, 0x2b, 0xd2, 0xff}
+)
+
+// termColor is the colour of a terminal's dot. A reported agent state only
+// counts while a program (not just a shell) runs in the terminal, as in the
+// terminals list: the state outlives the agent.
+func termColor(t graphTerm) color.NRGBA {
+	if isShellCommand(t.command) {
+		return termWhite
+	}
+	switch t.state {
+	case stateActive:
+		return termYellow
+	case stateDone:
+		return termBlue
+	case stateAttention:
+		return termPurple
+	}
+	return termGreen
+}
+
+// termIdle reports whether the terminal sits at a shell, where its dot
+// stays steady instead of pulsing.
+func termIdle(t graphTerm) bool { return isShellCommand(t.command) }
 
 // graphTerm is a component terminal running in tmux.
 type graphTerm struct {
@@ -45,6 +77,7 @@ type graphTerm struct {
 	task    string // ID of the task it was started for, "" if none
 	command string // what runs in it now
 	title   string // the tab title it was started with, "" if none
+	state   string // what the agent in it last reported by hook, "" if nothing
 }
 
 // graphTermsFrom groups the component terminals among panes by component
@@ -69,7 +102,7 @@ func graphTermsFrom(panes []tmuxPane, comps []*Component, tabs []*termTab) map[s
 				task = tabTask[p.Session]
 			}
 			out[c.ID] = append(out[c.ID], graphTerm{compID: c.ID, session: p.Session, n: n,
-				task: task, command: p.Command, title: p.Title})
+				task: task, command: p.Command, title: p.Title, state: p.State})
 			break
 		}
 	}
@@ -171,15 +204,16 @@ func (g *GraphView) rebuildTerms() {
 		}
 		for _, t := range g.terms[n.comp.ID] {
 			tn := &termNode{t: t, parent: n}
-			c := canvas.NewCircle(termGreen)
-			c.StrokeColor = termGreen
+			col := termColor(t)
+			c := canvas.NewCircle(col)
+			c.StrokeColor = col
 			c.StrokeWidth = 1.5
 			tn.w = newTermNodeWidget(g, tn, c)
 			tn.glow = canvas.NewCircle(color.Transparent)
 			tn.glow.StrokeWidth = 2
-			tn.line = canvas.NewLine(withAlpha(termGreen, 0xa0))
+			tn.line = canvas.NewLine(withAlpha(col, 0xa0))
 			tn.line.StrokeWidth = 1.5
-			tn.label = canvas.NewText(termTitle(t), termGreen)
+			tn.label = canvas.NewText(termTitle(t), col)
 			tn.label.TextSize = 12
 			tn.label.TextStyle.Bold = true
 			tn.label.Hide()
@@ -212,10 +246,18 @@ func (g *GraphView) updateTermPulse() {
 func (g *GraphView) pulseTerms(f float32) {
 	for _, tn := range g.termNodes {
 		c := tn.w.circle
-		c.FillColor = withAlpha(termGreen, uint8(0x50+f*(0xff-0x50)))
+		col := termColor(tn.t)
+		if termIdle(tn.t) { // nothing running: steady, no ring
+			c.FillColor = col
+			c.Refresh()
+			tn.glow.StrokeColor = color.Transparent
+			tn.glow.Refresh()
+			continue
+		}
+		c.FillColor = withAlpha(col, uint8(0x50+f*(0xff-0x50)))
 		c.Refresh()
 		r := tn.sr * (1.3 + 0.9*f)
-		tn.glow.StrokeColor = withAlpha(termGreen, uint8((1-f)*0xb0))
+		tn.glow.StrokeColor = withAlpha(col, uint8((1-f)*0xb0))
 		tn.glow.Resize(fyne.NewSize(2*r, 2*r))
 		tn.glow.Move(fyne.NewPos(tn.cx-r, tn.cy-r))
 		tn.glow.Refresh()
@@ -329,6 +371,9 @@ func (w *termNodeWidget) MouseIn(*desktop.MouseEvent) {
 	status := "idle"
 	if !isShellCommand(t.command) {
 		status = "running " + t.command
+		if l, _ := agentStateLabel(t.state); l != "" {
+			status = l + " (" + t.command + ")"
+		}
 	}
 	w.g.OnHover(fmt.Sprintf("Terminal #%d of %s  —  %s  ·  click: its task · double-click: go to it",
 		t.n, w.tn.parent.comp.Name, status))

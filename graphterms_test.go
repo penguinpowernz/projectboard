@@ -1,6 +1,7 @@
 package main
 
 import (
+	"image/color"
 	"slices"
 	"strings"
 	"testing"
@@ -142,5 +143,30 @@ func TestTermTitleLabelOnHover(t *testing.T) {
 	tn.w.MouseOut()
 	if tn.label.Visible() {
 		t.Fatal("label should hide when the mouse leaves")
+	}
+}
+
+func TestTermColor(t *testing.T) {
+	cases := []struct {
+		cmd, state string
+		want       color.NRGBA
+	}{
+		{"bash", "", termWhite},
+		{"bash", stateDone, termWhite}, // a stale state: the agent has gone
+		{"vim", "", termGreen},
+		{"claude", "", termGreen},
+		{"claude", stateActive, termYellow},
+		{"claude", stateDone, termBlue},
+		{"claude", stateAttention, termPurple},
+	}
+	for _, c := range cases {
+		if got := termColor(graphTerm{command: c.cmd, state: c.state}); got != c.want {
+			t.Errorf("termColor(%q, %q) = %v, want %v", c.cmd, c.state, got, c.want)
+		}
+	}
+	panes := []tmuxPane{{Session: "pb-c1", Command: "claude", State: stateDone}}
+	got := graphTermsFrom(panes, []*Component{{ID: "c1"}}, nil)
+	if got["c1"][0].state != stateDone {
+		t.Errorf("state not carried from the pane: %+v", got["c1"])
 	}
 }

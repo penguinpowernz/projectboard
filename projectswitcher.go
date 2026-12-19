@@ -777,8 +777,7 @@ func (u *ui) showInGraph(c *Component) {
 }
 
 // viewSwitcher (Ctrl+Shift+P) fuzzy-selects one of the app's views and
-// switches to it. Settings is a dialog rather than a view, so choosing it
-// opens the settings dialog.
+// switches to it. Settings is a page like the others.
 func (u *ui) viewSwitcher() {
 	views := []struct {
 		name string
@@ -794,7 +793,7 @@ func (u *ui) viewSwitcher() {
 		{"Reminders", func() { u.setView(viewReminders) }},
 		{"Terminals", func() { u.setView(viewTerminals) }},
 		{"Debian packages", func() { u.setView(viewDebPkgs) }},
-		{"Settings", u.settingsDialog},
+		{"Settings", func() { u.setView(viewSettings) }},
 	}
 	items := make([]switcherItem, len(views))
 	for i, v := range views {

@@ -24,7 +24,8 @@ import (
 // time the page is shown (or Refresh is pressed).
 
 const (
-	viewDebPkgs = "debpkgs"
+	viewDebPkgs  = "debpkgs"
+	viewSettings = "settings"
 
 	debMaxDepth   = 5
 	debMaxEntries = 50000

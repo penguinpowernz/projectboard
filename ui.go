@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"image/color"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -74,6 +73,7 @@ type ui struct {
 	termsBtn  *kbButton
 	debPkgs   *debPkgsPage // Debian packages page (debpkgs.go)
 	debBtn    *kbButton
+	settings  *settingsPage // Settings page (settingspage.go)
 
 	compactLabels map[*kbButton]string // icon-only view buttons' labels, shown while lit
 	viewBar       *container.Scroll    // the view buttons
@@ -210,7 +210,7 @@ func (u *ui) build() fyne.CanvasObject {
 	addComp := newIconButton("New component", theme.ContentAddIcon(), func() { u.newComponentDialog() })
 	addComp.Importance = widget.HighImportance
 	addProj := newIconButton("New project", theme.FolderNewIcon(), func() { u.projectDialog(nil) })
-	settings := newIconButton("", theme.SettingsIcon(), u.settingsDialog)
+	settings := newIconButton("", theme.SettingsIcon(), func() { u.setView(viewSettings) })
 	u.projectsBtn = newIconButton("Projects", theme.FolderNewIcon(), func() { u.setView(viewProjects) })
 	u.cardsBtn = newIconButton("Cards", theme.GridIcon(), func() { u.setView(viewCards) })
 	u.graphBtn = newIconButton("Graph", theme.ListIcon(), func() { u.setView(viewGraph) })
@@ -281,7 +281,8 @@ func (u *ui) build() fyne.CanvasObject {
 	u.itemPages = u.buildItemPages()
 	u.terms = u.buildTerminalsPage()
 	u.debPkgs = u.buildDebPkgsPage()
-	main := container.NewStack(u.cardsPane, u.graphPane, u.foldersPane, u.empty, u.pages.listPane, u.pages.pagePane, u.terms.pane, u.debPkgs.pane)
+	u.settings = u.buildSettingsPage()
+	main := container.NewStack(u.cardsPane, u.graphPane, u.foldersPane, u.empty, u.pages.listPane, u.pages.pagePane, u.terms.pane, u.debPkgs.pane, u.settings.pane)
 	for _, iv := range itemViews {
 		main.Add(u.itemPages[iv.view].pane)
 	}
@@ -596,7 +597,7 @@ func (u *ui) setView(v string) {
 		v = viewProjects // no project chosen (e.g. at startup)
 	}
 	if v != viewGraph && v != viewFolders && v != viewProjects && v != viewProject &&
-		v != viewTerminals && v != viewDebPkgs && !isItemView(v) {
+		v != viewTerminals && v != viewDebPkgs && v != viewSettings && !isItemView(v) {
 		v = viewCards
 	}
 	if u.sow != nil {
@@ -614,8 +615,16 @@ func (u *ui) setView(v string) {
 		u.leaveComponentPage() // so does leaving the terminal page (task 54)
 		u.root.Show()
 	}
+	if v != viewSettings && u.view == viewSettings {
+		u.settings.discard() // leaving the page unsaved undoes its live previews
+	}
+	if v == viewSettings && u.view != viewSettings {
+		u.settings.prev = u.view
+	}
 	u.view = v
-	u.app.Preferences().SetString("view", v)
+	if v != viewSettings { // start up on a real view, not the settings
+		u.app.Preferences().SetString("view", v)
+	}
 	u.refreshTaskTerms() // item pages show which tasks run in a terminal
 	panes := []struct {
 		view string
@@ -629,6 +638,7 @@ func (u *ui) setView(v string) {
 		{viewProject, u.pages.pagePane, nil},
 		{viewTerminals, u.terms.pane, u.termsBtn},
 		{viewDebPkgs, u.debPkgs.pane, u.debBtn},
+		{viewSettings, u.settings.pane, nil},
 	}
 	for _, iv := range itemViews {
 		panes = append(panes, struct {
@@ -690,6 +700,9 @@ func (u *ui) setView(v string) {
 	if v == viewDebPkgs {
 		u.loadDebPkgs()
 	}
+	if v == viewSettings {
+		u.settings.load()
+	}
 	if v == viewFolders {
 		u.win.Canvas().Focus(u.foldersPane.Focusable())
 	}
@@ -729,7 +742,7 @@ func (u *ui) refreshGrid() {
 		u.refreshItemsPage()
 		return
 	}
-	if u.view == viewDebPkgs {
+	if u.view == viewDebPkgs || u.view == viewSettings {
 		u.empty.Hide()
 		return
 	}
@@ -1263,132 +1276,6 @@ var agentWhereOptions = []string{
 var graphLayoutOptions = []string{
 	"Automatic: nodes arrange themselves",
 	"Absolute: nodes stay where you put them",
-}
-
-func (u *ui) settingsDialog() {
-	s := &u.board.Settings
-	filesE := newEscEntry()
-	filesE.SetText(s.FilesCmd)
-	termE := newEscEntry()
-	termE.SetText(s.TerminalCmd)
-	labelE := newEscEntry()
-	labelE.SetText(s.CustomLabel)
-	customE := newEscEntry()
-	customE.SetText(s.CustomCmd)
-	agentE := newEscEntry()
-	agentE.SetText(s.AgentCmd)
-	agentE.SetPlaceHolder(defaultAgentCmd)
-	extraE := widget.NewMultiLineEntry()
-	extraE.SetText(s.ExtraContext)
-	extraE.SetPlaceHolder("e.g. never install an npm package")
-	extraE.SetMinRowsVisible(4)
-	extraE.Wrapping = fyne.TextWrapWord
-	agentTermE := newEscEntry()
-	agentTermE.SetText(s.AgentTerminalCmd)
-	agentTermE.SetPlaceHolder(defaultAgentTerminalCmd)
-	agentWhere := newEscSelect(agentWhereOptions)
-	agentWhere.SetSelectedIndex(0)
-	if s.AgentInOSTerminal {
-		agentWhere.SetSelectedIndex(1)
-	}
-	agentModels := u.agentModelSettings()
-	// Text size and colour theme: applied live while changing, saved on
-	// Save, undone on Cancel.
-	origZoom := textZoom(u.app)
-	zoom := origZoom
-	origTheme := themeName(u.app)
-	themeSel := newEscSelect(themeLabels)
-	themeSel.SetSelectedIndex(themeIndex(origTheme))
-	chosenTheme := func() string { return themeNames[max(0, themeSel.SelectedIndex())] }
-	zoomLbl := widget.NewLabel(zoomText(zoom))
-	var d *formDialog
-	setZoom := func(z float64) {
-		z = clampZoom(z)
-		if math.Abs(z-zoom) < 1e-9 {
-			return
-		}
-		zoom = z
-		zoomLbl.SetText(zoomText(z))
-		applyTheme(u.app, z, chosenTheme())
-		u.refreshGrid()
-		if d != nil {
-			d.Resize(fyne.NewSize(640, 0)) // grow to fit the new text size
-		}
-	}
-	slider := newEscSlider(textZoomMin, textZoomMax)
-	slider.Step = textZoomStep
-	slider.SetValue(zoom)
-	slider.OnChanged = setZoom
-	reset := newButton("Reset", func() { slider.SetValue(textZoomDefault) })
-	reset.Importance = widget.LowImportance
-	zoomRow := container.NewBorder(nil, nil, nil, container.NewHBox(zoomLbl, reset), slider)
-	themeSel.OnChanged = func(string) {
-		applyTheme(u.app, zoom, chosenTheme())
-		u.refresh()
-	}
-
-	graphSel := newEscSelect(graphLayoutOptions)
-	graphSel.SetSelectedIndex(0)
-	if s.GraphAbsolute {
-		graphSel.SetSelectedIndex(1)
-	}
-
-	colourSel := newEscSelect(projectColourOptions)
-	colourSel.SetSelectedIndex(0)
-	if projectColourMode(u.app) == projectColourPage {
-		colourSel.SetSelectedIndex(1)
-	}
-
-	help := widget.NewLabel("Defaults used by every component that doesn't override them.\nRun with sh -c in the component directory; $COMP_PATH and $PWD are set to its path.\nAgents (A in a component's actions) run the agent command with the agent task's text as its last argument; the agent terminal command gets that command line as \"$@\" (and the text as $AGENT_TASK).\nAgent models are offered when an agent starts, one per line as \"Label = id\"; efforts are lowest first, comma separated; \"default\" passes no flag, and blank means the built-in lists.\nFile: " + u.board.path)
-	help.Importance = widget.LowImportance
-	help.Wrapping = fyne.TextWrapWord
-
-	d = newFormDialog("Settings", "Save", "Cancel", append(append([]*widget.FormItem{
-		widget.NewFormItem("Theme", themeSel),
-		widget.NewFormItem("Text size", zoomRow),
-		widget.NewFormItem("Project colour on", colourSel),
-		widget.NewFormItem("Graph layout", graphSel),
-		widget.NewFormItem("Files command", filesE),
-		widget.NewFormItem("Terminal command", termE),
-		widget.NewFormItem("Custom label", labelE),
-		widget.NewFormItem("Custom command", customE),
-		widget.NewFormItem("Agent command", agentE),
-		widget.NewFormItem("Start agents in", agentWhere),
-		widget.NewFormItem("Agent terminal command", agentTermE),
-		widget.NewFormItem("Extra context", extraE),
-	}, agentModels.items...), widget.NewFormItem("", help)), func(confirm bool) {
-		if !confirm {
-			if zoom != origZoom || chosenTheme() != origTheme {
-				applyTheme(u.app, origZoom, origTheme)
-				u.refresh()
-			}
-			return
-		}
-		u.app.Preferences().SetFloat(textZoomPref, zoom)
-		u.app.Preferences().SetString(themePref, chosenTheme())
-		mode := projectColourHeader
-		if colourSel.SelectedIndex() == 1 {
-			mode = projectColourPage
-		}
-		u.app.Preferences().SetString(projectColourPref, mode)
-		s.FilesCmd = strings.TrimSpace(filesE.Text)
-		s.TerminalCmd = strings.TrimSpace(termE.Text)
-		s.CustomLabel = strings.TrimSpace(labelE.Text)
-		s.CustomCmd = strings.TrimSpace(customE.Text)
-		s.AgentCmd = strings.TrimSpace(agentE.Text)
-		s.AgentTerminalCmd = strings.TrimSpace(agentTermE.Text)
-		s.ExtraContext = strings.TrimSpace(extraE.Text)
-		s.AgentInOSTerminal = agentWhere.SelectedIndex() == 1
-		agentModels.save()
-		if abs := graphSel.SelectedIndex() == 1; abs != s.GraphAbsolute {
-			s.GraphAbsolute = abs
-			u.graph.SetAbsolute(abs)
-		}
-		u.save()
-		u.refresh()
-	}, u.win)
-	d.Resize(fyne.NewSize(640, 0))
-	modals.show(d)
 }
 
 // zoomText shows a zoom as a percentage of Fyne's stock text size.

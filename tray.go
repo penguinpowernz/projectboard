@@ -21,19 +21,53 @@ const (
 	cmdToggle = "toggle"
 )
 
-// socketPath is where the running instance listens for show/toggle requests.
+// socketPath is where the running instance listens for show/toggle (and
+// hook) requests, "" if no safe place for it could be found. It is in
+// $XDG_RUNTIME_DIR (private to the user); without one it is in a private
+// directory of our own under the temp dir, never loose in the shared
+// directory where another user could take the name first.
 func socketPath() string {
-	dir := os.Getenv("XDG_RUNTIME_DIR")
-	if dir == "" {
-		dir = os.TempDir()
+	name := fmt.Sprintf("projectboard-%d.sock", os.Getuid())
+	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {
+		return filepath.Join(dir, name)
 	}
-	return filepath.Join(dir, fmt.Sprintf("projectboard-%d.sock", os.Getuid()))
+	dir, err := privateDir(filepath.Join(os.TempDir(), fmt.Sprintf("projectboard-%d", os.Getuid())))
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, name)
+}
+
+// privateDir makes sure dir is a real directory (not a symlink) owned by
+// us that no one else can enter, creating it if need be.
+func privateDir(dir string) (string, error) {
+	if err := os.Mkdir(dir, 0o700); err != nil && !os.IsExist(err) {
+		return "", err
+	}
+	fi, err := os.Lstat(dir) // Lstat: a symlink planted there is refused
+	if err != nil {
+		return "", err
+	}
+	if !fi.IsDir() {
+		return "", fmt.Errorf("%s is not a directory", dir)
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("%s is accessible to others (%v)", dir, fi.Mode().Perm())
+	}
+	if !ownedByUs(fi) {
+		return "", fmt.Errorf("%s is owned by someone else", dir)
+	}
+	return dir, nil
 }
 
 // sendToRunning passes cmd to an already-running instance. It reports false
 // when no instance is listening, so the caller should start one.
 func sendToRunning(cmd string) bool {
-	conn, err := net.DialTimeout("unix", socketPath(), time.Second)
+	path := socketPath()
+	if path == "" {
+		return false
+	}
+	conn, err := net.DialTimeout("unix", path, time.Second)
 	if err != nil {
 		return false
 	}
@@ -47,6 +81,10 @@ func sendToRunning(cmd string) bool {
 // nobody answering on it).
 func (u *ui) listen() {
 	path := socketPath()
+	if path == "" {
+		fyne.LogError("listening for --toggle requests", fmt.Errorf("no private directory for the socket"))
+		return
+	}
 	os.Remove(path)
 	ln, err := net.Listen("unix", path)
 	if err != nil {

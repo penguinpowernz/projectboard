@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/penguinpowernz/projectboard/remoteapi"
 )
 
 // Project groups components together and gives them a shared colour.
@@ -686,9 +688,5 @@ func (b *Board) AgentTerminalCmd() string {
 
 // WithExtraContext is prompt followed by the extra context setting, if any.
 func (s Settings) WithExtraContext(prompt string) string {
-	extra := strings.TrimSpace(s.ExtraContext)
-	if extra == "" || strings.TrimSpace(prompt) == "" {
-		return prompt
-	}
-	return strings.TrimRight(prompt, "\n") + "\n\nExtra context:\n" + extra
+	return remoteapi.WithExtraContext(prompt, s.ExtraContext)
 }

@@ -28,3 +28,15 @@ func TestTasksText(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestWithExtraContext(t *testing.T) {
+	if got := WithExtraContext("do it", " "); got != "do it" {
+		t.Errorf("no extra: %q", got)
+	}
+	if got := WithExtraContext(" ", "x"); got != " " {
+		t.Errorf("no prompt: %q", got)
+	}
+	if got, want := WithExtraContext("do it\n", " never npm "), "do it\n\nExtra context:\nnever npm"; got != want {
+		t.Errorf("got %q want %q", got, want)
+	}
+}

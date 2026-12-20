@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -282,5 +283,107 @@ func TestRemoteAnswers429AfterBadTokens(t *testing.T) {
 	}
 	if c := do("10.0.0.2:1000"); c != 401 {
 		t.Fatalf("other IP got %d, want 401", c)
+	}
+}
+
+func freeLoopbackAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return ln.Addr().String()
+}
+
+// The whole stack over the real TLS listener: 401 for a missing, wrong or
+// revoked token, ping open, then 429 once an IP has failed ten times.
+func TestRemoteServerAuthEndToEnd(t *testing.T) {
+	b := &Board{path: filepath.Join(t.TempDir(), "board.json")}
+	b.Settings.RemoteAPI.Devices = []*RemoteDevice{{ID: "d1", TokenHash: remoteTokenHash("secret")}}
+	r := newRemoteServer(&ui{board: b})
+	t.Cleanup(r.stop)
+	r.apply(RemoteAPISettings{Enabled: true, Addr: "127.0.0.1:0"})
+	if err := r.hooks().ListenErr(); err != nil {
+		t.Fatal(err)
+	}
+	base := r.hooks().ListenURL()
+	c := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, DisableKeepAlives: true}}
+	get := func(path, auth string) *http.Response {
+		req, _ := http.NewRequest("GET", base+path, nil)
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+	if got := get("/api/v1/ping", "").StatusCode; got != 200 {
+		t.Fatalf("ping: %d", got)
+	}
+	if got := get("/api/v1/components", "").StatusCode; got != 401 {
+		t.Fatalf("missing token: %d", got)
+	}
+	if got := get("/api/v1/components", "Bearer d1.wrong").StatusCode; got != 401 {
+		t.Fatalf("wrong token: %d", got)
+	}
+	if got := get("/api/v1/components", "Bearer d1.secret").StatusCode; got == 401 || got == 429 {
+		t.Fatalf("valid token refused: %d", got)
+	}
+	b.revokeRemoteDevice("d1")
+	if got := get("/api/v1/components", "Bearer d1.secret").StatusCode; got != 401 {
+		t.Fatalf("revoked token: %d", got)
+	}
+	for i := 0; i < badTokenLimit; i++ { // 3 failures already counted above
+		get("/api/v1/components", "Bearer d1.wrong")
+	}
+	resp := get("/api/v1/components", "Bearer d1.wrong")
+	if resp.StatusCode != 429 || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("got %d, Retry-After %q", resp.StatusCode, resp.Header.Get("Retry-After"))
+	}
+	if got := get("/api/v1/ping", "").StatusCode; got != 200 {
+		t.Fatalf("ping while blocked: %d", got)
+	}
+}
+
+// Enable, change the address, disable and re-enable on loopback ports.
+func TestRemoteLifecycleChangeAddr(t *testing.T) {
+	b := &Board{path: filepath.Join(t.TempDir(), "board.json")}
+	r := newRemoteServer(&ui{board: b})
+	t.Cleanup(r.stop)
+	c := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, DisableKeepAlives: true}}
+	ping := func(url string) bool {
+		resp, err := c.Get(url + "/api/v1/ping")
+		if err != nil {
+			return false
+		}
+		resp.Body.Close()
+		return resp.StatusCode == 200
+	}
+
+	a1, a2 := freeLoopbackAddr(t), freeLoopbackAddr(t)
+	r.apply(RemoteAPISettings{Enabled: true, Addr: a1})
+	if r.hooks().ListenErr() != nil || r.hooks().ListenURL() != "https://"+a1 || !ping("https://"+a1) {
+		t.Fatalf("not serving on %s: %v", a1, r.hooks().ListenErr())
+	}
+	r.apply(RemoteAPISettings{Enabled: true, Addr: a2})
+	if r.hooks().ListenURL() != "https://"+a2 || !ping("https://"+a2) {
+		t.Fatalf("not serving on %s", a2)
+	}
+	if ping("https://" + a1) {
+		t.Fatal("old address still answering")
+	}
+	r.apply(RemoteAPISettings{Enabled: false, Addr: a2})
+	if r.hooks().ListenURL() != "" || ping("https://"+a2) {
+		t.Fatal("still serving after disable")
+	}
+	r.apply(RemoteAPISettings{Enabled: true, Addr: a2}) // the port is free again
+	if r.hooks().ListenErr() != nil || !ping("https://"+a2) {
+		t.Fatalf("re-enable failed: %v", r.hooks().ListenErr())
 	}
 }

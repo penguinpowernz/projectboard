@@ -56,6 +56,32 @@ func TestEnsureRemoteCert(t *testing.T) {
 	}
 }
 
+// A stray half of a pair is replaced by a matching pair, key still 0600,
+// and the key is 0600.
+func TestEnsureRemoteCertRepairsHalfPair(t *testing.T) {
+	b := &Board{path: filepath.Join(t.TempDir(), "board.json")}
+	certPath, keyPath, err := b.ensureRemoteCert()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldKey := mustRead(t, keyPath)
+	if err := os.Remove(certPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := b.ensureRemoteCert(); err != nil {
+		t.Fatal(err)
+	}
+	if string(oldKey) == string(mustRead(t, keyPath)) {
+		t.Error("key kept although the certificate was gone")
+	}
+	if fi, _ := os.Stat(keyPath); fi.Mode().Perm() != 0o600 {
+		t.Errorf("key mode %v", fi.Mode().Perm())
+	}
+	if _, err := tls.LoadX509KeyPair(certPath, keyPath); err != nil {
+		t.Errorf("pair does not match: %v", err)
+	}
+}
+
 func mustRead(t *testing.T, p string) []byte {
 	t.Helper()
 	d, err := os.ReadFile(p)

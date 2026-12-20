@@ -41,6 +41,9 @@ type remoteServer struct {
 	bad  badTokens  // failed-auth counts per remote IP
 	pair pairWindow // open while the Pair a phone dialog is
 
+	rboard remoteBoard       // the board the handlers read; nil means the ui's
+	panes  func() []tmuxPane // tmuxPanes; swapped in tests
+
 	fingerprint string // lowercase hex SHA-256 of the served leaf certificate
 }
 
@@ -158,6 +161,7 @@ func (r *remoteServer) handler() http.Handler {
 // router dependency is needed.
 func (r *remoteServer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/ping", r.handlePing)
+	mux.HandleFunc("GET /api/v1/board", r.handleBoard)
 	mux.HandleFunc("POST /api/v1/pair", r.handlePair)
 	mux.HandleFunc("POST /api/v1/pair/{pair_id}/confirm", r.handlePairConfirm)
 }

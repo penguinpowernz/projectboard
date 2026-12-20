@@ -1,0 +1,97 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+
+	"github.com/penguinpowernz/projectboard/remoteapi"
+)
+
+// remoteStatusRank orders task statuses by how much they need looking at, for
+// a component's Worst: attention first, then active, running, idle, waiting.
+var remoteStatusRank = map[string]int{
+	remoteapi.StatusAttention: 5,
+	remoteapi.StatusActive:    4,
+	remoteapi.StatusRunning:   3,
+	remoteapi.StatusIdle:      2,
+	remoteapi.StatusWaiting:   1,
+}
+
+// remoteTaskStatus is a task's status from whether it is ticked, whether it
+// is in a terminal and that terminal's hook state (a tmuxPane.State).
+func remoteTaskStatus(done, inTerm bool, hook string) string {
+	switch {
+	case !inTerm && done:
+		return remoteapi.StatusDone
+	case !inTerm:
+		return remoteapi.StatusWaiting
+	case hook == "active":
+		return remoteapi.StatusActive
+	case hook == "done":
+		return remoteapi.StatusIdle
+	case hook == "attention":
+		return remoteapi.StatusAttention
+	}
+	return remoteapi.StatusRunning
+}
+
+// remoteBoardFrom builds the GET /api/v1/board answer from a snapshot and the
+// tmux panes. Running counts the open tasks that are in a terminal; Worst is
+// the highest ranked status among them and the component's waiting tasks, ""
+// when it has no open tasks.
+func remoteBoardFrom(s remoteSnapshot, panes []tmuxPane) remoteapi.Board {
+	terms := taskTermsFrom(panes, s.componentsForTerms(), s.termTabs())
+	state := map[string]string{} // session -> hook state
+	for _, p := range panes {
+		state[p.Session] = p.State
+	}
+	b := remoteapi.Board{
+		Projects:   append([]remoteapi.Project{}, s.Projects...),
+		Components: make([]remoteapi.Component, 0, len(s.Components)),
+	}
+	for _, c := range s.Components {
+		c.Running, c.Worst = 0, ""
+		for _, t := range s.Tasks[c.ID] {
+			if t.Done {
+				continue
+			}
+			term, in := terms[t.ID]
+			if in && term.compID != c.ID {
+				in = false
+			}
+			st := remoteTaskStatus(false, in, state[term.session])
+			if in {
+				c.Running++
+			}
+			if remoteStatusRank[st] > remoteStatusRank[c.Worst] {
+				c.Worst = st
+			}
+		}
+		b.Components = append(b.Components, c)
+	}
+	return b
+}
+
+// board is the remoteBoard the handlers read.
+func (r *remoteServer) board() remoteBoard {
+	if r.rboard != nil {
+		return r.rboard
+	}
+	return r.u.remoteBoard()
+}
+
+// tmuxList lists the tmux panes, off the UI thread.
+func (r *remoteServer) tmuxList() []tmuxPane {
+	if r.panes != nil {
+		return r.panes()
+	}
+	return tmuxPanes()
+}
+
+// handleBoard answers GET /api/v1/board: the projects and the components
+// with their open and running task counts and worst state.
+func (r *remoteServer) handleBoard(w http.ResponseWriter, req *http.Request) {
+	snap := r.board().Snapshot()
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(remoteBoardFrom(snap, r.tmuxList()))
+}

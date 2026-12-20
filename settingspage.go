@@ -192,6 +192,7 @@ func (p *settingsPage) load() {
 			u.graph.SetAbsolute(abs)
 		}
 		u.save()
+		u.remote.apply(s.RemoteAPI) // live: no restart needed
 		p.leave()
 		u.refresh()
 	}

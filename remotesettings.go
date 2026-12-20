@@ -20,6 +20,15 @@ type remoteHooks struct {
 	ListenErr func() error
 	// Pair starts pairing a phone.
 	Pair func()
+	// Apply restarts the server to match new settings.
+	Apply func(RemoteAPISettings)
+}
+
+// apply makes the server match s, live: no restart of the board is needed.
+func (h remoteHooks) apply(s RemoteAPISettings) {
+	if h.Apply != nil {
+		h.Apply(s)
+	}
 }
 
 // remoteStatusText is the Remote API status line: what the server is doing

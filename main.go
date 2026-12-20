@@ -47,6 +47,10 @@ func main() {
 	a := app.NewWithID("io.github.penguinpowernz.projectboard")
 	u := newUI(a, board)
 	u.listen()
+	rs := newRemoteServer(u)
+	u.remote = rs.hooks()
+	rs.apply(board.Settings.RemoteAPI)
+	a.Lifecycle().SetOnStopped(rs.stop)
 	u.startReminders()
 	tray := u.setupTray()
 	if !*hidden || !tray {

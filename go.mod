@@ -3,6 +3,7 @@ module github.com/penguinpowernz/projectboard
 go 1.27.4
 
 require (
+	filippo.io/cpace v0.0.0-20210101143347-24d601e2e469
 	fyne.io/fyne/v2 v2.8.4-rc2
 	fyne.io/systray v1.12.3-0.20260810170012-af4e8e793ec4
 	github.com/fyne-io/terminal v0.0.0-20261212211132-0b02288ed32b
@@ -28,6 +29,7 @@ require (
 	github.com/go-gl/glfw/v3.4/glfw v0.1.0-pre.2 // indirect
 	github.com/go-text/render v0.2.1 // indirect
 	github.com/go-text/typesetting v0.3.5 // indirect
+	github.com/gtank/ristretto255 v0.1.2 // indirect
 	github.com/hack-pad/go-indexeddb v0.3.2 // indirect
 	github.com/hack-pad/safejs v0.1.0 // indirect
 	github.com/jeandeaual/go-locale v0.0.0-20250612000132-0ef82f21eade // indirect
@@ -41,6 +43,7 @@ require (
 	github.com/srwiley/rasterx v0.0.0-20220730225603-2ab79fcdd4ef // indirect
 	github.com/stretchr/testify v1.11.1 // indirect
 	github.com/yuin/goldmark v1.8.2 // indirect
+	golang.org/x/crypto v0.33.0 // indirect
 	golang.org/x/image v0.24.0 // indirect
 	golang.org/x/net v0.35.0 // indirect
 	golang.org/x/text v0.22.0 // indirect

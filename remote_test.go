@@ -168,3 +168,57 @@ func TestRemotePing(t *testing.T) {
 		t.Fatalf("POST got %d", rec.Code)
 	}
 }
+
+// Every route but ping and the pairing routes needs a valid device token,
+// checked afresh each request so Revoke bites at once.
+func TestRemoteRequiresDeviceToken(t *testing.T) {
+	b := &Board{path: filepath.Join(t.TempDir(), "board.json")}
+	b.Settings.RemoteAPI.Devices = []*RemoteDevice{{ID: "d1", TokenHash: remoteTokenHash("secret")}}
+	r := newRemoteServer(&ui{board: b})
+	mux := http.NewServeMux()
+	ok := func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "ok") }
+	mux.HandleFunc("GET /api/v1/ping", ok)
+	mux.HandleFunc("POST /api/v1/pair", ok)
+	mux.HandleFunc("POST /api/v1/pair/{pair_id}/confirm", ok)
+	mux.HandleFunc("GET /api/v1/board", ok)
+	h := limitBody(r.requireAuth(mux))
+	do := func(method, path, auth string) int {
+		req := httptest.NewRequest(method, path, nil)
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for _, c := range []struct{ method, path string }{
+		{"GET", "/api/v1/ping"}, {"POST", "/api/v1/pair"}, {"POST", "/api/v1/pair/x/confirm"},
+	} {
+		if got := do(c.method, c.path, ""); got != 200 {
+			t.Errorf("%s %s without auth: %d", c.method, c.path, got)
+		}
+	}
+	for name, auth := range map[string]string{
+		"none": "", "wrong token": "Bearer d1.nope", "unknown device": "Bearer d2.secret",
+		"no dot": "Bearer d1secret", "empty token": "Bearer d1.", "basic": "Basic d1.secret",
+	} {
+		if got := do("GET", "/api/v1/board", auth); got != 401 {
+			t.Errorf("%s: got %d, want 401", name, got)
+		}
+	}
+	if got := do("GET", "/api/v1/unknown", ""); got != 401 {
+		t.Errorf("unknown path without auth: %d", got)
+	}
+	if got := do("GET", "/api/v1/board", "Bearer d1.secret"); got != 200 {
+		t.Fatalf("valid token: %d", got)
+	}
+	if b.Settings.RemoteAPI.Devices[0].LastSeen.IsZero() {
+		t.Error("device not marked seen")
+	}
+	if !b.revokeRemoteDevice("d1") {
+		t.Fatal("revoke failed")
+	}
+	if got := do("GET", "/api/v1/board", "Bearer d1.secret"); got != 401 {
+		t.Fatalf("revoked token: %d", got)
+	}
+}

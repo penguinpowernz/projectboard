@@ -2,12 +2,16 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -132,7 +136,7 @@ func (r *remoteServer) startLocked(addr string) error {
 func (r *remoteServer) handler() http.Handler {
 	mux := http.NewServeMux()
 	r.routes(mux)
-	return limitBody(mux)
+	return limitBody(r.requireAuth(mux))
 }
 
 // routes registers every endpoint on mux using Go 1.22 method+path patterns,
@@ -156,6 +160,84 @@ func (r *remoteServer) handlePing(w http.ResponseWriter, req *http.Request) {
 func limitBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		req.Body = http.MaxBytesReader(w, req.Body, remoteMaxBody)
+		next.ServeHTTP(w, req)
+	})
+}
+
+// remoteOpen reports whether path is reachable without a device token: ping
+// and the two pairing routes. It looks at the path only, so a wrong method
+// still gets the mux's 405 rather than a 401.
+func remoteOpen(path string) bool {
+	switch path {
+	case "/api/v1/ping", "/api/v1/pair":
+		return true
+	}
+	if id, ok := strings.CutPrefix(path, "/api/v1/pair/"); ok {
+		id, ok = strings.CutSuffix(id, "/confirm")
+		return ok && id != "" && !strings.Contains(id, "/")
+	}
+	return false
+}
+
+// remoteTokenHash is the hex SHA-256 of a device token, as stored in
+// RemoteDevice.TokenHash.
+func remoteTokenHash(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// remoteDeviceHash is the stored token hash of the paired device id.
+func (b *Board) remoteDeviceHash(id string) (hash string, ok bool) {
+	b.seenMu.Lock()
+	defer b.seenMu.Unlock()
+	for _, d := range b.Settings.RemoteAPI.Devices {
+		if d.ID == id {
+			return d.TokenHash, true
+		}
+	}
+	return "", false
+}
+
+// authDevice checks an "Authorization: Bearer <device id>.<token>" header
+// against the paired devices, returning the device id when it is valid. The
+// device is looked up afresh on every request, so revoking it takes effect
+// at once. The hashes are compared in constant time, and an unknown device
+// is compared against a dummy hash so it costs the same as a wrong token.
+func (b *Board) authDevice(header string) (string, bool) {
+	cred, ok := strings.CutPrefix(header, "Bearer ")
+	if !ok {
+		return "", false
+	}
+	id, token, ok := strings.Cut(cred, ".")
+	if !ok || id == "" || token == "" {
+		return "", false
+	}
+	stored, found := b.remoteDeviceHash(id)
+	if !found {
+		stored = strings.Repeat("0", sha256.Size*2)
+	}
+	match := subtle.ConstantTimeCompare([]byte(remoteTokenHash(token)), []byte(stored)) == 1
+	return id, found && match
+}
+
+// requireAuth answers 401 to every request that doesn't carry a valid device
+// token, except the routes remoteOpen allows. A good request has its device
+// recorded as just seen.
+func (r *remoteServer) requireAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if remoteOpen(req.URL.Path) {
+			next.ServeHTTP(w, req)
+			return
+		}
+		id, ok := r.u.board.authDevice(req.Header.Get("Authorization"))
+		if !ok {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			json.NewEncoder(w).Encode(remoteapi.Error{Error: "unauthorized"})
+			return
+		}
+		r.u.board.TouchRemoteDevice(id, req.RemoteAddr, time.Now())
 		next.ServeHTTP(w, req)
 	})
 }

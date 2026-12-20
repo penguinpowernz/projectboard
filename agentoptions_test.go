@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/penguinpowernz/projectboard/remoteapi"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,35 +12,35 @@ import (
 )
 
 func TestAgentPrompt(t *testing.T) {
-	if got := agentPrompt("  fix it ", agentExtras{}); got != "fix it" {
+	if got := agentPrompt("  fix it ", remoteapi.Extras{}); got != "fix it" {
 		t.Errorf("no options: got %q", got)
 	}
-	if got := agentPrompt("fix it", agentExtras{review: true}); got != "fix it\n\n"+agentReviewText {
+	if got := agentPrompt("fix it", remoteapi.Extras{Review: true}); got != "fix it\n\n"+agentReviewText {
 		t.Errorf("review: got %q", got)
 	}
-	if got := agentPrompt("fix it", agentExtras{commit: true}); got != "fix it\n\n"+agentCommitText {
+	if got := agentPrompt("fix it", remoteapi.Extras{Commit: true}); got != "fix it\n\n"+agentCommitText {
 		t.Errorf("commit: got %q", got)
 	}
-	got := agentPrompt("fix it", agentExtras{review: true, commit: true})
+	got := agentPrompt("fix it", remoteapi.Extras{Review: true, Commit: true})
 	r, c := strings.Index(got, "static analysis"), strings.Index(got, "commit all the changes")
 	if !strings.HasPrefix(got, "fix it\n\n") || r < 0 || c < r {
 		t.Errorf("both: want review then commit, got %q", got)
 	}
-	if got := agentPrompt("   ", agentExtras{review: true, commit: true}); got != "" {
+	if got := agentPrompt("   ", remoteapi.Extras{Review: true, Commit: true}); got != "" {
 		t.Errorf("blank task: got %q", got)
 	}
-	got = agentPrompt("fix it", agentExtras{subagents: true, commit: true})
+	got = agentPrompt("fix it", remoteapi.Extras{Subagents: true, Commit: true})
 	if want := "fix it\n\n" + agentSubagentsText + "\n" + agentCommitText; got != want {
 		t.Errorf("subagents: got %q, want %q", got, want)
 	}
 }
 
 func TestAgentPromptContext(t *testing.T) {
-	got := agentPrompt("fix it", agentExtras{context: "  use the v2 API \n", commit: true})
+	got := agentPrompt("fix it", remoteapi.Extras{Context: "  use the v2 API \n", Commit: true})
 	if want := "fix it\n\nAdditional context:\nuse the v2 API\n\n" + agentCommitText; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
-	if got := agentPrompt("fix it", agentExtras{context: "  "}); got != "fix it" {
+	if got := agentPrompt("fix it", remoteapi.Extras{Context: "  "}); got != "fix it" {
 		t.Errorf("blank context: got %q", got)
 	}
 }
@@ -77,7 +78,7 @@ func TestAgentOptionsDialog(t *testing.T) {
 	}
 	top.onKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
 	top.onKey(&fyne.KeyEvent{Name: fyne.KeyReturn}) // a second Enter starts nothing more
-	if want := agentPrompt("do it", agentExtras{subagents: true, review: true, commit: true}); len(got) != 1 || got[0] != want {
+	if want := agentPrompt("do it", remoteapi.Extras{Subagents: true, Review: true, Commit: true}); len(got) != 1 || got[0] != want {
 		t.Fatalf("started %q, want [%q]", got, want)
 	}
 	if modals.top() != nil {

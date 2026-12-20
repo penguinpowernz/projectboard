@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/penguinpowernz/projectboard/remoteapi"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -414,7 +415,7 @@ func TestAgentPickerMarkedTasks(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	want := agentPrompt(agentTasksText([]string{"first", "third"}), agentExtras{subagents: true})
+	want := agentPrompt(agentTasksText([]string{"first", "third"}), remoteapi.Extras{Subagents: true})
 	if string(got) != want {
 		t.Fatalf("agent got %q, want %q", got, want)
 	}
@@ -699,7 +700,7 @@ func TestAgentPickerButtons(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if want := agentPrompt("second", agentExtras{}); string(got) != want {
+	if want := agentPrompt("second", remoteapi.Extras{}); string(got) != want {
 		t.Fatalf("agent got %q, want %q", got, want)
 	}
 }

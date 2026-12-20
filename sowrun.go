@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/penguinpowernz/projectboard/remoteapi"
 	"strings"
 
 	"fyne.io/fyne/v2/theme"
@@ -150,7 +151,7 @@ func (u *ui) sowSendNext(r *sowRun) {
 		return
 	}
 	set := &u.board.Settings
-	prompt := agentPrompt(sowTaskPrompt(s, p, t), agentExtras{subagents: set.AgentSubagents, review: set.AgentReview, commit: set.AgentCommit})
+	prompt := agentPrompt(sowTaskPrompt(s, p, t), remoteapi.Extras{Subagents: set.AgentSubagents, Review: set.AgentReview, Commit: set.AgentCommit})
 	prompt = set.WithExtraContext(prompt)
 	argv := u.board.AgentArgvWith(prompt, u.board.lastAgentChoice())
 	if argv == nil {

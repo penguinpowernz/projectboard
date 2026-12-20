@@ -19,29 +19,23 @@ const (
 	agentSubagentsText = remoteapi.SubagentsText
 )
 
-// agentExtras are the extra instructions chosen in the agent start dialog.
-type agentExtras struct {
-	subagents, review, commit bool
-	context                   string // additional context typed in the dialog
-}
-
 // agentPrompt is task with the chosen extra instructions after it: the
 // subagents first, then the review before the commit so that its fixes
 // are committed too.
-func agentPrompt(task string, o agentExtras) string {
+func agentPrompt(task string, o remoteapi.Extras) string {
 	task = strings.TrimSpace(task)
-	if c := strings.TrimSpace(o.context); c != "" && task != "" {
+	if c := strings.TrimSpace(o.Context); c != "" && task != "" {
 		task += "\n\nAdditional context:\n" + c
 	}
 	var extra []string
-	if o.subagents {
+	if o.Subagents {
 		extra = append(extra, agentSubagentsText)
 	}
-	if o.review {
+	if o.Review {
 		extra = append(extra, agentReviewText)
 	}
-	if o.commit {
-		if o.review {
+	if o.Commit {
+		if o.Review {
 			extra = append(extra, "After that, commit all the changes, fixes included, to the repository with a relevant commit message.")
 		} else {
 			extra = append(extra, agentCommitText)
@@ -84,8 +78,8 @@ func (u *ui) agentOptions(c *Component, task string, preset *AgentChoice, start 
 	ctxEntry.Wrapping = fyne.TextWrapWord
 	ctxEntry.SetPlaceHolder("Anything else the agent should know (optional)")
 	ctxEntry.SetMinRowsVisible(4)
-	extras := func() agentExtras {
-		return agentExtras{subagents: subagents.Checked, review: review.Checked, commit: commit.Checked, context: ctxEntry.Text}
+	extras := func() remoteapi.Extras {
+		return remoteapi.Extras{Subagents: subagents.Checked, Review: review.Checked, Commit: commit.Checked, Context: ctxEntry.Text}
 	}
 
 	preview := widget.NewLabel(oneLine(task))
@@ -136,8 +130,8 @@ func (u *ui) agentOptions(c *Component, task string, preset *AgentChoice, start 
 		o := extras()
 		ch := ms.choice()
 		changed := false
-		if s.AgentSubagents != o.subagents || s.AgentReview != o.review || s.AgentCommit != o.commit {
-			s.AgentSubagents, s.AgentReview, s.AgentCommit = o.subagents, o.review, o.commit
+		if s.AgentSubagents != o.Subagents || s.AgentReview != o.Review || s.AgentCommit != o.Commit {
+			s.AgentSubagents, s.AgentReview, s.AgentCommit = o.Subagents, o.Review, o.Commit
 			changed = true
 		}
 		if ms.offered() && s.AgentLast[provider] != ch {

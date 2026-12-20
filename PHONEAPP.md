@@ -78,9 +78,20 @@ Add to `Settings` (model.go):
 RemoteAPI RemoteAPISettings `json:"remote_api,omitempty"`
 
 type RemoteAPISettings struct {
-    Enabled bool   `json:"enabled,omitempty"`
-    Addr    string `json:"addr,omitempty"`       // host:port; empty means defaultRemoteAddr
-    Token   string `json:"token,omitempty"`      // bearer token, generated on first enable
+    Enabled bool            `json:"enabled,omitempty"`
+    Addr    string          `json:"addr,omitempty"`    // host:port; empty means defaultRemoteAddr
+    Devices []*RemoteDevice `json:"devices,omitempty"` // paired phones (2.3)
+}
+
+// RemoteDevice is a phone paired with the board. Each has its own token,
+// so one can be revoked without touching the others.
+type RemoteDevice struct {
+    ID        string `json:"id"`         // newID()
+    Name      string `json:"name"`       // what the phone called itself, e.g. "Pixel 8"
+    TokenHash string `json:"token_hash"` // hex SHA-256 of the token; the token itself is never stored
+    PairedAt  int64  `json:"paired_at"`  // Unix seconds
+    LastSeen  int64  `json:"last_seen,omitempty"`
+    LastAddr  string `json:"last_addr,omitempty"`
 }
 ```
 
@@ -88,10 +99,11 @@ type RemoteAPISettings struct {
   phone, so the settings say to put a LAN or Tailscale address here, e.g.
   `100.x.y.z:8765` or `0.0.0.0:8765`. The default stays loopback, so turning
   the API on never exposes it by surprise.
-- The token is 32 random bytes, hex-encoded (`crypto/rand`), and is created
-  when the API is first enabled. `board.json` is already saved 0600 (BW-4), so
-  the token can be stored in plain text there. It has to be: the desktop has
-  to show it so it can be entered on the phone.
+- There are no tokens to copy by hand. A phone gets its token by pairing
+  (2.3), and only the token's hash is kept, so reading board.json doesn't
+  give anyone access. `LastSeen` and `LastAddr` are updated in memory on each
+  request and saved only when the board is next saved for another reason, so
+  polling doesn't rewrite board.json every 3 s.
 - The TLS key and certificate do **not** go in board.json. They live next to
   it as `remote-key.pem` (0600) and `remote-cert.pem`, generated once
   (self-signed ECDSA P-256, valid for 10 years, CN `projectboard`).
@@ -103,8 +115,8 @@ agent fields:
 |-------|--------|
 | Remote API | Check "Serve the phone app API" |
 | Listen address | `escEntry`, placeholder `127.0.0.1:8765` |
-| Token | read-only label (masked, with a Show toggle), **Copy** button, **Regenerate…** button (confirms first, since it disconnects paired phones) |
-| Certificate | the SHA-256 fingerprint of the cert, in groups of four hex digits, with **Copy** |
+| Pairing | **Pair a phone…** button, which opens the pairing dialog (2.3). Disabled while the API is off |
+| Paired phones | one row per `RemoteDevice`: name, "paired 3 Dec", "last seen 2 min ago from 100.64.1.7", and a **Revoke** button that asks "Really?" first |
 | Status | "Listening on https://…" / "Off" / the listen error, in red |
 
 Save applies the change live: `u.remote.apply(settings)` stops the old
@@ -134,21 +146,24 @@ func (r *remoteServer) stop()                 // a.Lifecycle().SetOnStopped
 - Routes use the Go 1.22+ `http.ServeMux` patterns (`GET /api/v1/...`,
   `{id}` path values). No router dependency.
 
-### 2.3 Security
+### 2.3 Security and pairing
 
 The API can start the agent with any prompt in any component's folder,
 which amounts to running code on the desktop. So:
 
 1. **Off by default.** It binds only to the configured address, and defaults
    to loopback.
-2. **TLS always**, with the self-signed cert above. The phone pins the
-   certificate's SHA-256 fingerprint (`tls.Config.InsecureSkipVerify` plus
-   `VerifyPeerCertificate` comparing the leaf's hash). It is trust on first
-   use: on first connect the phone shows the fingerprint and asks the user to
-   check it against the settings page. Go handles the TLS itself, so
-   Android's cleartext/network-security rules don't come into it.
-3. **Bearer token** on every route except `GET /api/v1/ping`. Compare it with
-   `subtle.ConstantTimeCompare`.
+2. **TLS always**, with the self-signed cert above. Go handles the TLS
+   itself, so Android's cleartext/network-security rules don't come into it.
+   The phone learns which certificate to trust by pairing (below), and pins
+   its SHA-256 fingerprint from then on (`tls.Config.InsecureSkipVerify` plus
+   `VerifyPeerCertificate` comparing the leaf's hash).
+3. **A token per phone**, given out only by pairing. Every route except
+   `GET /api/v1/ping` and the two pairing routes needs
+   `Authorization: Bearer <device id>.<token>`. The server looks up the
+   device, hashes the token and compares it with `subtle.ConstantTimeCompare`.
+   The lookup happens on every request, so **Revoke** works at once: the
+   phone's next request gets `401`.
 4. **Back-off on bad tokens.** After 10 failures from one remote IP within a
    minute, answer `429` to that IP for 5 minutes. Keep this in a small
    in-memory map, trimmed as it goes.
@@ -160,6 +175,75 @@ which amounts to running code on the desktop. So:
    silently.
 7. Recommend Tailscale/WireGuard in the README rather than port-forwarding.
    The plan doesn't depend on it.
+
+#### Pairing with a 6-digit code
+
+The desktop shows a 6-digit code and you type it on the phone. The code
+never goes over the network. It is the password for a **PAKE**, a
+password-authenticated key exchange, run inside the TLS connection.
+
+**Why not just send the code?** On first connect the phone doesn't yet know
+it is talking to the real desktop. If it sent the code, or any hash or MAC
+of it, someone in the middle could pass the code on, or try all million
+codes offline against what the phone sent and pass on the right answer.
+With a PAKE, each try at the code needs a live exchange with the real
+desktop or phone, so an attacker gets one guess per attempt and nothing to
+work on offline. Both sides also mix the certificate fingerprint they see
+into the exchange. If someone is in the middle, the fingerprints differ and
+the exchange fails, so you never have to compare fingerprints by eye.
+
+Use a small, reviewed PAKE library rather than writing one.
+`filippo.io/cpace` (CPace over ristretto255) is the first candidate, with
+`github.com/schollz/pake/v3` (SPAKE2-style, used by croc) as the fallback.
+Check the API, licence and maintenance when building.
+
+The flow:
+
+1. **Desktop.** Settings › **Pair a phone…** opens a dialog: "Enter this
+   code on the phone: **482 913**", a 2-minute countdown and **Cancel**. The
+   code is 6 uniform random digits from `crypto/rand`. Pairing requests are
+   accepted only while this dialog is open. At any other time `/pair` answers
+   `403` without showing anything, so nobody on the network can make dialogs
+   pop up on your desktop.
+2. **Phone.** On the Connect screen, enter the address, a name for the phone
+   ("Pixel 8"; Fyne can't read the model, so the user types it) and the
+   code, then tap **Pair**.
+3. **`POST /api/v1/pair`** `{"name", "msg"}`. The phone records the
+   fingerprint of the certificate it was shown and sends the first PAKE
+   message, built with the code and the associated data
+   `"projectboard-pair-v1" || fingerprint`. The desktop answers it using its
+   own fingerprint, keeps the attempt (id, name, address, session key,
+   expiring in 30 s) and returns `{"pair_id", "msg"}`. Only one attempt runs
+   at a time; a second request gets `409`. The dialog changes to "Pixel 8
+   (192.168.1.23) is pairing…".
+4. **`POST /api/v1/pair/{pair_id}/confirm`** `{"mac"}`. The phone finishes
+   the PAKE and sends `HMAC(key, "phone")`. The desktop checks it:
+   - **It doesn't match** (a wrong code or someone in the middle): the
+     attempt fails and the failure count goes up. After 3 failures the
+     window closes and the dialog says "Too many wrong codes. Pairing
+     stopped." The phone says "Wrong code, or something is intercepting the
+     connection." It can't tell which.
+   - **It matches**: the desktop creates the `RemoteDevice` with a fresh
+     32-byte token (keeping only its hash), saves the board, and returns
+     `{"device_id", "token", "mac": HMAC(key, "desktop")}`, with the token
+     also sealed with AES-GCM under a key derived from the session key. The
+     dialog shows "Paired Pixel 8" and closes, a toast says the same, and the
+     phone appears in Settings › Paired phones.
+5. **Phone.** It checks the desktop's MAC, opens the token, and stores the
+   device id, token, pinned fingerprint and address in its preferences.
+
+A guesser gets 3 tries at a one-in-a-million code, and only while you have
+the dialog open. The code is used once: closing the dialog, a successful
+pairing, or the countdown running out all discard it.
+
+**After pairing:**
+- If the desktop's certificate changes (the key files were deleted, or it's
+  a different machine at the same address), the phone refuses to connect,
+  shows a warning, and offers **Pair again**. It never trusts a new
+  certificate silently.
+- A revoked phone gets `401` on its next request and goes back to the
+  Connect screen: "This phone was removed from the board. Pair it again to
+  reconnect."
 
 ### 2.4 Threading
 
@@ -187,7 +271,9 @@ existing hex IDs. Agent tasks are `Context("c:<id>").AgentTasks`.
 
 | Method & path | Does |
 |---|---|
-| `GET /api/v1/ping` | `{"app":"projectboard","api":1}`, with no auth, so the phone can check the address and certificate before asking for the token |
+| `GET /api/v1/ping` | `{"app":"projectboard","api":1}`, with no auth, so the phone can check that the address answers before pairing |
+| `POST /api/v1/pair` | no auth, and only while the pairing dialog is open (otherwise `403`): the first PAKE step (2.3) |
+| `POST /api/v1/pair/{pair_id}/confirm` | no auth: checks the phone's MAC and returns the device id and token (2.3) |
 | `GET /api/v1/board` | projects (id, name, colour, parent) and components (id, name, path shown with `~`, project id, open task count, running count, worst state) |
 | `GET /api/v1/components/{id}/tasks` | the agent tasks in `openFirst` order (open in drawer order, then done ones, most recently closed first), each with status (2.6) |
 | `POST /api/v1/components/{id}/tasks` | `{"text"}` adds a task at the end, like `contextDrawer.addItem`. Blank text gives `400`; text a task already has gives `409` |
@@ -288,22 +374,30 @@ polls, which is simpler and enough.
 - `fyne.io/fyne/v2` mobile driver, the same version as the desktop.
 - `container.Navigation` (in the vendored Fyne 2.8) for the page stack and
   back button.
-- Server URL, token and pinned fingerprint are kept in `app.Preferences()`.
-  This is the app's private storage. A keystore would be better but Fyne has
-  no API for it, so note that as a known limit.
-- No third-party dependencies.
+- Server address, device id, token and pinned fingerprint are kept in
+  `app.Preferences()`. This is the app's private storage. A keystore would
+  be better but Fyne has no API for it, so note that as a known limit. A
+  revoke on the desktop is the fix for a lost phone.
+- The only third-party dependency is the PAKE library, which the desktop
+  uses too (2.3).
 
 ### 3.2 Client (`client.go`)
 
 ```go
 type client struct {
     base        string        // https://host:port
-    token       string
-    fingerprint [32]byte      // pinned; zero until the user accepts one
+    deviceID    string
+    token       string        // sent as "Bearer <deviceID>.<token>"
+    fingerprint [32]byte      // pinned at pairing
     http        *http.Client  // Timeout 10s, pinned TLS transport
 }
 
-func (c *client) Ping(ctx) (fingerprint [32]byte, err error)
+func (c *client) Ping(ctx) error
+// Pair runs the whole pairing exchange (2.3) against addr: it records the
+// certificate it was shown, runs the PAKE with code, checks the desktop's
+// MAC and returns a client with the device id, token and pinned
+// fingerprint, ready to be saved.
+func Pair(ctx, addr, name, code string) (*client, error)
 func (c *client) Board(ctx) (*remoteapi.Board, error)
 func (c *client) Tasks(ctx, compID) ([]remoteapi.Task, error)
 func (c *client) AddTask / EditTask / SetDone / DeleteTask
@@ -320,13 +414,19 @@ dialogs.
 ### 3.3 Screens
 
 **Connect** (first run, and from a gear icon later):
-- Address entry (`host:port`) and token entry (password field, with paste).
-- **Connect** pings the address and shows the certificate fingerprint ("Check
-  this matches Settings › Remote API on the desktop"). **Trust** pins it.
-  Then it loads the board with the token: `401` gives "Wrong token", and the
-  app goes on to Components.
-- If a pinned certificate later changes, connecting stops with a clear
-  warning and a **Re-pair** button. It never re-trusts silently.
+- Entries for the address (`host:port`), the phone's name (remembered) and
+  the 6-digit code (numeric keyboard, `widget.Entry` with a validator).
+  Hint: "On the desktop, open Settings › Remote API › Pair a phone…".
+- **Pair** pings the address first, so a bad address gets its own message
+  ("Nothing answered at 100.64.1.7:8765"). It then runs `Pair` and maps the
+  failures to plain messages: `403` "Pairing isn't open on the desktop", `409`
+  "Another phone is pairing right now", a bad MAC "Wrong code, or something
+  is intercepting the connection", and too many tries "Pairing was stopped
+  on the desktop; start again there". On success it saves the client and goes
+  on to Components.
+- Later launches skip this screen and go straight to Components. A changed
+  certificate or a `401` (revoked) brings it back with an explanation (2.3),
+  and its **Pair again** keeps the address and name filled in.
 
 **Components:**
 - A search entry on top filters by name, path and project (a plain substring
@@ -413,7 +513,14 @@ without a device.
   (moved from the root tests), and JSON round trips of the wire types.
 - Desktop handlers (`remote_test.go`), using `httptest` and the fake
   `remoteBoard`:
-  - auth: a missing or wrong token gives 401, and the back-off gives 429
+  - auth: a missing, wrong or revoked device token gives 401, and the
+    back-off gives 429
+  - pairing: `403` with the window shut; `409` for a second attempt while one
+    runs; the right code pairs and stores only the token's hash; a wrong code
+    fails, and the third failure closes the window; a different fingerprint
+    on the phone's side fails as a wrong code would (simulates someone in the
+    middle); an attempt left unconfirmed for 30 s expires; the code is unusable
+    after success, cancel or timeout
   - each CRUD route: success, unknown component or task gives 404, blank text
     gives 400, an oversized body gives 413
   - `done` sets and clears `ClosedAt`
@@ -427,7 +534,9 @@ without a device.
   with 0600.
 - Phone (`phoneapp/*_test.go`) with `fyne/test` and a fake client: the
   preflight payload updates as boxes are ticked; Start is disabled while the
-  request runs; a changed fingerprint blocks the connection.
+  request runs; a changed fingerprint or a `401` goes back to Connect with
+  the right message. A test also runs the phone's `Pair` against the real
+  desktop handlers through `httptest.NewTLSServer`, end to end.
 - By hand: Android emulator or device on the LAN or Tailscale against a
   running board, with Claude Code hooks set up, checking that states move
   waiting → active → idle/attention and that the desktop shows the new tab
@@ -442,18 +551,23 @@ Each is one commit that builds and passes tests.
 1. **`remoteapi` package**: wire types, plus `Prompt` / `TasksText` /
    `WithExtraContext` moved out of the root package with wrappers left behind.
 2. **Settings + server shell**: `RemoteAPISettings`, the settings page group,
-   cert/key generation, start/stop on save, `ping`, auth, back-off.
-3. **Read endpoints**: `board`, `tasks`, `status`, with the status mapping and
+   cert/key generation, start/stop on save, `ping`, device-token auth,
+   back-off.
+3. **Pairing**: the PAKE library, the pairing dialog, the `pair` routes, the
+   paired phones list with Revoke, and a Go-only `Pair` client function
+   tested end to end against the handlers.
+4. **Read endpoints**: `board`, `tasks`, `status`, with the status mapping and
    ETags.
-4. **Write endpoints**: add, edit, done, delete through `DoAndWait` +
+5. **Write endpoints**: add, edit, done, delete through `DoAndWait` +
    `itemsChanged`, plus toasts.
-5. **Remote start**: `options`, `startAgentDetached`, `start`, and the
+6. **Remote start**: `options`, `startAgentDetached`, `start`, and the
    terminal page picking up the detached session.
-6. **Phone: client + connect screen**, with pinning and stored preferences.
-7. **Phone: components and tasks** (CRUD, multi-select).
-8. **Phone: preflight + start.**
-9. **Phone: status screen, polling, in-app notifications.**
-10. **Packaging + docs**: Makefile targets, `FyneApp.toml`, icon, and a README
+7. **Phone: client + connect screen**, with pairing, pinning and stored
+   preferences.
+8. **Phone: components and tasks** (CRUD, multi-select).
+9. **Phone: preflight + start.**
+10. **Phone: status screen, polling, in-app notifications.**
+11. **Packaging + docs**: Makefile targets, `FyneApp.toml`, icon, and a README
     section on turning on the API, pairing, the security notes and
     Tailscale.
 
@@ -470,8 +584,15 @@ from the phone.
   later with a `section` path segment.
 - **One module, shared `remoteapi` package**, rather than a separate
   `go.mod` for the phone. This keeps the prompt builder in one place.
-- **TLS with a pinned self-signed certificate plus a bearer token**, rather
-  than plain HTTP. It costs little and keeps the token off the wire.
+- **TLS with a pinned self-signed certificate**, rather than plain HTTP. It
+  costs little and keeps tokens off the wire.
+- **Pairing with a 6-digit code shown on the desktop and typed on the
+  phone**, run as a PAKE bound to the certificate fingerprint. This means
+  there's no token to copy, no fingerprint to compare by eye, and no Allow
+  click. It needs one dependency; sending the code itself would not be
+  safe (2.3).
+- **A token per phone, stored hashed**, with Revoke in the settings, rather
+  than one shared token.
 - **Remote starts always use a detached tmux session** and never move the
   desktop window to the terminal page.
 - **Polling (3 s, ETags) in v1**; SSE later.

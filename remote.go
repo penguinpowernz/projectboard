@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/penguinpowernz/projectboard/remoteapi"
 )
 
 // remoteShutdownTimeout is how long a stopping server waits for requests in
@@ -138,6 +141,14 @@ func (r *remoteServer) handler() http.Handler {
 // an Allow header) for a known path used with the wrong method, so no
 // router dependency is needed.
 func (r *remoteServer) routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/ping", r.handlePing)
+}
+
+// handlePing answers GET /api/v1/ping with no authentication, so the phone
+// can check it has reached a projectboard and which API version it speaks.
+func (r *remoteServer) handlePing(w http.ResponseWriter, req *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(remoteapi.Ping{App: remoteapi.AppName, API: remoteapi.APIVersion})
 }
 
 // limitBody wraps each request body in http.MaxBytesReader so a handler

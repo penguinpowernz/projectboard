@@ -147,3 +147,24 @@ func TestRemoteServesTLSWithSelfSignedCert(t *testing.T) {
 		}
 	}
 }
+
+// GET /api/v1/ping needs no auth and names the app and API version.
+func TestRemotePing(t *testing.T) {
+	r := newRemoteServer(&ui{board: &Board{}})
+	rec := httptest.NewRecorder()
+	r.handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/ping", nil))
+	if rec.Code != 200 {
+		t.Fatalf("got %d", rec.Code)
+	}
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"app":"projectboard","api":1}` {
+		t.Fatalf("body %q", got)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+		t.Fatalf("content type %q", ct)
+	}
+	rec = httptest.NewRecorder()
+	r.handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/ping", nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST got %d", rec.Code)
+	}
+}

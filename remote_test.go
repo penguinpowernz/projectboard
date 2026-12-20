@@ -2,8 +2,11 @@ package main
 
 import (
 	"crypto/tls"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -61,5 +64,21 @@ func TestRemoteApplyListenError(t *testing.T) {
 	r.apply(RemoteAPISettings{})
 	if r.hooks().ListenErr() != nil {
 		t.Fatal("error not cleared by disabling")
+	}
+}
+
+func TestLimitBodyCapsRequestBody(t *testing.T) {
+	var got error
+	h := limitBody(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, got = io.ReadAll(r.Body)
+	}))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/", strings.NewReader(strings.Repeat("x", remoteMaxBody+1))))
+	if got == nil {
+		t.Fatal("expected error reading body over the limit")
+	}
+	got = nil
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/", strings.NewReader(strings.Repeat("x", remoteMaxBody))))
+	if got != nil {
+		t.Fatalf("body at the limit should read fine: %v", got)
 	}
 }

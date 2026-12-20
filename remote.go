@@ -15,6 +15,9 @@ import (
 // flight before it is cut off.
 const remoteShutdownTimeout = 2 * time.Second
 
+// remoteMaxBody caps every request body the API will read.
+const remoteMaxBody = 64 << 10
+
 // remoteServer runs the phone app's HTTPS API. It is restarted by apply
 // whenever the settings change, so nothing needs a restart of the board.
 type remoteServer struct {
@@ -121,7 +124,17 @@ func (r *remoteServer) startLocked(addr string) error {
 	return nil
 }
 
-// handler is the API's routes.
+// handler is the API's routes, with every request body capped at
+// remoteMaxBody.
 func (r *remoteServer) handler() http.Handler {
-	return http.NewServeMux()
+	return limitBody(http.NewServeMux())
+}
+
+// limitBody wraps each request body in http.MaxBytesReader so a handler
+// reading past remoteMaxBody gets an error instead of unbounded data.
+func limitBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		req.Body = http.MaxBytesReader(w, req.Body, remoteMaxBody)
+		next.ServeHTTP(w, req)
+	})
 }

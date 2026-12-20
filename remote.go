@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +37,8 @@ type remoteServer struct {
 	err    error  // why the last start failed
 	cfg    RemoteAPISettings
 	listen func(addr string) (net.Listener, error) // net.Listen; swapped in tests
+
+	bad badTokens // failed-auth counts per remote IP
 }
 
 func newRemoteServer(u *ui) *remoteServer {
@@ -229,8 +232,18 @@ func (r *remoteServer) requireAuth(next http.Handler) http.Handler {
 			next.ServeHTTP(w, req)
 			return
 		}
+		ip := remoteIP(req.RemoteAddr)
+		now := time.Now()
+		if wait := r.bad.blocked(ip, now); wait > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			json.NewEncoder(w).Encode(remoteapi.Error{Error: "too many failed attempts"})
+			return
+		}
 		id, ok := r.u.board.authDevice(req.Header.Get("Authorization"))
 		if !ok {
+			r.bad.fail(ip, now)
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)
@@ -240,4 +253,82 @@ func (r *remoteServer) requireAuth(next http.Handler) http.Handler {
 		r.u.board.TouchRemoteDevice(id, req.RemoteAddr, time.Now())
 		next.ServeHTTP(w, req)
 	})
+}
+
+const (
+	badTokenLimit  = 10              // failures allowed per window
+	badTokenWindow = time.Minute     // the window failures are counted in
+	badTokenBlock  = 5 * time.Minute // how long an IP is answered 429 once over the limit
+)
+
+// badTokens counts failed authentications per remote IP. An IP with
+// badTokenLimit failures inside badTokenWindow is blocked for badTokenBlock.
+// The zero value is ready to use; entries are dropped once their window or
+// block has passed, so the map stays small.
+type badTokens struct {
+	mu        sync.Mutex
+	ips       map[string]*badToken
+	nextSweep time.Time
+}
+
+type badToken struct {
+	start   time.Time // when the current window began
+	count   int       // failures in it
+	blocked time.Time // answer 429 until this time
+}
+
+// remoteIP is the host part of a request's RemoteAddr.
+func remoteIP(addr string) string {
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		return host
+	}
+	return addr
+}
+
+// blocked returns how long ip must still wait, or 0 if it may proceed.
+func (b *badTokens) blocked(ip string, now time.Time) time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sweepLocked(now)
+	if e := b.ips[ip]; e != nil && now.Before(e.blocked) {
+		return e.blocked.Sub(now)
+	}
+	return 0
+}
+
+// fail records a failed authentication from ip, blocking it on the limit.
+func (b *badTokens) fail(ip string, now time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sweepLocked(now)
+	if b.ips == nil {
+		b.ips = map[string]*badToken{}
+	}
+	e := b.ips[ip]
+	if e == nil {
+		e = &badToken{}
+		b.ips[ip] = e
+	}
+	if now.Sub(e.start) >= badTokenWindow {
+		e.start, e.count = now, 0
+	}
+	e.count++
+	if e.count >= badTokenLimit {
+		e.blocked = now.Add(badTokenBlock)
+		e.count = 0
+	}
+}
+
+// sweepLocked drops the entries that are neither blocked nor inside their
+// window. It runs at most once a minute.
+func (b *badTokens) sweepLocked(now time.Time) {
+	if now.Before(b.nextSweep) {
+		return
+	}
+	b.nextSweep = now.Add(badTokenWindow)
+	for ip, e := range b.ips {
+		if now.Sub(e.start) >= badTokenWindow && !now.Before(e.blocked) {
+			delete(b.ips, ip)
+		}
+	}
 }

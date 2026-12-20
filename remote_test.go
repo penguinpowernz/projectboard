@@ -222,3 +222,65 @@ func TestRemoteRequiresDeviceToken(t *testing.T) {
 		t.Fatalf("revoked token: %d", got)
 	}
 }
+
+func TestBadTokensBlockAfterTenFailures(t *testing.T) {
+	var b badTokens
+	t0 := time.Now()
+	for i := 0; i < badTokenLimit-1; i++ {
+		b.fail("1.2.3.4", t0.Add(time.Duration(i)*time.Second))
+	}
+	if b.blocked("1.2.3.4", t0.Add(10*time.Second)) != 0 {
+		t.Fatal("blocked before the limit")
+	}
+	b.fail("1.2.3.4", t0.Add(10*time.Second))
+	if b.blocked("1.2.3.4", t0.Add(11*time.Second)) == 0 {
+		t.Fatal("not blocked at the limit")
+	}
+	if b.blocked("5.6.7.8", t0.Add(11*time.Second)) != 0 {
+		t.Fatal("other IP blocked")
+	}
+	if b.blocked("1.2.3.4", t0.Add(10*time.Second+badTokenBlock)) != 0 {
+		t.Fatal("still blocked after 5 minutes")
+	}
+}
+
+func TestBadTokensWindowExpiresAndTrims(t *testing.T) {
+	var b badTokens
+	t0 := time.Now()
+	for i := 0; i < badTokenLimit-1; i++ {
+		b.fail("1.2.3.4", t0)
+	}
+	b.fail("1.2.3.4", t0.Add(badTokenWindow+time.Second)) // new window: count restarts
+	if b.blocked("1.2.3.4", t0.Add(badTokenWindow+2*time.Second)) != 0 {
+		t.Fatal("failures spread over two windows blocked")
+	}
+	b.blocked("9.9.9.9", t0.Add(3*badTokenWindow))
+	if len(b.ips) != 0 {
+		t.Fatalf("stale entries not trimmed: %d", len(b.ips))
+	}
+}
+
+func TestRemoteAnswers429AfterBadTokens(t *testing.T) {
+	b := &Board{path: filepath.Join(t.TempDir(), "board.json")}
+	r := newRemoteServer(&ui{board: b})
+	h := r.handler()
+	do := func(addr string) int {
+		req := httptest.NewRequest("GET", "/api/v1/components", nil)
+		req.RemoteAddr = addr
+		req.Header.Set("Authorization", "Bearer nope.nope")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for i := 0; i < badTokenLimit; i++ {
+		if c := do("10.0.0.1:1000"); c != 401 {
+			t.Fatalf("attempt %d: got %d, want 401", i, c)
+		}
+	}
+	if c := do("10.0.0.1:2000"); c != 429 {
+		t.Fatalf("got %d, want 429", c)
+	}
+	if c := do("10.0.0.2:1000"); c != 401 {
+		t.Fatalf("other IP got %d, want 401", c)
+	}
+}

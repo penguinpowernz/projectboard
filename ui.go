@@ -61,9 +61,12 @@ type ui struct {
 	cardsBtn  *kbButton
 	graphBtn  *kbButton
 
-	foldersPane *FolderGraph
-	foldersBtn  *kbButton
-	projectsBtn *kbButton // lit on the projects page and project pages
+	foldersPane  *FolderGraph
+	foldersBtn   *kbButton
+	coupling     *CouplingGraph
+	couplingPane fyne.CanvasObject
+	couplingBtn  *kbButton
+	projectsBtn  *kbButton // lit on the projects page and project pages
 
 	pages *projectPages // projects page and project page (projectspage.go)
 
@@ -98,9 +101,10 @@ type ui struct {
 }
 
 const (
-	viewCards   = "cards"
-	viewGraph   = "graph"
-	viewFolders = "folders"
+	viewCards    = "cards"
+	viewGraph    = "graph"
+	viewFolders  = "folders"
+	viewCoupling = "coupling"
 
 	foldersDirPref = "foldersDir" // last folder shown on the folders page
 )
@@ -215,7 +219,8 @@ func (u *ui) build() fyne.CanvasObject {
 	u.cardsBtn = newIconButton("Cards", theme.GridIcon(), func() { u.setView(viewCards) })
 	u.graphBtn = newIconButton("Graph", theme.ListIcon(), func() { u.setView(viewGraph) })
 	u.foldersBtn = newIconButton("Folders", theme.FolderIcon(), func() { u.setView(viewFolders) })
-	viewBtns := []fyne.CanvasObject{layout.NewSpacer(), u.projectsBtn, u.cardsBtn, u.graphBtn, u.foldersBtn, widget.NewSeparator()}
+	u.couplingBtn = newIconButton("Coupling", theme.ViewRestoreIcon(), func() { u.setView(viewCoupling) })
+	viewBtns := []fyne.CanvasObject{layout.NewSpacer(), u.projectsBtn, u.cardsBtn, u.graphBtn, u.couplingBtn, u.foldersBtn, widget.NewSeparator()}
 	u.itemBtns = map[string]*kbButton{}
 	u.compactLabels = map[*kbButton]string{}
 	itemIcons := map[string]fyne.Resource{viewTasks: theme.ConfirmIcon(), viewAgentTasks: theme.MediaPlayIcon(),
@@ -269,6 +274,9 @@ func (u *ui) build() fyne.CanvasObject {
 	graphBar := container.NewBorder(nil, nil, nil, container.NewHBox(boxBtn, fit, shake), container.NewGridWithColumns(2, status, help))
 	u.graphPane = container.NewBorder(nil, graphBar, nil, nil, u.graph)
 
+	u.coupling = NewCouplingGraph(u)
+	u.couplingPane = u.buildCouplingPane()
+
 	startDir := u.app.Preferences().String(foldersDirPref)
 	if st, err := os.Stat(startDir); err != nil || !st.IsDir() {
 		startDir = "" // gone since last time: start at home
@@ -282,7 +290,7 @@ func (u *ui) build() fyne.CanvasObject {
 	u.terms = u.buildTerminalsPage()
 	u.debPkgs = u.buildDebPkgsPage()
 	u.settings = u.buildSettingsPage()
-	main := container.NewStack(u.cardsPane, u.graphPane, u.foldersPane, u.empty, u.pages.listPane, u.pages.pagePane, u.terms.pane, u.debPkgs.pane, u.settings.pane)
+	main := container.NewStack(u.cardsPane, u.graphPane, u.couplingPane, u.foldersPane, u.empty, u.pages.listPane, u.pages.pagePane, u.terms.pane, u.debPkgs.pane, u.settings.pane)
 	for _, iv := range itemViews {
 		main.Add(u.itemPages[iv.view].pane)
 	}
@@ -596,7 +604,7 @@ func (u *ui) setView(v string) {
 	if v == viewProject && u.board.Project(u.pages.projectID) == nil {
 		v = viewProjects // no project chosen (e.g. at startup)
 	}
-	if v != viewGraph && v != viewFolders && v != viewProjects && v != viewProject &&
+	if v != viewGraph && v != viewFolders && v != viewCoupling && v != viewProjects && v != viewProject &&
 		v != viewTerminals && v != viewDebPkgs && v != viewSettings && !isItemView(v) {
 		v = viewCards
 	}
@@ -633,6 +641,7 @@ func (u *ui) setView(v string) {
 	}{
 		{viewCards, u.cardsPane, u.cardsBtn},
 		{viewGraph, u.graphPane, u.graphBtn},
+		{viewCoupling, u.couplingPane, u.couplingBtn},
 		{viewFolders, u.foldersPane, u.foldersBtn},
 		{viewProjects, u.pages.listPane, u.projectsBtn},
 		{viewProject, u.pages.pagePane, nil},
@@ -728,6 +737,12 @@ func (u *ui) showAllProjects() {
 }
 
 func (u *ui) refreshGrid() {
+	if u.view == viewCoupling {
+		u.empty.Hide()
+		_, comps := u.visible()
+		u.coupling.Rebuild(comps)
+		return
+	}
 	if u.view == viewFolders {
 		u.empty.Hide()
 		return

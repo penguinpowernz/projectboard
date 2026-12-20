@@ -786,6 +786,7 @@ func (u *ui) viewSwitcher() {
 		{"Projects", func() { u.setView(viewProjects) }},
 		{"Cards", func() { u.setView(viewCards) }},
 		{"Graph", func() { u.setView(viewGraph) }},
+		{"Service Coupling", func() { u.setView(viewCoupling) }},
 		{"Folders", func() { u.setView(viewFolders) }},
 		{"Tasks", func() { u.setView(viewTasks) }},
 		{"Agent tasks", func() { u.setView(viewAgentTasks) }},

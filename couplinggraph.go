@@ -1,0 +1,368 @@
+package main
+
+import (
+	"image/color"
+	"math"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/driver/desktop"
+	"fyne.io/fyne/v2/theme"
+	"fyne.io/fyne/v2/widget"
+)
+
+// The Service Coupling graph shows components only, each in its project's
+// colour, to map which components talk to each other at the service level.
+// Drag a component onto another's halo to link them; drag it onto the halo
+// of a component it is already linked to, to unlink them. A node that was
+// used to link or unlink springs back to where the drag began, so the
+// layout only changes when a node is dropped on empty space. Background
+// drag pans, scroll zooms. Positions are saved in the board under "k:<id>",
+// links in Board.Couplings.
+
+const couplingR = 18
+
+type cnode struct {
+	id    string
+	comp  *Component
+	x, y  float32
+	fromX float32
+	fromY float32
+	col   color.NRGBA
+
+	w     *couplingNodeWidget
+	label *canvas.Text
+	halo  *canvas.Circle
+}
+
+type cedge struct {
+	a, b *cnode
+	line *canvas.Line
+}
+
+type CouplingGraph struct {
+	widget.BaseWidget
+	u *ui
+
+	nodes []*cnode
+	edges []*cedge
+	objs  []fyne.CanvasObject
+
+	size     fyne.Size
+	scale    float32
+	offset   fyne.Position
+	userView bool
+
+	dragNode   *cnode
+	haloTarget *cnode
+}
+
+func NewCouplingGraph(u *ui) *CouplingGraph {
+	g := &CouplingGraph{u: u, scale: 1}
+	g.ExtendBaseWidget(g)
+	return g
+}
+
+// Rebuild recreates the nodes for comps. Nodes without a saved position are
+// placed on a circle, grouped by project.
+func (g *CouplingGraph) Rebuild(comps []*Component) {
+	b := g.u.board
+	g.nodes, g.edges = nil, nil
+	g.dragNode, g.haloTarget = nil, nil
+	byID := map[string]*cnode{}
+
+	// Group by project so the default layout keeps projects together.
+	ordered := make([]*Component, 0, len(comps))
+	seen := map[string]bool{}
+	for _, c := range comps {
+		if seen[c.ID] {
+			continue
+		}
+		for _, d := range comps {
+			if d.ProjectID == c.ProjectID && !seen[d.ID] {
+				seen[d.ID] = true
+				ordered = append(ordered, d)
+			}
+		}
+	}
+	radius := float32(math.Max(160, float64(len(ordered))*couplingR*1.6/(2*math.Pi)))
+	placed := false
+	for i, c := range ordered {
+		col := unassignedColor
+		if p := b.Project(c.ProjectID); p != nil {
+			col = parseHex(p.Color)
+		}
+		n := &cnode{id: "k:" + c.ID, comp: c, col: col}
+		if pos, ok := b.GraphPos[n.id]; ok {
+			n.x, n.y = pos.X, pos.Y
+		} else {
+			a := 2 * math.Pi * float64(i) / float64(len(ordered))
+			n.x, n.y = float32(math.Cos(a))*radius, float32(math.Sin(a))*radius
+			b.SetGraphPos(n.id, n.x, n.y)
+			placed = true
+		}
+		circle := canvas.NewCircle(withAlpha(col, 0xcc))
+		circle.StrokeColor = col
+		circle.StrokeWidth = 2
+		n.w = &couplingNodeWidget{g: g, n: n, circle: circle}
+		n.w.ExtendBaseWidget(n.w)
+		n.label = canvas.NewText(c.Name, theme.Color(theme.ColorNameForeground))
+		n.label.TextSize = theme.TextSize() * 0.85
+		n.halo = canvas.NewCircle(color.Transparent)
+		n.halo.Hide()
+		g.nodes = append(g.nodes, n)
+		byID[c.ID] = n
+	}
+	for _, cp := range b.Couplings {
+		na, nb := byID[cp.A], byID[cp.B]
+		if na == nil || nb == nil {
+			continue
+		}
+		l := canvas.NewLine(withAlpha(na.col, 0xd0))
+		l.StrokeWidth = 3
+		g.edges = append(g.edges, &cedge{a: na, b: nb, line: l})
+	}
+	if placed {
+		g.u.save()
+	}
+
+	g.objs = g.objs[:0]
+	for _, n := range g.nodes {
+		g.objs = append(g.objs, n.halo)
+	}
+	for _, e := range g.edges {
+		g.objs = append(g.objs, e.line)
+	}
+	for _, n := range g.nodes {
+		g.objs = append(g.objs, n.w)
+	}
+	for _, n := range g.nodes {
+		g.objs = append(g.objs, n.label)
+	}
+	if !g.userView {
+		g.fit()
+	}
+	g.Refresh()
+}
+
+func (g *CouplingGraph) center() fyne.Position {
+	return fyne.NewPos(g.size.Width/2+g.offset.X, g.size.Height/2+g.offset.Y)
+}
+
+func (g *CouplingGraph) toScreen(x, y float32) fyne.Position {
+	c := g.center()
+	return fyne.NewPos(c.X+x*g.scale, c.Y+y*g.scale)
+}
+
+// fit zooms and pans so every node is in view.
+func (g *CouplingGraph) fit() {
+	if len(g.nodes) == 0 || g.size.Width <= 0 || g.size.Height <= 0 {
+		return
+	}
+	minX, minY := float32(math.MaxFloat32), float32(math.MaxFloat32)
+	maxX, maxY := -minX, -minY
+	for _, n := range g.nodes {
+		minX, maxX = min(minX, n.x), max(maxX, n.x)
+		minY, maxY = min(minY, n.y), max(maxY, n.y)
+	}
+	const pad = couplingR + couplingHalo + 40
+	w, h := maxX-minX+2*pad, maxY-minY+2*pad
+	g.scale = clamp(min(g.size.Width/w, g.size.Height/h), 0.1, 1.5)
+	g.offset = fyne.NewPos(-(minX+maxX)/2*g.scale, -(minY+maxY)/2*g.scale)
+}
+
+// FitView zooms to show every node.
+func (g *CouplingGraph) FitView() {
+	g.userView = false
+	g.fit()
+	g.layoutObjects()
+}
+
+const couplingHalo = 30
+
+// nodeAt is the node, other than skip, whose halo covers world point (x, y),
+// the nearest if several do.
+func (g *CouplingGraph) nodeAt(x, y float32, skip *cnode) *cnode {
+	var best *cnode
+	bestD := float32(math.MaxFloat32)
+	hr := float32(couplingR + couplingHalo)
+	for _, n := range g.nodes {
+		if n == skip {
+			continue
+		}
+		dx, dy := n.x-x, n.y-y
+		if d := dx*dx + dy*dy; d <= hr*hr && d < bestD {
+			best, bestD = n, d
+		}
+	}
+	return best
+}
+
+func (g *CouplingGraph) layoutObjects() {
+	r := couplingR * g.scale
+	for _, n := range g.nodes {
+		p := g.toScreen(n.x, n.y)
+		n.w.Resize(fyne.NewSize(2*r, 2*r))
+		n.w.Move(fyne.NewPos(p.X-r, p.Y-r))
+		ls := n.label.MinSize()
+		n.label.Move(fyne.NewPos(p.X-ls.Width/2, p.Y+r+2))
+		n.label.Refresh()
+	}
+	for _, e := range g.edges {
+		e.line.Position1 = g.toScreen(e.a.x, e.a.y)
+		e.line.Position2 = g.toScreen(e.b.x, e.b.y)
+		e.line.Refresh()
+	}
+	g.layoutHalos()
+}
+
+// layoutHalos shows a drop ring round every node but the one being dragged;
+// the one the drag is over is drawn stronger.
+func (g *CouplingGraph) layoutHalos() {
+	for _, n := range g.nodes {
+		h := n.halo
+		if g.dragNode == nil || n == g.dragNode {
+			h.Hide()
+			continue
+		}
+		fill, stroke, width := uint8(0x28), uint8(0x70), float32(1.5)
+		if n == g.haloTarget {
+			fill, stroke, width = 0x60, 0xff, 3
+		}
+		h.FillColor = withAlpha(n.col, fill)
+		h.StrokeColor = withAlpha(n.col, stroke)
+		h.StrokeWidth = width
+		p := g.toScreen(n.x, n.y)
+		r := (couplingR + couplingHalo) * g.scale
+		h.Resize(fyne.NewSize(2*r, 2*r))
+		h.Move(fyne.NewPos(p.X-r, p.Y-r))
+		h.Show()
+		h.Refresh()
+	}
+}
+
+// --- background: pan and zoom
+
+func (g *CouplingGraph) Dragged(ev *fyne.DragEvent) {
+	g.userView = true
+	g.offset = g.offset.Add(ev.Dragged)
+	g.layoutObjects()
+}
+
+func (g *CouplingGraph) DragEnd() {}
+
+func (g *CouplingGraph) Scrolled(ev *fyne.ScrollEvent) {
+	g.userView = true
+	factor := float32(math.Exp(float64(ev.Scrolled.DY) * scrollZoomRate))
+	ns := clamp(g.scale*factor, 0.1, 4)
+	c := g.center()
+	wx, wy := (ev.Position.X-c.X)/g.scale, (ev.Position.Y-c.Y)/g.scale
+	g.scale = ns
+	g.offset = fyne.NewPos(
+		ev.Position.X-g.size.Width/2-wx*ns,
+		ev.Position.Y-g.size.Height/2-wy*ns,
+	)
+	g.layoutObjects()
+}
+
+func (g *CouplingGraph) CreateRenderer() fyne.WidgetRenderer { return &couplingRenderer{g: g} }
+
+type couplingRenderer struct{ g *CouplingGraph }
+
+func (r *couplingRenderer) Layout(size fyne.Size) {
+	r.g.size = size
+	if !r.g.userView {
+		r.g.fit()
+	}
+	r.g.layoutObjects()
+}
+func (r *couplingRenderer) MinSize() fyne.Size           { return fyne.NewSize(100, 100) }
+func (r *couplingRenderer) Refresh()                     { r.g.layoutObjects() }
+func (r *couplingRenderer) Objects() []fyne.CanvasObject { return r.g.objs }
+func (r *couplingRenderer) Destroy()                     {}
+
+// --- nodes
+
+type couplingNodeWidget struct {
+	widget.BaseWidget
+	g      *CouplingGraph
+	n      *cnode
+	circle *canvas.Circle
+}
+
+func (w *couplingNodeWidget) CreateRenderer() fyne.WidgetRenderer {
+	return widget.NewSimpleRenderer(w.circle)
+}
+
+func (w *couplingNodeWidget) Dragged(ev *fyne.DragEvent) {
+	g := w.g
+	if g.dragNode != w.n {
+		w.n.fromX, w.n.fromY = w.n.x, w.n.y
+		g.dragNode = w.n
+	}
+	w.n.x += ev.Dragged.DX / g.scale
+	w.n.y += ev.Dragged.DY / g.scale
+	g.haloTarget = g.nodeAt(w.n.x, w.n.y, w.n)
+	g.layoutObjects()
+}
+
+// DragEnd links the dragged node to the node whose halo it was dropped in,
+// or unlinks them if they were linked, and puts it back where it started.
+// Dropped anywhere else, the node stays where it is.
+func (w *couplingNodeWidget) DragEnd() {
+	g := w.g
+	var target *cnode
+	if g.dragNode == w.n {
+		target = g.haloTarget
+	}
+	g.dragNode, g.haloTarget = nil, nil
+	b := g.u.board
+	if target != nil {
+		w.n.x, w.n.y = w.n.fromX, w.n.fromY
+		linked := b.ToggleCoupling(w.n.comp.ID, target.comp.ID)
+		verb := "Unlinked "
+		if linked {
+			verb = "Linked "
+		}
+		if g.u.graph != nil && g.u.graph.OnHover != nil {
+			g.u.graph.OnHover(verb + w.n.comp.Name + " ↔ " + target.comp.Name)
+		}
+	}
+	b.SetGraphPos(w.n.id, w.n.x, w.n.y)
+	g.u.save()
+	if target != nil {
+		g.Rebuild(g.comps())
+		return
+	}
+	g.layoutObjects()
+}
+
+func (g *CouplingGraph) comps() []*Component {
+	out := make([]*Component, len(g.nodes))
+	for i, n := range g.nodes {
+		out[i] = n.comp
+	}
+	return out
+}
+
+func (w *couplingNodeWidget) MouseIn(*desktop.MouseEvent) {
+	w.circle.StrokeWidth = 4
+	w.circle.Refresh()
+}
+func (w *couplingNodeWidget) MouseMoved(*desktop.MouseEvent) {}
+func (w *couplingNodeWidget) MouseOut() {
+	w.circle.StrokeWidth = 2
+	w.circle.Refresh()
+}
+func (w *couplingNodeWidget) Cursor() desktop.Cursor { return desktop.PointerCursor }
+
+// buildCouplingPane wraps the graph with a one-line help bar and a Fit button.
+func (u *ui) buildCouplingPane() fyne.CanvasObject {
+	help := widget.NewLabel("Service Coupling · drag a component onto another's halo to link them, onto a linked one to unlink · drag background to pan · scroll to zoom")
+	help.Importance = widget.LowImportance
+	help.Truncation = fyne.TextTruncateEllipsis
+	fit := newIconButton("Fit", theme.ZoomFitIcon(), u.coupling.FitView)
+	fit.Importance = widget.LowImportance
+	return container.NewBorder(nil, container.NewBorder(nil, nil, nil, fit, help), nil, nil, u.coupling)
+}

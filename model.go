@@ -116,6 +116,10 @@ type Board struct {
 	// for a project, "c:<id>" for a component). Used in absolute mode.
 	GraphPos map[string]GraphPoint `json:"graph_positions,omitempty"`
 
+	// Couplings are the service-level links drawn on the Service Coupling
+	// graph: each joins two components that talk to each other.
+	Couplings []Coupling `json:"couplings,omitempty"`
+
 	// GraphBoxes are the named boxes drawn on the graph.
 	GraphBoxes []*GraphBox `json:"graph_boxes,omitempty"`
 
@@ -388,7 +392,61 @@ func (b *Board) RemoveComponent(id string) {
 	}
 	b.Components = out
 	delete(b.GraphPos, "c:"+id)
+	delete(b.GraphPos, "k:"+id)
 	delete(b.Contexts, "c:"+id)
+	b.dropCouplings(id)
+}
+
+// Coupling is a service-level link between two components.
+type Coupling struct {
+	A string `json:"a"`
+	B string `json:"b"`
+}
+
+func (c Coupling) joins(x, y string) bool {
+	return (c.A == x && c.B == y) || (c.A == y && c.B == x)
+}
+
+// Coupled reports whether components a and b are linked.
+func (b *Board) Coupled(x, y string) bool {
+	for _, c := range b.Couplings {
+		if c.joins(x, y) {
+			return true
+		}
+	}
+	return false
+}
+
+// ToggleCoupling links components x and y, or unlinks them if they already
+// are, and reports whether they are linked afterwards. A component can't be
+// linked to itself.
+func (b *Board) ToggleCoupling(x, y string) bool {
+	if x == y {
+		return false
+	}
+	if b.Coupled(x, y) {
+		out := b.Couplings[:0]
+		for _, c := range b.Couplings {
+			if !c.joins(x, y) {
+				out = append(out, c)
+			}
+		}
+		b.Couplings = out
+		return false
+	}
+	b.Couplings = append(b.Couplings, Coupling{A: x, B: y})
+	return true
+}
+
+// dropCouplings removes every link to component id.
+func (b *Board) dropCouplings(id string) {
+	out := b.Couplings[:0]
+	for _, c := range b.Couplings {
+		if c.A != id && c.B != id {
+			out = append(out, c)
+		}
+	}
+	b.Couplings = out
 }
 
 // Context is what the context drawer keeps for one project or component.

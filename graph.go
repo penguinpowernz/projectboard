@@ -58,6 +58,8 @@ type gnode struct {
 	hintBg   *canvas.Rectangle // key hint badge, while hints show (graphhints.go)
 	hintText *canvas.Text
 	hintCode string // keys that select this node while hints show
+
+	branch *canvas.Text // current git branch beside the node, while shown (graphbranch.go)
 }
 
 type gedge struct {
@@ -136,6 +138,9 @@ type GraphView struct {
 	termNodes []*termNode
 	termAnim  *fyne.Animation // the dots' pulse, nil while stopped
 	termsBusy bool            // tmux is being asked
+
+	showBranches bool              // Ctrl+B: show git branches beside components
+	branches     map[string]string // by component ID, as git last said
 
 	stop    chan struct{}
 	OnHover func(text string)
@@ -254,6 +259,9 @@ func (g *GraphView) Rebuild(projects []*Project, comps []*Component) {
 	g.assignHints() // the old nodes' hints went with them
 	g.rebuildBoxes()
 	g.rebuildTerms() // the old nodes' terminal dots went with them
+	if g.showBranches {
+		g.pollBranches()
+	}
 	g.rebuildObjs()
 	if pinned {
 		g.u.save()
@@ -287,6 +295,9 @@ func (g *GraphView) rebuildObjs() {
 	g.objs = append(g.objs, termsOver...)
 	for _, n := range g.nodes {
 		g.objs = append(g.objs, n.label)
+		if n.branch != nil {
+			g.objs = append(g.objs, n.branch)
+		}
 	}
 	for _, n := range g.nodes {
 		if n.hintBg != nil {
@@ -939,6 +950,7 @@ func (g *GraphView) layoutObjects() {
 	}
 	g.layoutBoxes()
 	g.layoutTerms()
+	g.layoutBranches()
 	g.layoutSelection()
 	g.layoutHalos()
 	g.layoutHints()

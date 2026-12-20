@@ -452,16 +452,33 @@ func (d *contextDrawer) addItem(s *ctxSection, text string) bool {
 
 // editCtxItem changes an item's text in a dialog.
 func (u *ui) editCtxItem(key string, s *ctxSection, it *ContextItem, changed func()) {
-	e := newEscEntry()
-	e.SetText(it.Text)
-	e.Validator = func(t string) error {
+	validate := func(t string) error {
 		if strings.TrimSpace(t) == "" {
 			return fmt.Errorf("text required")
 		}
 		return nil
 	}
+	// Agent tasks are often long prompts: they get a multi-line text area
+	// (Ctrl+Enter saves).
+	var field fyne.CanvasObject
+	var focus fyne.Focusable
+	var text func() string
+	var onSubmit func(func())
+	if s.id == "agent-tasks" {
+		e := newEscTextArea(5)
+		e.SetText(it.Text)
+		e.Validator = validate
+		field, focus, text = e, e, func() string { return e.Text }
+		onSubmit = func(f func()) { e.onSubmit = f }
+	} else {
+		e := newEscEntry()
+		e.SetText(it.Text)
+		e.Validator = validate
+		field, focus, text = e, e, func() string { return e.Text }
+		onSubmit = func(f func()) { e.OnSubmitted = func(string) { f() } }
+	}
 	var dlg *formDialog
-	fields := []*widget.FormItem{widget.NewFormItem("Text", newLargeField(u.app, e))}
+	fields := []*widget.FormItem{widget.NewFormItem("Text", newLargeField(u.app, field))}
 	applyExtra := func() bool { return true }
 	if s.id == "reminders" {
 		var extra []*widget.FormItem
@@ -475,13 +492,13 @@ func (u *ui) editCtxItem(key string, s *ctxSection, it *ContextItem, changed fun
 		if !applyExtra() {
 			return
 		}
-		it.Text = strings.TrimSpace(e.Text)
+		it.Text = strings.TrimSpace(text())
 		changed()
 	}, u.win)
-	e.OnSubmitted = func(string) { dlg.Submit() }
+	onSubmit(dlg.Submit)
 	dlg.Resize(u.bigDialogSize(fyne.NewSize(560, 0)))
 	modals.show(dlg)
-	u.win.Canvas().Focus(e)
+	u.win.Canvas().Focus(focus)
 }
 
 // ctxHasItem reports whether it is still in section s of c (it may have

@@ -306,6 +306,8 @@ func newLargeField(a fyne.App, w fyne.CanvasObject) *largeField {
 		f.Validator = e.Validator
 	case *escEntry:
 		f.Validator = e.Validator
+	case *escTextArea:
+		f.Validator = e.Validator
 	}
 	f.ExtendBaseWidget(f)
 	return f

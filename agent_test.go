@@ -10,6 +10,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 )
@@ -220,12 +221,19 @@ func TestAgentPickerManagesTasks(t *testing.T) {
 	// e edits the selected task (the first row: "first", open ones first).
 	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyUp})
 	e.TypedRune('e')
-	ed, ok := u.win.Canvas().Focused().(*escEntry)
+	ed, ok := u.win.Canvas().Focused().(*escTextArea)
 	if !ok {
 		t.Fatalf("e focused %T, want the edit box", u.win.Canvas().Focused())
 	}
 	ed.SetText("renamed")
-	ed.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
+	ed.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn}) // Enter is a newline
+	if tasks()[0].Text != "first" {
+		t.Fatalf("Enter saved the edit: %q", tasks()[0].Text)
+	}
+	ed.SetText("renamed")
+	ed.KeyDown(&fyne.KeyEvent{Name: desktop.KeyControlLeft})
+	ed.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn}) // Ctrl+Enter saves
+	ed.KeyUp(&fyne.KeyEvent{Name: desktop.KeyControlLeft})
 	if tasks()[0].Text != "renamed" {
 		t.Fatalf("edit: %q", tasks()[0].Text)
 	}

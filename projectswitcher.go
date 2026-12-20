@@ -803,6 +803,7 @@ func (u *ui) viewSwitcher() {
 		{"Statements of work", func() { u.setView(viewSoWs) }},
 		{"Terminals", func() { u.setView(viewTerminals) }},
 		{"Debian packages", func() { u.setView(viewDebPkgs) }},
+		{"Prompts log", func() { u.setView(viewPrompts) }},
 		{"Settings", func() { u.setView(viewSettings) }},
 	}
 	state := "off"

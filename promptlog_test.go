@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"fyne.io/fyne/v2/test"
 )
 
 func TestAppendPromptLog(t *testing.T) {
@@ -52,5 +54,43 @@ func TestGatePrompt(t *testing.T) {
 	gatePrompt(true, "p", ask(false), f, g)
 	if run != 2 || den != 1 {
 		t.Fatal("deny should not run")
+	}
+}
+
+func TestParsePromptLog(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "prompts.log")
+	at := time.Now()
+	appendPromptLog(p, at, "a", "claude", "first\n\nmulti")
+	appendPromptLog(p, at, "b", "claude", "second")
+	b, _ := os.ReadFile(p)
+	es := parsePromptLog(string(b))
+	if len(es) != 2 || es[0].Body != "first\n\nmulti" || es[1].Body != "second" ||
+		!strings.Contains(es[1].Header, "component: b") {
+		t.Fatalf("entries = %+v", es)
+	}
+	if len(parsePromptLog("")) != 0 {
+		t.Fatal("empty log has entries")
+	}
+}
+
+func TestPromptsPage(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	b := &Board{path: filepath.Join(t.TempDir(), "board.json")}
+	u := newUI(a, b)
+	u.promptsPage.path = filepath.Join(t.TempDir(), "prompts.log")
+	appendPromptLog(u.promptsPage.path, time.Now(), "a", "claude", "one")
+	appendPromptLog(u.promptsPage.path, time.Now(), "b", "claude", "two")
+	u.setView(viewPrompts)
+	p := u.promptsPage
+	if !p.pane.Visible() || u.cardsPane.Visible() {
+		t.Fatal("prompts page not shown")
+	}
+	if n := len(p.rows.Objects); n != 2 {
+		t.Fatalf("%d rows, want 2", n)
+	}
+	u.setView(viewCards)
+	if p.pane.Visible() {
+		t.Fatal("page still shown")
 	}
 }

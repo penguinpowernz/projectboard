@@ -70,14 +70,15 @@ type ui struct {
 
 	pages *projectPages // projects page and project page (projectspage.go)
 
-	itemPages map[string]*itemsPage // tasks, agent tasks, research, reminders (listpages.go)
-	itemBtns  map[string]*kbButton
-	terms     *terminalsPage // running terminals page (listpages.go)
-	termsBtn  *kbButton
-	sowsPage  *sowsPage    // statements of work page (sowspage.go)
-	debPkgs   *debPkgsPage // Debian packages page (debpkgs.go)
-	debBtn    *kbButton
-	settings  *settingsPage // Settings page (settingspage.go)
+	itemPages   map[string]*itemsPage // tasks, agent tasks, research, reminders (listpages.go)
+	itemBtns    map[string]*kbButton
+	terms       *terminalsPage // running terminals page (listpages.go)
+	termsBtn    *kbButton
+	sowsPage    *sowsPage    // statements of work page (sowspage.go)
+	debPkgs     *debPkgsPage // Debian packages page (debpkgs.go)
+	promptsPage *promptsPage // prompts log page (promptspage.go)
+	debBtn      *kbButton
+	settings    *settingsPage // Settings page (settingspage.go)
 
 	compactLabels map[*kbButton]string // icon-only view buttons' labels, shown while lit
 	viewBar       *container.Scroll    // the view buttons
@@ -299,7 +300,8 @@ func (u *ui) build() fyne.CanvasObject {
 	u.debPkgs = u.buildDebPkgsPage()
 	u.sowsPage = u.buildSoWsPage()
 	u.settings = u.buildSettingsPage()
-	main := container.NewStack(u.cardsPane, u.graphPane, u.couplingPane, u.foldersPane, u.empty, u.pages.listPane, u.pages.pagePane, u.terms.pane, u.sowsPage.pane, u.debPkgs.pane, u.settings.pane)
+	u.promptsPage = u.buildPromptsPage()
+	main := container.NewStack(u.cardsPane, u.graphPane, u.couplingPane, u.foldersPane, u.empty, u.pages.listPane, u.pages.pagePane, u.terms.pane, u.sowsPage.pane, u.debPkgs.pane, u.settings.pane, u.promptsPage.pane)
 	for _, iv := range itemViews {
 		main.Add(u.itemPages[iv.view].pane)
 	}
@@ -614,7 +616,7 @@ func (u *ui) setView(v string) {
 		v = viewProjects // no project chosen (e.g. at startup)
 	}
 	if v != viewGraph && v != viewFolders && v != viewCoupling && v != viewProjects && v != viewProject &&
-		v != viewTerminals && v != viewDebPkgs && v != viewSoWs && v != viewSettings && !isItemView(v) {
+		v != viewTerminals && v != viewDebPkgs && v != viewSoWs && v != viewSettings && v != viewPrompts && !isItemView(v) {
 		v = viewCards
 	}
 	if u.sow != nil {
@@ -658,6 +660,7 @@ func (u *ui) setView(v string) {
 		{viewSoWs, u.sowsPage.pane, nil},
 		{viewDebPkgs, u.debPkgs.pane, u.debBtn},
 		{viewSettings, u.settings.pane, nil},
+		{viewPrompts, u.promptsPage.pane, nil},
 	}
 	for _, iv := range itemViews {
 		panes = append(panes, struct {
@@ -719,6 +722,9 @@ func (u *ui) setView(v string) {
 	if v == viewDebPkgs {
 		u.loadDebPkgs()
 	}
+	if v == viewPrompts {
+		u.refreshPromptsPage()
+	}
 	if v == viewSettings {
 		u.settings.load()
 	}
@@ -772,7 +778,7 @@ func (u *ui) refreshGrid() {
 		u.refreshSoWsPage()
 		return
 	}
-	if u.view == viewDebPkgs || u.view == viewSettings {
+	if u.view == viewDebPkgs || u.view == viewSettings || u.view == viewPrompts {
 		u.empty.Hide()
 		return
 	}

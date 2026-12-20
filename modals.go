@@ -8,6 +8,7 @@ import (
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
@@ -129,6 +130,52 @@ func newEscEntry() *escEntry {
 func (e *escEntry) TypedKey(k *fyne.KeyEvent) {
 	if k.Name == fyne.KeyEscape && modals.closeTop() {
 		return
+	}
+	e.Entry.TypedKey(k)
+}
+
+// escTextArea is a multi-line widget.Entry on which Escape closes the
+// topmost dialog and Ctrl+Enter calls onSubmit (Enter inserts a newline).
+type escTextArea struct {
+	widget.Entry
+	ctrl     bool
+	onSubmit func()
+}
+
+func newEscTextArea(rows int) *escTextArea {
+	e := &escTextArea{}
+	e.MultiLine = true
+	e.Wrapping = fyne.TextWrapWord
+	e.SetMinRowsVisible(rows)
+	e.ExtendBaseWidget(e)
+	return e
+}
+
+func (e *escTextArea) KeyDown(k *fyne.KeyEvent) {
+	if k.Name == desktop.KeyControlLeft || k.Name == desktop.KeyControlRight {
+		e.ctrl = true
+	}
+	e.Entry.KeyDown(k)
+}
+
+func (e *escTextArea) KeyUp(k *fyne.KeyEvent) {
+	if k.Name == desktop.KeyControlLeft || k.Name == desktop.KeyControlRight {
+		e.ctrl = false
+	}
+	e.Entry.KeyUp(k)
+}
+
+func (e *escTextArea) TypedKey(k *fyne.KeyEvent) {
+	switch k.Name {
+	case fyne.KeyEscape:
+		if modals.closeTop() {
+			return
+		}
+	case fyne.KeyReturn, fyne.KeyEnter:
+		if e.ctrl && e.onSubmit != nil {
+			e.onSubmit()
+			return
+		}
 	}
 	e.Entry.TypedKey(k)
 }

@@ -40,6 +40,8 @@ type remoteServer struct {
 
 	bad  badTokens  // failed-auth counts per remote IP
 	pair pairWindow // open while the Pair a phone dialog is
+
+	fingerprint string // lowercase hex SHA-256 of the served leaf certificate
 }
 
 func newRemoteServer(u *ui) *remoteServer {
@@ -110,6 +112,11 @@ func (r *remoteServer) startLocked(addr string) error {
 	if err != nil {
 		return fmt.Errorf("remote API certificate: %w", err)
 	}
+	if len(cert.Certificate) == 0 {
+		return errors.New("remote API certificate: empty chain")
+	}
+	sum := sha256.Sum256(cert.Certificate[0])
+	r.fingerprint = hex.EncodeToString(sum[:])
 	ln, err := r.listen(addr)
 	if err != nil {
 		return err
@@ -151,6 +158,8 @@ func (r *remoteServer) handler() http.Handler {
 // router dependency is needed.
 func (r *remoteServer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/ping", r.handlePing)
+	mux.HandleFunc("POST /api/v1/pair", r.handlePair)
+	mux.HandleFunc("POST /api/v1/pair/{pair_id}/confirm", r.handlePairConfirm)
 }
 
 // handlePing answers GET /api/v1/ping with no authentication, so the phone

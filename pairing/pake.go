@@ -10,6 +10,15 @@ package pairing
 
 import "filippo.io/cpace"
 
+// AssociatedDataPrefix starts the associated data both ends feed the PAKE.
+const AssociatedDataPrefix = "projectboard-pair-v1"
+
+// AssociatedData is "projectboard-pair-v1" || fingerprint, where fingerprint
+// is the lowercase hex SHA-256 of the desktop's TLS leaf certificate.
+func AssociatedData(certFingerprint string) string {
+	return AssociatedDataPrefix + certFingerprint
+}
+
 // Context builds the CPace context for a pairing run. The phone is party A,
 // the desktop party B, and certFingerprint binds the exchange to the TLS cert.
 func Context(certFingerprint string) *cpace.ContextInfo {

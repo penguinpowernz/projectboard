@@ -2,6 +2,8 @@ package main
 
 import (
 	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -19,9 +21,27 @@ type pairWindow struct {
 	mu      sync.Mutex
 	code    string
 	expires time.Time
+	attempt *pairAttempt // the one pairing run in progress, nil when none
+	fails   int          // wrong confirm MACs since open
+	outcome *pairOutcome // how pairing ended, until takeOutcome collects it
 
 	now  func() time.Time // time.Now; swapped in tests
 	rand io.Reader        // crypto/rand.Reader; swapped in tests
+}
+
+// pairAttemptTTL is how long a started pairing run waits for its confirm.
+const pairAttemptTTL = 30 * time.Second
+
+// errPairBusy is returned by begin while another phone is mid-pairing.
+var errPairBusy = errors.New("another phone is pairing")
+
+// pairAttempt is a pairing run between its first and confirm messages.
+type pairAttempt struct {
+	id      string
+	name    string
+	addr    string
+	key     []byte // PAKE session key
+	expires time.Time
 }
 
 // newPairCode is 6 uniformly random digits from r.
@@ -58,7 +78,8 @@ func (w *pairWindow) open() (code string, expires time.Time, err error) {
 		w.code = ""
 		return "", time.Time{}, err
 	}
-	w.code, w.expires = code, now().Add(pairWindowTTL)
+	w.code, w.expires, w.attempt = code, now().Add(pairWindowTTL), nil
+	w.fails, w.outcome = 0, nil
 	return code, w.expires, nil
 }
 
@@ -66,7 +87,7 @@ func (w *pairWindow) open() (code string, expires time.Time, err error) {
 func (w *pairWindow) close() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.code, w.expires = "", time.Time{}
+	w.code, w.expires, w.attempt = "", time.Time{}, nil
 }
 
 // current is the code to pair with, and false when the window is shut or has
@@ -82,7 +103,7 @@ func (w *pairWindow) current() (string, bool) {
 		return "", false
 	}
 	if !now().Before(w.expires) {
-		w.code, w.expires = "", time.Time{}
+		w.code, w.expires, w.attempt = "", time.Time{}, nil
 		return "", false
 	}
 	return w.code, true
@@ -116,4 +137,114 @@ func countdownText(d time.Duration) string {
 		s = 0
 	}
 	return fmt.Sprintf("%d:%02d", s/60, s%60)
+}
+
+func (w *pairWindow) nowLocked() time.Time {
+	if w.now != nil {
+		return w.now()
+	}
+	return time.Now()
+}
+
+// begin records a new attempt for a phone at addr with PAKE session key key
+// and returns its id. It fails with errPairBusy while another attempt is
+// still live (an attempt that has outlived pairAttemptTTL no longer counts),
+// and with errPairClosed when the window is shut.
+func (w *pairWindow) begin(name, addr string, key []byte) (string, error) {
+	if !w.isOpen() {
+		return "", errPairClosed
+	}
+	var raw [16]byte
+	r := w.rand
+	if r == nil {
+		r = rand.Reader
+	}
+	if _, err := io.ReadFull(r, raw[:]); err != nil {
+		return "", err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	now := w.nowLocked()
+	if w.code == "" {
+		return "", errPairClosed
+	}
+	if w.attempt != nil && now.Before(w.attempt.expires) {
+		return "", errPairBusy
+	}
+	a := &pairAttempt{id: hex.EncodeToString(raw[:]), name: name, addr: addr, key: key, expires: now.Add(pairAttemptTTL)}
+	w.attempt = a
+	return a.id, nil
+}
+
+var errPairClosed = errors.New("pairing is not open")
+
+// pairing is the live attempt, nil when there is none or it has expired.
+func (w *pairWindow) pairing() *pairAttempt {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.attempt == nil || !w.nowLocked().Before(w.attempt.expires) {
+		w.attempt = nil
+		return nil
+	}
+	a := *w.attempt
+	return &a
+}
+
+// pairMaxFailures is how many wrong confirm MACs stop pairing.
+const pairMaxFailures = 3
+
+// pairOutcome is how a pairing window ended, for the dialog to show.
+type pairOutcome struct {
+	Paired, Stopped bool
+	Name            string
+}
+
+// fail records a wrong MAC for the live attempt id: the attempt is discarded
+// (a new POST /pair is needed) and at pairMaxFailures the window closes and
+// the outcome becomes Stopped. Reports whether the window stopped. It does
+// nothing if id isn't the live attempt.
+func (w *pairWindow) fail(id string) (stopped bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.liveLocked(id) {
+		return false
+	}
+	w.attempt = nil
+	w.fails++
+	if w.fails < pairMaxFailures {
+		return false
+	}
+	w.code, w.expires = "", time.Time{}
+	w.outcome = &pairOutcome{Stopped: true}
+	return true
+}
+
+// succeed is a successful confirm for live attempt id: the attempt and the
+// code are discarded (single use) and the outcome becomes Paired. It returns
+// false and does nothing if id isn't the live attempt.
+func (w *pairWindow) succeed(id string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.liveLocked(id) {
+		return false
+	}
+	w.outcome = &pairOutcome{Paired: true, Name: w.attempt.name}
+	w.code, w.expires, w.attempt = "", time.Time{}, nil
+	return true
+}
+
+func (w *pairWindow) liveLocked(id string) bool {
+	return w.attempt != nil && w.attempt.id == id && w.nowLocked().Before(w.attempt.expires)
+}
+
+// takeOutcome returns and clears the recorded outcome.
+func (w *pairWindow) takeOutcome() (pairOutcome, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.outcome == nil {
+		return pairOutcome{}, false
+	}
+	o := *w.outcome
+	w.outcome = nil
+	return o, true
 }

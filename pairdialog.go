@@ -37,10 +37,13 @@ func (r *remoteServer) showPair() {
 	count := widget.NewLabel("")
 	count.Alignment = fyne.TextAlignCenter
 	count.Importance = widget.LowImportance
-	content := container.NewVBox(msg, big, count)
+	who := widget.NewLabel("")
+	who.Alignment = fyne.TextAlignCenter
+	content := container.NewVBox(msg, big, who, count)
 
 	d := dialog.NewCustomWithoutButtons("Pair a phone", content, u.win)
-	d.SetButtons([]fyne.CanvasObject{newIconButton("Cancel", theme.CancelIcon(), d.Hide)})
+	cancel := newIconButton("Cancel", theme.CancelIcon(), d.Hide)
+	d.SetButtons([]fyne.CanvasObject{cancel})
 	done := make(chan struct{})
 	d.SetOnClosed(func() {
 		r.pair.close()
@@ -59,8 +62,40 @@ func (r *remoteServer) showPair() {
 			case <-done:
 				return
 			case <-t.C:
+				if o, ok := r.pair.takeOutcome(); ok {
+					switch {
+					case o.Paired:
+						fyne.Do(func() {
+							msg.SetText("Paired " + o.Name)
+							big.Hide()
+							who.SetText("")
+							count.SetText("")
+							u.toast.show("Paired " + o.Name)
+						})
+						select {
+						case <-done:
+						case <-time.After(time.Second):
+							fyne.Do(d.Hide)
+						}
+					case o.Stopped:
+						fyne.Do(func() {
+							msg.SetText("Too many wrong codes. Pairing stopped.")
+							big.Hide()
+							who.SetText("")
+							count.SetText("")
+							cancel.SetText("Close")
+							cancel.Refresh()
+						})
+					}
+					return
+				}
 				left := r.pair.remaining()
+				pairing := ""
+				if a := r.pair.pairing(); a != nil {
+					pairing = a.name + " (" + a.addr + ") is pairing…"
+				}
 				fyne.Do(func() {
+					who.SetText(pairing)
 					if left <= 0 {
 						d.Hide()
 						return

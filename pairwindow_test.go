@@ -220,3 +220,20 @@ func TestPairWindowFailAndSucceed(t *testing.T) {
 		}
 	})
 }
+
+func TestPairWindowDiscardWipesKey(t *testing.T) {
+	now := time.Now()
+	w := &pairWindow{now: func() time.Time { return now }}
+	w.open()
+	id, _ := w.begin("Pixel", "1.2.3.4", []byte("secret"))
+	a := w.pairing()
+	if !w.succeed(id) {
+		t.Fatal("succeed failed")
+	}
+	if string(a.key) != "secret" {
+		t.Errorf("handler's copy of the key was wiped: %q", a.key)
+	}
+	if w.code != "" || w.attempt != nil {
+		t.Error("code or attempt kept after success")
+	}
+}

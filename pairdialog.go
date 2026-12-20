@@ -47,6 +47,7 @@ func (r *remoteServer) showPair() {
 	done := make(chan struct{})
 	d.SetOnClosed(func() {
 		r.pair.close()
+		big.SetText("") // the code doesn't linger in the widget
 		close(done)
 	})
 

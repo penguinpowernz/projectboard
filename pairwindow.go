@@ -87,6 +87,15 @@ func (w *pairWindow) open() (code string, expires time.Time, err error) {
 func (w *pairWindow) close() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.discardLocked()
+}
+
+// discardLocked forgets the code and any attempt in progress, wiping the
+// attempt's PAKE session key. The caller holds w.mu.
+func (w *pairWindow) discardLocked() {
+	if w.attempt != nil {
+		clear(w.attempt.key)
+	}
 	w.code, w.expires, w.attempt = "", time.Time{}, nil
 }
 
@@ -103,7 +112,7 @@ func (w *pairWindow) current() (string, bool) {
 		return "", false
 	}
 	if !now().Before(w.expires) {
-		w.code, w.expires, w.attempt = "", time.Time{}, nil
+		w.discardLocked()
 		return "", false
 	}
 	return w.code, true
@@ -187,6 +196,7 @@ func (w *pairWindow) pairing() *pairAttempt {
 		return nil
 	}
 	a := *w.attempt
+	a.key = append([]byte(nil), a.key...) // a copy: discarding the window wipes the original
 	return &a
 }
 
@@ -209,12 +219,13 @@ func (w *pairWindow) fail(id string) (stopped bool) {
 	if !w.liveLocked(id) {
 		return false
 	}
-	w.attempt = nil
 	w.fails++
 	if w.fails < pairMaxFailures {
+		clear(w.attempt.key)
+		w.attempt = nil
 		return false
 	}
-	w.code, w.expires = "", time.Time{}
+	w.discardLocked()
 	w.outcome = &pairOutcome{Stopped: true}
 	return true
 }
@@ -229,7 +240,7 @@ func (w *pairWindow) succeed(id string) bool {
 		return false
 	}
 	w.outcome = &pairOutcome{Paired: true, Name: w.attempt.name}
-	w.code, w.expires, w.attempt = "", time.Time{}, nil
+	w.discardLocked()
 	return true
 }
 

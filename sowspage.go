@@ -31,16 +31,19 @@ const (
 )
 
 // status is where s stands: Empty with no tasks (ignored ones don't
-// count), Not started with none done, Done with all done, else In
-// progress.
+// count), Not started with none done or in progress, Done with all done,
+// else In progress.
 func (s *SoW) status() string {
 	total, ignored, _ := s.taskCounts()
-	done := 0
+	done, started := 0, false
 	if s != nil {
 		for _, p := range s.Phases {
 			for _, t := range p.Tasks {
 				if t.Done && !t.Ignored {
 					done++
+				}
+				if t.inProgress() && !t.Ignored {
+					started = true
 				}
 			}
 		}
@@ -48,7 +51,7 @@ func (s *SoW) status() string {
 	switch active := total - ignored; {
 	case active <= 0:
 		return sowStatusEmpty
-	case done == 0:
+	case done == 0 && !started:
 		return sowStatusNotStarted
 	case done >= active:
 		return sowStatusDone

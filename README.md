@@ -57,8 +57,14 @@ In a SoW, its name can be changed at the top, and **Delete…** removes it.
   ignored and done ones. Each goes to a new terminal tab; when the agent's Stop
   hook reports it is done (see `projectboard hook`), the task is ticked off and
   the next is sent. **Pause** lets the running task carry on but sends nothing
-  more once it finishes, until Play is pressed again. The tick button on a task
-  marks it done (or not). Closing a running task's terminal stops the run. A
+  more once it finishes, until Play is pressed again. The run also pauses by
+  itself when a phase's last task finishes, so you can check the phase before
+  pressing Play for the next. The task being worked on shows as *in progress*;
+  that is saved with the board along with its terminal's tmux session, so after
+  a restart the task is tied back to its still-running terminal (as a paused
+  run) and is ticked off when the agent finishes. The tick button on a task
+  marks it done (or not). Detaching from a running task's terminal leaves the
+  run going; killing its terminal stops the run and leaves the task not done. A
   turn that ends with the agent asking a question counts as done.
 
 ```json

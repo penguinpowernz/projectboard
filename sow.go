@@ -76,7 +76,16 @@ type SoWTask struct {
 	// Done is set once the agent has finished the task when the statement
 	// of work is played (sowrun.go), or by the user.
 	Done bool `json:"done,omitempty"`
+	// Session is the tmux session of the terminal the agent is working on
+	// the task in, while the statement of work is played: set when the task
+	// is sent, cleared when it is done or its terminal has gone. It is kept
+	// with the board, so the task still shows as in progress, and its run
+	// is tied back to the terminal, after the board restarts (sowrun.go).
+	Session string `json:"session,omitempty"`
 }
+
+// inProgress reports whether the agent is working on t.
+func (t *SoWTask) inProgress() bool { return t.Session != "" && !t.Done }
 
 // empty reports whether there is nothing worth saving in s.
 func (s *SoW) empty() bool {

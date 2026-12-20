@@ -15,12 +15,23 @@ import (
 // reports that it is done (the Stop hook, see hook.go) the task is ticked
 // off as done and the next one is sent. Pause lets the task that is
 // running carry on, but sends no more once it is finished, until Play is
-// pressed again.
+// pressed again. The run also pauses by itself when the task that finished
+// was the last one left in its phase, so each phase can be checked before
+// the next is started.
 //
-// A run is only kept in memory: after the board restarts nothing is
-// playing, but the tasks ticked off as done are kept with the board. If
-// the terminal of the running task is closed before the agent said it was
-// done, the run stops and the task is left as it was.
+// The task being worked on is marked in progress with the tmux session of
+// its terminal (SoWTask.Session), which is kept with the board. After the
+// board restarts, restoreSoWRuns ties each such task back to its session
+// if that is still running, as a paused run, so the agent finishing it
+// still ticks it off; if the session has gone the mark is cleared. A run
+// is otherwise only kept in memory, so nothing is playing after a
+// restart. Detaching from the terminal leaves the run as it is, as the
+// session goes on; if the session itself ends before the agent said it
+// was done, the run stops and the task is left not done.
+
+// sowSessionAlive reports whether a tmux session is still running; a
+// variable so tests can stand in for tmux.
+var sowSessionAlive = tmuxHasSession
 
 // sowRun is what playing one statement of work is doing.
 type sowRun struct {
@@ -31,7 +42,7 @@ type sowRun struct {
 }
 
 // running reports whether a task of the run is running.
-func (r *sowRun) running() bool { return r.session != "" }
+func (r *sowRun) running() bool { return r != nil && r.session != "" }
 
 // nextTask is the first task that is neither ignored nor done, with its
 // phase; nil if there is none.
@@ -102,8 +113,8 @@ func (u *ui) sowPlay(c *Component, sowID string) {
 		r = &sowRun{compID: c.ID, sowID: sowID}
 		u.sowRuns[sowID] = r
 	}
-	if r.running() && !tmuxHasSession(r.session) {
-		r.taskID, r.session = "", "" // its terminal has gone
+	if r.running() && !sowSessionAlive(r.session) {
+		u.sowClearTask(r) // its terminal has gone
 	}
 	r.playing = true
 	if !r.running() {
@@ -149,6 +160,7 @@ func (u *ui) sowSendNext(r *sowRun) {
 	u.launchAgent(c, prompt, func() {
 		tab := u.openTab(c, tabSpec{title: agentName(u.board), argv: argv, task: t.ID})
 		r.taskID, r.session = t.ID, tab.Session
+		t.Session = tab.Session
 		s.touch()
 		u.save()
 		u.toast.show("Sent to " + agentName(u.board) + ": " + clip(oneLine(t.Text), 60))
@@ -161,41 +173,125 @@ func (u *ui) sowSendNext(r *sowRun) {
 
 // sowAgentDone runs when the agent in session reports it has finished.
 // If that is a task being played it is ticked off as done, and the next
-// one is sent unless the run was paused.
+// one is sent, unless the run was paused or that task ended its phase.
 func (u *ui) sowAgentDone(session string) {
 	for _, r := range u.sowRuns {
 		if r.session != session || session == "" {
 			continue
 		}
-		if s := u.board.ContextFor("c:" + r.compID).FindSoW(r.sowID); s != nil {
-			if _, _, t := s.FindTask(r.taskID); t != nil {
-				t.Done = true
+		var phase *SoWPhase
+		if s := u.sowOf(r); s != nil {
+			p, _, t := s.FindTask(r.taskID)
+			if t != nil {
+				t.Done, t.Session = true, ""
+				phase = p
 			}
 			s.touch()
 			u.save()
 		}
 		r.taskID, r.session = "", ""
-		if r.playing {
-			u.sowSendNext(r)
-		} else {
+		switch {
+		case !r.playing:
 			u.toast.show("Statement of work paused after its task finished")
+		case phase != nil && phase.finished() && !u.sowOf(r).finished():
+			r.playing = false
+			u.toast.show("Phase finished, statement of work paused: " + clip(oneLine(phase.Name), 60))
+		default:
+			u.sowSendNext(r)
 		}
 		u.sowRunChanged(r.sowID)
 	}
 }
 
-// sowTerminalEnded runs when the terminal of session has ended. If a task
-// being played was running in it without the agent having said it was done,
-// the run stops, leaving the task as it was.
+// sowTerminalEnded runs when the terminal of session has ended. Detaching
+// ends the terminal but not the session, and the agent goes on, so the run
+// is left tied to it. If the session has gone, without the agent having
+// said it was done, the run stops and the task is left not done.
 func (u *ui) sowTerminalEnded(session string) {
+	if session == "" || sowSessionAlive(session) {
+		return
+	}
 	for _, r := range u.sowRuns {
-		if r.session != session || session == "" {
+		if r.session != session {
 			continue
 		}
-		r.taskID, r.session, r.playing = "", "", false
+		u.sowClearTask(r)
+		r.playing = false
 		u.toast.show("Statement of work stopped: the terminal of its task ended")
 		u.sowRunChanged(r.sowID)
 	}
+}
+
+// sowOf is the statement of work r plays, nil if it has gone.
+func (u *ui) sowOf(r *sowRun) *SoW {
+	ctx := u.board.ContextFor("c:" + r.compID)
+	if ctx == nil {
+		return nil
+	}
+	return ctx.FindSoW(r.sowID)
+}
+
+// sowClearTask unties r from its task and terminal, taking the task's in
+// progress mark off (it is left not done).
+func (u *ui) sowClearTask(r *sowRun) {
+	if s := u.sowOf(r); s != nil {
+		if _, _, t := s.FindTask(r.taskID); t != nil && t.Session == r.session {
+			t.Session = ""
+			u.save()
+		}
+	}
+	r.taskID, r.session = "", ""
+}
+
+// restoreSoWRuns runs when the board starts: every task marked in progress
+// is tied back to its terminal's session as a paused run if the session is
+// still running, so the agent finishing it ticks it off; otherwise the mark
+// is cleared and the task left not done.
+func (u *ui) restoreSoWRuns() {
+	changed := false
+	for _, c := range u.board.Components {
+		ctx := u.board.ContextFor("c:" + c.ID)
+		if ctx == nil {
+			continue
+		}
+		for _, s := range ctx.SoWs {
+			for _, p := range s.Phases {
+				for _, t := range p.Tasks {
+					if t.Session == "" {
+						continue
+					}
+					if t.Done || !sowSessionAlive(t.Session) || u.sowRunOf(s.ID).running() {
+						t.Session, changed = "", true
+						continue
+					}
+					if u.sowRuns == nil {
+						u.sowRuns = map[string]*sowRun{}
+					}
+					u.sowRuns[s.ID] = &sowRun{compID: c.ID, sowID: s.ID, taskID: t.ID, session: t.Session}
+				}
+			}
+		}
+	}
+	if changed {
+		u.save()
+	}
+}
+
+// finished reports whether p has no task left to do (ignored ones don't
+// count).
+func (p *SoWPhase) finished() bool {
+	for _, t := range p.Tasks {
+		if !t.Ignored && !t.Done {
+			return false
+		}
+	}
+	return true
+}
+
+// finished reports whether s has no task left to do.
+func (s *SoW) finished() bool {
+	_, t := s.nextTask()
+	return t == nil
 }
 
 // sowRunChanged redraws the statement of work page if it shows that one.

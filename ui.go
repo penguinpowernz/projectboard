@@ -207,6 +207,7 @@ func newUI(a fyne.App, b *Board) *ui {
 	u.win.Canvas().AddShortcut(currentComponentShortcut, func(fyne.Shortcut) { u.currentComponentActions() })
 	u.installTerminalShortcuts() // terminal page tabs (componentpage.go)
 	u.setView(a.Preferences().StringWithFallback("view", viewCards))
+	u.restoreSoWRuns() // in-progress tasks find their terminals again (sowrun.go)
 	u.refresh()
 	return u
 }

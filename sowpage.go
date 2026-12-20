@@ -698,8 +698,8 @@ func newSowRow(v *sowView, p *SoWPhase, t *SoWTask) *sowRow {
 		text.Importance = widget.LowImportance
 		text.SetText(t.Text + "  (done)")
 	}
-	if run := v.u.sowRunOf(v.id); run != nil && run.taskID == t.ID {
-		text.SetText(t.Text + "  (running)")
+	if run := v.u.sowRunOf(v.id); t.inProgress() || (run != nil && run.taskID == t.ID) {
+		text.SetText(t.Text + "  (in progress)")
 	}
 	toggle := newIconButton("", eye, func() {
 		t.Ignored = !t.Ignored

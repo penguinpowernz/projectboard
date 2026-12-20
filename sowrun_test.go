@@ -106,6 +106,7 @@ func TestSoWPausedRunSendsNothing(t *testing.T) {
 func TestSoWTerminalEndedStopsRun(t *testing.T) {
 	u, c, done := sowTestUI(t)
 	defer done()
+	fakeSessions(t)
 	v := playTestSoW(t, u, c)
 	task := taskNamed(v.sow(), "a1")
 	u.sowRuns = map[string]*sowRun{v.id: {compID: c.ID, sowID: v.id, playing: true, taskID: task.ID, session: "pb-x"}}
@@ -153,4 +154,132 @@ func mustSoW(t *testing.T, js string) *SoW {
 		t.Fatal(err)
 	}
 	return s
+}
+
+// fakeSessions stands in for tmux: only the named sessions are running.
+func fakeSessions(t *testing.T, alive ...string) {
+	t.Helper()
+	old := sowSessionAlive
+	sowSessionAlive = func(s string) bool {
+		for _, a := range alive {
+			if a == s {
+				return true
+			}
+		}
+		return false
+	}
+	t.Cleanup(func() { sowSessionAlive = old })
+}
+
+// The task that ends its phase pauses the run instead of sending the next.
+func TestSoWPhaseEndPauses(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	fakeSessions(t)
+	v := playTestSoW(t, u, c)
+	s := v.sow()
+	taskNamed(s, "a1").Done = true
+	taskNamed(s, "a2").Ignored = true
+	a3 := taskNamed(s, "a3")
+	a3.Session = "pb-x"
+	u.sowRuns = map[string]*sowRun{v.id: {compID: c.ID, sowID: v.id, playing: true, taskID: a3.ID, session: "pb-x"}}
+
+	u.sowAgentDone("pb-x")
+	r := u.sowRuns[v.id]
+	if !a3.Done || a3.inProgress() || a3.Session != "" {
+		t.Fatalf("a3 done=%v session=%q after it finished", a3.Done, a3.Session)
+	}
+	if r.playing || r.running() {
+		t.Fatalf("run playing=%v running=%v after its phase ended", r.playing, r.running())
+	}
+	if len(u.TerminalTabs()) != 0 {
+		t.Fatal("the next phase was started")
+	}
+}
+
+func TestSoWPhaseFinished(t *testing.T) {
+	p := &SoWPhase{Tasks: []*SoWTask{{Text: "a", Done: true}, {Text: "b", Ignored: true}}}
+	if !p.finished() {
+		t.Fatal("a phase with only done and ignored tasks isn't finished")
+	}
+	p.Tasks = append(p.Tasks, &SoWTask{Text: "c"})
+	if p.finished() {
+		t.Fatal("a phase with a task to do is finished")
+	}
+}
+
+// Detaching ends the terminal but not the session: the run stays tied.
+func TestSoWDetachKeepsRun(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	fakeSessions(t, "pb-x")
+	v := playTestSoW(t, u, c)
+	task := taskNamed(v.sow(), "a1")
+	task.Session = "pb-x"
+	u.sowRuns = map[string]*sowRun{v.id: {compID: c.ID, sowID: v.id, playing: true, taskID: task.ID, session: "pb-x"}}
+	u.sowTerminalEnded("pb-x")
+	if r := u.sowRuns[v.id]; !r.playing || !r.running() || !task.inProgress() {
+		t.Fatalf("run %+v in progress=%v after detaching", r, task.inProgress())
+	}
+}
+
+func TestSoWTerminalGoneClearsInProgress(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	fakeSessions(t)
+	v := playTestSoW(t, u, c)
+	task := taskNamed(v.sow(), "a1")
+	task.Session = "pb-x"
+	u.sowRuns = map[string]*sowRun{v.id: {compID: c.ID, sowID: v.id, playing: true, taskID: task.ID, session: "pb-x"}}
+	u.sowTerminalEnded("pb-x")
+	if task.inProgress() || task.Done {
+		t.Fatalf("task session=%q done=%v after its session ended", task.Session, task.Done)
+	}
+}
+
+// After a restart an in-progress task is tied back to its live session as
+// a paused run; one whose session has gone loses the mark.
+func TestSoWRestoreRuns(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	fakeSessions(t, "pb-live")
+	v := playTestSoW(t, u, c)
+	s := v.sow()
+	a1 := taskNamed(s, "a1")
+	a1.Session = "pb-live"
+	other, err := u.board.EnsureContext("c:" + c.ID).AddSoW("Other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := other.AddPhase("P").AddTask("gone")
+	gone.Session = "pb-gone"
+	u.sowRuns = nil
+
+	u.restoreSoWRuns()
+	r := u.sowRunOf(v.id)
+	if r == nil || r.playing || r.taskID != a1.ID || r.session != "pb-live" {
+		t.Fatalf("restored run %+v", r)
+	}
+	if !a1.inProgress() {
+		t.Fatal("the live task lost its in-progress mark")
+	}
+	if gone.Session != "" || u.sowRunOf(other.ID) != nil {
+		t.Fatalf("task with a gone session kept %q / got a run", gone.Session)
+	}
+	u.sowAgentDone("pb-live")
+	if !a1.Done || a1.Session != "" {
+		t.Fatalf("restored task done=%v session=%q after the agent finished", a1.Done, a1.Session)
+	}
+}
+
+func TestSoWStatusInProgressWhenStarted(t *testing.T) {
+	s := &SoW{}
+	task := s.AddPhase("P").AddTask("a")
+	if s.status() != sowStatusNotStarted {
+		t.Fatalf("status %q", s.status())
+	}
+	task.Session = "pb-x"
+	if s.status() != sowStatusInProgress {
+		t.Fatalf("status %q with a task in progress", s.status())
+	}
 }

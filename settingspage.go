@@ -93,6 +93,8 @@ func (p *settingsPage) load() {
 	if s.AgentInOSTerminal {
 		agentWhere.SetSelectedIndex(1)
 	}
+	guardC := widget.NewCheck("Ask before every prompt is sent to an agent", nil)
+	guardC.SetChecked(s.PromptGuard)
 	agentModels := u.agentModelSettings()
 
 	origZoom := textZoom(u.app)
@@ -152,6 +154,7 @@ func (p *settingsPage) load() {
 		widget.NewFormItem("Start agents in", agentWhere),
 		widget.NewFormItem("Agent terminal command", agentTermE),
 		widget.NewFormItem("Extra context", extraE),
+		widget.NewFormItem("Prompt guard", guardC),
 	}, agentModels.items...), widget.NewFormItem("", help))...)
 	p.body.Objects = []fyne.CanvasObject{form}
 	p.body.Refresh()
@@ -178,6 +181,7 @@ func (p *settingsPage) load() {
 		s.AgentCmd = strings.TrimSpace(agentE.Text)
 		s.AgentTerminalCmd = strings.TrimSpace(agentTermE.Text)
 		s.ExtraContext = strings.TrimSpace(extraE.Text)
+		s.PromptGuard = guardC.Checked
 		s.AgentInOSTerminal = agentWhere.SelectedIndex() == 1
 		agentModels.save()
 		if abs := graphSel.SelectedIndex() == 1; abs != s.GraphAbsolute {

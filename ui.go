@@ -177,6 +177,7 @@ func newUI(a fyne.App, b *Board) *ui {
 	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyP, Modifier: fyne.KeyModifierShortcutDefault},
 		func(fyne.Shortcut) { u.componentSwitcher() })
 	u.win.Canvas().AddShortcut(viewSwitcherShortcut, func(fyne.Shortcut) { u.viewSwitcher() })
+	u.win.Canvas().AddShortcut(graphShortcut, func(fyne.Shortcut) { u.setView(viewGraph) })
 	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyK, Modifier: fyne.KeyModifierShortcutDefault},
 		func(fyne.Shortcut) { u.projectSwitcher() })
 	u.win.Canvas().AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyBackslash, Modifier: fyne.KeyModifierShortcutDefault},

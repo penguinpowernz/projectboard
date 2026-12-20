@@ -146,11 +146,17 @@ func (u *ui) sowSendNext(r *sowRun) {
 		r.playing = false
 		return
 	}
-	tab := u.openTab(c, tabSpec{title: agentName(u.board), argv: argv, task: t.ID})
-	r.taskID, r.session = t.ID, tab.Session
-	s.touch()
-	u.save()
-	u.toast.show("Sent to " + agentName(u.board) + ": " + clip(oneLine(t.Text), 60))
+	u.launchAgent(c, prompt, func() {
+		tab := u.openTab(c, tabSpec{title: agentName(u.board), argv: argv, task: t.ID})
+		r.taskID, r.session = t.ID, tab.Session
+		s.touch()
+		u.save()
+		u.toast.show("Sent to " + agentName(u.board) + ": " + clip(oneLine(t.Text), 60))
+	}, func() {
+		r.playing = false
+		u.sowRunChanged(r.sowID)
+		u.toast.show("Prompt denied; statement of work paused")
+	})
 }
 
 // sowAgentDone runs when the agent in session reports it has finished.

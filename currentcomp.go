@@ -23,6 +23,11 @@ import (
 // currentComponentShortcut (Ctrl+G) shows the current component's actions.
 var currentComponentShortcut = &desktop.CustomShortcut{KeyName: fyne.KeyG, Modifier: fyne.KeyModifierShortcutDefault}
 
+// graphShortcut (Ctrl+Shift+G) goes to the graph page, from anywhere, even
+// inside a terminal.
+var graphShortcut = &desktop.CustomShortcut{KeyName: fyne.KeyG,
+	Modifier: fyne.KeyModifierShortcutDefault | fyne.KeyModifierShift}
+
 // currentComponent is the last component selected, or nil if there is none
 // (or it has since been removed).
 func (u *ui) currentComponent() *Component {

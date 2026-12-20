@@ -805,6 +805,23 @@ func (u *ui) viewSwitcher() {
 		{"Debian packages", func() { u.setView(viewDebPkgs) }},
 		{"Settings", func() { u.setView(viewSettings) }},
 	}
+	state := "off"
+	if u.board.Settings.PromptGuard {
+		state = "on"
+	}
+	views = append(views, struct {
+		name string
+		open func()
+	}{"Toggle prompt guard (currently " + state + ")", func() {
+		set := &u.board.Settings
+		set.PromptGuard = !set.PromptGuard
+		u.save()
+		if set.PromptGuard {
+			u.toast.show("Prompt guard on")
+		} else {
+			u.toast.show("Prompt guard off")
+		}
+	}})
 	items := make([]switcherItem, len(views))
 	for i, v := range views {
 		items[i] = switcherItem{label: v.name, match: v.name, color: color.Transparent}

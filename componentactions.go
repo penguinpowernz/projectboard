@@ -74,6 +74,11 @@ func (u *ui) componentKeyActions(c *Component) []keyAction {
 		deb := keyAction{key: 'b', label: "Debian package info", short: "Debian", icon: theme.DownloadIcon(), run: func() { u.showDebianModal(c) }}
 		acts = append(acts[:3], append([]keyAction{deb}, acts[3:]...)...)
 	}
+	// g shows the git status, only for a component in a git repository
+	// (gitmodal.go).
+	if isGitRepoQuick(c.Path) {
+		acts = append(acts, keyAction{key: 'g', label: "Git status", short: "Git", icon: theme.StorageIcon(), run: func() { u.showGitModal(c) }})
+	}
 	return acts
 }
 

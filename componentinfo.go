@@ -68,6 +68,8 @@ type infoPage struct {
 	sections []*ctxSection
 	adds     []*pageEntry
 
+	listEmpty map[string]bool
+	middles   []*fyne.Container // each section's list area, collapsing when empty
 	termCard  fyne.CanvasObject // the running terminals card, hidden when there are none
 	termList  *fyne.Container
 	termPanes []tmuxPane // what tmux last said (setTaskTerms), for the terminals card
@@ -131,8 +133,10 @@ func (u *ui) buildInfoPage() *infoPage {
 		})
 	}
 	all := ctxSections()
+	listEmpty := map[string]bool{} // by section id, kept by load
+	p.listEmpty = listEmpty
 	tall := func(s *section) fyne.CanvasObject {
-		return infoCardTall(container.NewBorder(s.head, nil, nil, nil, s.body), infoCardHeight, func() bool { return s.open })
+		return infoCardTall(container.NewBorder(s.head, nil, nil, nil, s.body), infoCardHeight, func() bool { return s.open && !listEmpty[s.id] })
 	}
 	for _, i := range infoSectionOrder {
 		s := all[i]
@@ -146,9 +150,13 @@ func (u *ui) buildInfoPage() *infoPage {
 		}
 		scroll := container.NewVScroll(s.list)
 		scroll.SetMinSize(fyne.NewSize(0, 120*k))
+		// The middle collapses to nothing while the section has no items.
+		middle := container.New(&collapseLayout{empty: func() bool { return len(s.list.Objects) == 0 }}, scroll)
+		p.middles = append(p.middles, middle)
+		listEmpty[s.id] = true
 		p.sections = append(p.sections, s)
 		p.adds = append(p.adds, add)
-		p.list.add(s.id, s.title, container.NewBorder(nil, add, nil, nil, scroll), tall)
+		p.list.add(s.id, s.title, container.NewBorder(nil, add, nil, nil, middle), tall)
 	}
 	p.list.load()
 	// The README from the component's folder, across the first two columns.
@@ -422,7 +430,12 @@ func (p *infoPage) refresh() {
 			s.list.Add(p.u.ctxItemRow(key, s, it, p.changed))
 		}
 		s.list.Refresh()
+		p.listEmpty[s.id] = len(items) == 0
 	}
+	for _, m := range p.middles {
+		m.Refresh()
+	}
+	p.list.Refresh()
 
 	wiki := ""
 	if ctx != nil {
@@ -817,4 +830,28 @@ func (e *pageWikiEntry) TypedShortcut(s fyne.Shortcut) {
 func isLockShortcut(s fyne.Shortcut) bool {
 	cs, ok := s.(*desktop.CustomShortcut)
 	return ok && cs.KeyName == fyne.KeyT && cs.Modifier == fyne.KeyModifierShortcutDefault
+}
+
+// collapseLayout stacks its objects at full size, asking for no space at
+// all while empty reports true.
+type collapseLayout struct {
+	empty func() bool
+}
+
+func (l *collapseLayout) Layout(objs []fyne.CanvasObject, size fyne.Size) {
+	for _, o := range objs {
+		o.Move(fyne.NewPos(0, 0))
+		o.Resize(size)
+	}
+}
+
+func (l *collapseLayout) MinSize(objs []fyne.CanvasObject) fyne.Size {
+	var min fyne.Size
+	if l.empty != nil && l.empty() {
+		return min
+	}
+	for _, o := range objs {
+		min = min.Max(o.MinSize())
+	}
+	return min
 }

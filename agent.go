@@ -345,12 +345,14 @@ func (u *ui) startAgentTitled(c *Component, title, task, taskID string, ch Agent
 		showErr(errors.New("the agent task is empty"), u.win)
 		return
 	}
-	if u.board.Settings.AgentInOSTerminal {
-		runCommandArgs(u.board.AgentTerminalCmd(), c.Path, argv,
-			append(c.EnvPairs(), "AGENT_TASK="+strings.TrimSpace(task)), u.commandErr)
-		return
-	}
-	u.openTab(c, tabSpec{title: title, argv: argv, task: taskID})
+	u.launchAgent(c, task, func() {
+		if u.board.Settings.AgentInOSTerminal {
+			runCommandArgs(u.board.AgentTerminalCmd(), c.Path, argv,
+				append(c.EnvPairs(), "AGENT_TASK="+strings.TrimSpace(task)), u.commandErr)
+			return
+		}
+		u.openTab(c, tabSpec{title: title, argv: argv, task: taskID})
+	}, nil)
 }
 
 // agentName is the agent's program name for labels, e.g. "claude".

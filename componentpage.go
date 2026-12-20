@@ -411,6 +411,10 @@ func (u *ui) addTerminalShortcuts(term *terminal.Terminal) {
 	// the terminal (the terminal would get ^T as well as the shortcut).
 	term.AddShortcut(terminalListShortcut, func(fyne.Shortcut) { u.terminalList() })
 	term.AddShortcut(viewSwitcherShortcut, func(fyne.Shortcut) { u.viewSwitcher() })
+	term.AddShortcut(graphShortcut, func(s fyne.Shortcut) {
+		swallowTerminalCtrlKey(s) // ^G mustn't reach the program too
+		u.setView(viewGraph)
+	})
 	term.AddShortcut(terminalUnfocusShortcut, func(fyne.Shortcut) { u.focusTerminalPage() })
 	term.AddShortcut(currentComponentShortcut, func(s fyne.Shortcut) {
 		swallowTerminalCtrlKey(s) // ^G mustn't reach the program too

@@ -58,6 +58,10 @@ type Settings struct {
 	// The task's text is added as one more argument. Empty means "claude".
 	AgentCmd string `json:"agent_cmd,omitempty"`
 
+	// PromptGuard asks, in a modal showing the full prompt, before any
+	// prompt is sent to an agent (promptlog.go).
+	PromptGuard bool `json:"prompt_guard,omitempty"`
+
 	// ExtraContext is text (e.g. "never install an npm package") added to
 	// the end of every prompt handed to an agent. Empty adds nothing.
 	ExtraContext string `json:"extra_context,omitempty"`

@@ -220,3 +220,18 @@ func TestInfoPageCardHeight(t *testing.T) {
 		t.Fatalf("tall card min size %v, want 40x150", got)
 	}
 }
+
+// TestCollapseLayout checks the list area asks for no space while empty.
+func TestCollapseLayout(t *testing.T) {
+	r := canvas.NewRectangle(nil)
+	r.SetMinSize(fyne.NewSize(40, 100))
+	empty := true
+	l := &collapseLayout{empty: func() bool { return empty }}
+	if got := l.MinSize([]fyne.CanvasObject{r}); got.Height != 0 {
+		t.Fatalf("empty min size %v, want zero", got)
+	}
+	empty = false
+	if got := l.MinSize([]fyne.CanvasObject{r}); got.Height != 100 {
+		t.Fatalf("filled min size %v, want 100 high", got)
+	}
+}

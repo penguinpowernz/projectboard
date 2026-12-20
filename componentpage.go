@@ -84,21 +84,26 @@ func (u *ui) buildComponentPage() *componentPage {
 	cp.path = NewPathLabel("")
 	cp.hint = widget.NewLabel(termPageHint)
 	cp.hint.Importance = widget.LowImportance
+	cp.hint.Wrapping = fyne.TextWrapWord
+	// The help text sits at the bottom in a short scrollbox, in case it is
+	// too long for the window.
+	hintBox := container.NewVScroll(cp.hint)
+	hintBox.SetMinSize(fyne.NewSize(0, 48))
 	cp.task = newIconButton("", theme.ListIcon(), u.goToShownTabTask)
 	cp.task.Importance = widget.LowImportance
 	cp.task.Hide()
 	cp.kill = u.newTermKillButton()
-	head := container.NewBorder(nil, nil, back, container.NewHBox(cp.task, cp.kill.b, cp.hint),
+	head := container.NewBorder(nil, nil, back, container.NewHBox(cp.task, cp.kill.b),
 		container.NewGridWithColumns(2, cp.title, cp.path))
 	cp.body = container.NewStack()
 	cp.focus = newTermPageFocus(u)
 	// The focus widget sits behind everything, as on the component page.
-	cp.pane = container.NewStack(cp.focus, container.NewBorder(head, nil, nil, nil, cp.body))
+	cp.pane = container.NewStack(cp.focus, container.NewBorder(head, container.NewVBox(widget.NewSeparator(), hintBox), nil, nil, cp.body))
 	cp.pane.Hide()
 	return cp
 }
 
-// termPageHint is shown in the terminal page's header.
+// termPageHint is shown in a scrollbox at the bottom of the terminal page.
 const termPageHint = "Ctrl+PgUp/PgDn: switch tab · Ctrl+Shift+B: leave terminal · then ←/→ PgUp/PgDn: switch · n: new · x: kill · a: agent tasks · b: back · Tab: terminal"
 
 // terminalUnfocusShortcut (Ctrl+Shift+B), typed in a terminal, gives the

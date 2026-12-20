@@ -249,3 +249,56 @@ func TestRemoteTasksEndpoint(t *testing.T) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
+
+func TestRemoteStatusFrom(t *testing.T) {
+	snap := remoteSnapshot{Components: []remoteapi.Component{{ID: "c1", Name: "One"}, {ID: "c2", Name: "Two"}}}
+	panes := []tmuxPane{
+		{Session: tabSession("c2", 1), Title: "other", Task: "x1", State: "active", Activity: 5},
+		{Session: tabSession("c1", 2), Task: "t2, t3,t2", State: "done", Activity: 20},
+		{Session: "unrelated", Task: "z"},
+		{Session: tabSession("c1", 1), Title: "main", Activity: 10},
+	}
+	got := remoteStatusFrom(snap, panes)
+	want := []remoteapi.Terminal{
+		{ComponentID: "c1", ComponentName: "One", Session: tabSession("c1", 1), Title: "main", State: remoteapi.StatusRunning, Activity: 10},
+		{ComponentID: "c1", ComponentName: "One", Session: tabSession("c1", 2), TaskIDs: []string{"t2", "t3"}, State: remoteapi.StatusIdle, Activity: 20},
+		{ComponentID: "c2", ComponentName: "Two", Session: tabSession("c2", 1), Title: "other", TaskIDs: []string{"x1"}, State: remoteapi.StatusActive, Activity: 5},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+	if got := remoteStatusFrom(snap, nil); got == nil || len(got) != 0 {
+		t.Errorf("no panes: want empty non-nil, got %#v", got)
+	}
+}
+
+func TestRemoteStatusEndpoint(t *testing.T) {
+	b := &Board{path: filepath.Join(t.TempDir(), "board.json")}
+	b.Settings.RemoteAPI.Devices = []*RemoteDevice{{ID: "d1", TokenHash: remoteTokenHash("secret")}}
+	r := newRemoteServer(&ui{board: b})
+	r.rboard = &fakeRemoteBoard{snap: remoteSnapshot{Components: []remoteapi.Component{{ID: "c1", Name: "One"}}}}
+	r.panes = func() []tmuxPane {
+		return []tmuxPane{{Session: tabSession("c1", 1), Task: "t1", State: "attention", Activity: 7}}
+	}
+	h := r.handler()
+	req := httptest.NewRequest("GET", "/api/v1/status", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no token: %d", rec.Code)
+	}
+	req.Header.Set("Authorization", "Bearer d1.secret")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("valid: %d %s", rec.Code, rec.Body)
+	}
+	var got []remoteapi.Terminal
+	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	want := []remoteapi.Terminal{{ComponentID: "c1", ComponentName: "One", Session: tabSession("c1", 1), TaskIDs: []string{"t1"}, State: remoteapi.StatusAttention, Activity: 7}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}

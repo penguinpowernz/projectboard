@@ -163,6 +163,7 @@ func (r *remoteServer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/ping", r.handlePing)
 	mux.HandleFunc("GET /api/v1/board", r.handleBoard)
 	mux.HandleFunc("GET /api/v1/components/{id}/tasks", r.handleTasks)
+	mux.HandleFunc("GET /api/v1/status", r.handleStatus)
 	mux.HandleFunc("POST /api/v1/pair", r.handlePair)
 	mux.HandleFunc("POST /api/v1/pair/{pair_id}/confirm", r.handlePairConfirm)
 }

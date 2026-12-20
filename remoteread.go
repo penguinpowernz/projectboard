@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"sort"
 
 	"github.com/penguinpowernz/projectboard/remoteapi"
 )
@@ -137,4 +138,54 @@ func (r *remoteServer) handleTasks(w http.ResponseWriter, req *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(tasks)
+}
+
+// remoteStatusFrom builds the GET /api/v1/status answer: every tmux pane that
+// is one of a board component's terminals, in the board's component order and
+// then tab order. State is the terminal's hook state as a status (running
+// when no hook has reported). Panes that belong to no component are not board
+// terminals and are left out.
+func remoteStatusFrom(s remoteSnapshot, panes []tmuxPane) []remoteapi.Terminal {
+	type found struct {
+		term remoteapi.Terminal
+		comp int
+		tab  int
+	}
+	var fs []found
+	for _, p := range panes {
+		for i, c := range s.Components {
+			n, ok := parseTabSession(c.ID, p.Session)
+			if !ok {
+				continue
+			}
+			fs = append(fs, found{remoteapi.Terminal{
+				ComponentID:   c.ID,
+				ComponentName: c.Name,
+				Session:       p.Session,
+				Title:         p.Title,
+				TaskIDs:       splitTasks(p.Task),
+				State:         remoteTaskStatus(false, true, p.State),
+				Activity:      p.Activity,
+			}, i, n})
+			break
+		}
+	}
+	sort.SliceStable(fs, func(a, b int) bool {
+		if fs[a].comp != fs[b].comp {
+			return fs[a].comp < fs[b].comp
+		}
+		return fs[a].tab < fs[b].tab
+	})
+	out := make([]remoteapi.Terminal, len(fs))
+	for i, f := range fs {
+		out[i] = f.term
+	}
+	return out
+}
+
+// handleStatus answers GET /api/v1/status.
+func (r *remoteServer) handleStatus(w http.ResponseWriter, req *http.Request) {
+	snap := r.board().Snapshot()
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(remoteStatusFrom(snap, r.tmuxList()))
 }

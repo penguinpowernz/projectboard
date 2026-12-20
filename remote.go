@@ -38,7 +38,8 @@ type remoteServer struct {
 	cfg    RemoteAPISettings
 	listen func(addr string) (net.Listener, error) // net.Listen; swapped in tests
 
-	bad badTokens // failed-auth counts per remote IP
+	bad  badTokens  // failed-auth counts per remote IP
+	pair pairWindow // open while the Pair a phone dialog is
 }
 
 func newRemoteServer(u *ui) *remoteServer {
@@ -50,6 +51,7 @@ func (r *remoteServer) hooks() remoteHooks {
 	return remoteHooks{
 		ListenURL: func() string { r.mu.Lock(); defer r.mu.Unlock(); return r.url },
 		ListenErr: func() error { r.mu.Lock(); defer r.mu.Unlock(); return r.err },
+		Pair:      r.showPair,
 		Apply:     r.apply,
 	}
 }

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 )
 
@@ -18,5 +20,23 @@ func TestCurrentBranch(t *testing.T) {
 	}
 	if b := currentBranch(dir); b != "feat" {
 		t.Fatalf("got %q, want feat", b)
+	}
+}
+
+func TestBranchLabelDirtyAsterisk(t *testing.T) {
+	dir := t.TempDir()
+	for _, a := range [][]string{{"init", "-q", "-b", "feat"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"}} {
+		if _, err := runGit(dir, a...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b := branchLabel(dir); b != "feat" {
+		t.Fatalf("clean: got %q", b)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if b := branchLabel(dir); b != "feat*" {
+		t.Fatalf("dirty: got %q", b)
 	}
 }

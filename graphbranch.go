@@ -40,6 +40,20 @@ func currentBranch(dir string) string {
 	return b
 }
 
+// branchLabel is the branch checked out in dir, with a trailing asterisk
+// when the working tree has uncommitted changes. "" when dir isn't in a
+// git repository.
+func branchLabel(dir string) string {
+	b := currentBranch(dir)
+	if b == "" {
+		return ""
+	}
+	if out, err := runGit(dir, "status", "--porcelain"); err == nil && len(strings.TrimSpace(string(out))) > 0 {
+		b += "*"
+	}
+	return b
+}
+
 // toggleBranches shows or hides the branch labels.
 func (g *GraphView) toggleBranches() {
 	g.showBranches = !g.showBranches
@@ -61,7 +75,7 @@ func (g *GraphView) pollBranches() {
 	go func() {
 		found := map[string]string{}
 		for id, p := range paths {
-			if b := currentBranch(p); b != "" {
+			if b := branchLabel(p); b != "" {
 				found[id] = b
 			}
 		}

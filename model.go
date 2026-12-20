@@ -91,6 +91,30 @@ type Settings struct {
 	AgentModels map[string]AgentModelConfig `json:"agent_models,omitempty"`
 	// AgentLast is the model and effort last chosen, by agent provider.
 	AgentLast map[string]AgentChoice `json:"agent_last,omitempty"`
+
+	// RemoteAPI is the HTTP API the phone app talks to. It is off until
+	// turned on in the settings.
+	RemoteAPI RemoteAPISettings `json:"remote_api,omitempty"`
+}
+
+// RemoteAPISettings configures the HTTP API served to the phone app.
+type RemoteAPISettings struct {
+	Enabled bool `json:"enabled,omitempty"`
+	// Addr is the listen address, e.g. ":8443".
+	Addr string `json:"addr,omitempty"`
+	// Devices are the paired phones.
+	Devices []*RemoteDevice `json:"devices,omitempty"`
+}
+
+// RemoteDevice is a phone paired with the remote API. Only the hex SHA-256
+// of its token is stored, never the token itself.
+type RemoteDevice struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name,omitempty"`
+	TokenHash string    `json:"token_hash"`
+	PairedAt  time.Time `json:"paired_at"`
+	LastSeen  time.Time `json:"last_seen,omitempty"`
+	LastAddr  string    `json:"last_addr,omitempty"`
 }
 
 // Defaults for the agent settings, used when they are left empty.

@@ -105,3 +105,45 @@ func TestRemoteMuxPatterns(t *testing.T) {
 		t.Fatalf("unknown path: got %d", rec.Code)
 	}
 }
+
+// The API is TLS-only and presents the self-signed certificate generated
+// next to board.json.
+func TestRemoteServesTLSWithSelfSignedCert(t *testing.T) {
+	b := &Board{path: filepath.Join(t.TempDir(), "board.json")}
+	r := newRemoteServer(&ui{board: b})
+	t.Cleanup(r.stop)
+	r.apply(RemoteAPISettings{Enabled: true, Addr: "127.0.0.1:0"})
+	if err := r.hooks().ListenErr(); err != nil {
+		t.Fatal(err)
+	}
+	u := r.hooks().ListenURL()
+	if !strings.HasPrefix(u, "https://") {
+		t.Fatalf("url %q is not https", u)
+	}
+	addr := strings.TrimPrefix(u, "https://")
+
+	conn, err := tls.Dial("tcp", addr, &tls.Config{InsecureSkipVerify: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	certs := conn.ConnectionState().PeerCertificates
+	conn.Close()
+	if len(certs) != 1 || certs[0].Subject.CommonName != "projectboard" {
+		t.Fatalf("unexpected certificate chain: %v", certs)
+	}
+
+	// A client that trusts only the system roots must refuse it.
+	c := &http.Client{Timeout: 2 * time.Second}
+	if _, err := c.Get(u + "/nothing"); err == nil {
+		t.Fatal("self-signed cert accepted by default verification")
+	}
+
+	// Plain HTTP gets no API answer.
+	resp, err := c.Get("http://" + addr + "/nothing")
+	if err == nil {
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("plain HTTP answered %d", resp.StatusCode)
+		}
+	}
+}

@@ -302,3 +302,38 @@ func TestRemoteStatusEndpoint(t *testing.T) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
+
+// TestRemoteTasksFromStatusTable runs every row of the status table through
+// canned tmux panes: waiting, done, running, active, idle and attention.
+func TestRemoteTasksFromStatusTable(t *testing.T) {
+	snap := remoteSnapshot{
+		Components: []remoteapi.Component{{ID: "c1"}},
+		Tasks: map[string][]remoteapi.Task{"c1": {
+			rtask("waiting", false), rtask("done", true), rtask("running", false),
+			rtask("active", false), rtask("idle", false), rtask("attention", false),
+		}},
+	}
+	panes := []tmuxPane{
+		{Session: tabSession("c1", 1), Task: "running"},
+		{Session: tabSession("c1", 2), Task: "active", State: "active"},
+		{Session: tabSession("c1", 3), Task: "idle", State: "done"},
+		{Session: tabSession("c1", 4), Task: "attention", State: "attention"},
+	}
+	want := map[string]string{
+		"waiting":   remoteapi.StatusWaiting,
+		"done":      remoteapi.StatusDone,
+		"running":   remoteapi.StatusRunning,
+		"active":    remoteapi.StatusActive,
+		"idle":      remoteapi.StatusIdle,
+		"attention": remoteapi.StatusAttention,
+	}
+	got, _ := remoteTasksFrom(snap, "c1", panes)
+	if len(got) != len(want) {
+		t.Fatalf("got %d tasks", len(got))
+	}
+	for _, tk := range got {
+		if tk.Status != want[tk.ID] {
+			t.Errorf("%s: got %q, want %q", tk.ID, tk.Status, want[tk.ID])
+		}
+	}
+}

@@ -800,6 +800,7 @@ func (u *ui) viewSwitcher() {
 		{"Agent tasks", func() { u.setView(viewAgentTasks) }},
 		{"Research tasks", func() { u.setView(viewResearch) }},
 		{"Reminders", func() { u.setView(viewReminders) }},
+		{"Statements of work", func() { u.setView(viewSoWs) }},
 		{"Terminals", func() { u.setView(viewTerminals) }},
 		{"Debian packages", func() { u.setView(viewDebPkgs) }},
 		{"Settings", func() { u.setView(viewSettings) }},

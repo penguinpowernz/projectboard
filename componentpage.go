@@ -366,6 +366,7 @@ func (u *ui) addTerminalTab(c *Component, set *termSet, n int, spec tabSpec) *te
 	if dir != "" {
 		args = append(args, "-c", dir) // only applies when the session is created
 	}
+	args = append(args, tmuxEnvArgs(c.EnvPairs())...) // likewise
 	if len(argv) > 0 {
 		// tmux runs a lone shell-command with the default shell, so the
 		// words are quoted to reach the program exactly as given.

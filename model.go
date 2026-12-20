@@ -36,6 +36,10 @@ type Component struct {
 
 	CustomLabel string `json:"custom_label,omitempty"`
 	CustomCmd   string `json:"custom_cmd,omitempty"`
+
+	// Env is KEY=VALUE lines given to terminals started under the
+	// component (envvars.go).
+	Env string `json:"env,omitempty"`
 }
 
 // Settings holds the board-wide default commands.
@@ -479,6 +483,17 @@ type ContextItem struct {
 	// Agent is the model and effort an agent task was last started with
 	// (nil if never), the start dialog's preset for it.
 	Agent *AgentChoice `json:"agent,omitempty"`
+
+	// Reminder fields (reminders.go), all optional so older boards load
+	// unchanged: Due is the due date (Unix seconds, 0 for none),
+	// RemindBefore the minutes before it to remind at (e.g. 1440, 480, 10),
+	// Channels where to deliver ("desktop", "phone", "sms"; none means
+	// desktop) and Fired the offsets already delivered, so a restart
+	// doesn't repeat them.
+	Due          int64    `json:"due,omitempty"`
+	RemindBefore []int    `json:"remind_before,omitempty"`
+	Channels     []string `json:"channels,omitempty"`
+	Fired        []int    `json:"fired,omitempty"`
 }
 
 // setDone ticks it done or open, noting when it was closed.

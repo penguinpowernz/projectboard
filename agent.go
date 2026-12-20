@@ -347,7 +347,7 @@ func (u *ui) startAgentTitled(c *Component, title, task, taskID string, ch Agent
 	}
 	if u.board.Settings.AgentInOSTerminal {
 		runCommandArgs(u.board.AgentTerminalCmd(), c.Path, argv,
-			[]string{"AGENT_TASK=" + strings.TrimSpace(task)}, u.commandErr)
+			append(c.EnvPairs(), "AGENT_TASK="+strings.TrimSpace(task)), u.commandErr)
 		return
 	}
 	u.openTab(c, tabSpec{title: title, argv: argv, task: taskID})

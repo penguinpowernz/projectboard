@@ -47,6 +47,7 @@ func main() {
 	a := app.NewWithID("io.github.penguinpowernz.projectboard")
 	u := newUI(a, board)
 	u.listen()
+	u.startReminders()
 	tray := u.setupTray()
 	if !*hidden || !tray {
 		u.showWindow()

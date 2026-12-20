@@ -53,7 +53,10 @@ func (u *ui) componentKeyActions(c *Component) []keyAction {
 		{key: 'p', label: "Show README", short: "README", icon: theme.FileTextIcon(), run: func() { u.showReadmeModal(c) }},
 		{key: 't', label: "Terminal…", short: "Terminal…", icon: theme.ComputerIcon(), sub: []keyAction{
 			{key: 't', label: "Open embedded terminal", short: "Embedded", icon: theme.ComputerIcon(), run: func() { u.showComponentPage(c) }},
-			cmd('o', "Open OS terminal", "OS terminal", theme.ComputerIcon(), u.board.TerminalCmd(c)),
+			{key: 'o', label: "Open OS terminal", short: "OS terminal", icon: theme.ComputerIcon(),
+				run:      func() { runCommandArgs(u.board.TerminalCmd(c), c.Path, nil, c.EnvPairs(), u.commandErr) },
+				disabled: strings.TrimSpace(u.board.TerminalCmd(c)) == ""},
+			{key: 'e', label: "Environment variables…", short: "Env vars", icon: theme.DocumentCreateIcon(), run: func() { u.envDialog(c) }},
 		}},
 		{key: 'a', label: "Start agent on a task…", short: "Agent", icon: theme.ListIcon(), run: func() { u.agentTaskPicker(c) }},
 		{key: 'd', label: "Documents", short: "Docs", icon: theme.DocumentIcon(), run: func() { u.showDocsPage(c) }},

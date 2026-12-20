@@ -408,7 +408,11 @@ func (d *contextDrawer) itemRow(s *ctxSection, it *ContextItem) fyne.CanvasObjec
 // sections, its text, and edit and delete buttons. changed runs after the
 // item is edited, ticked or removed.
 func (u *ui) ctxItemRow(key string, s *ctxSection, it *ContextItem, changed func()) fyne.CanvasObject {
-	lbl := widget.NewLabel(it.Text)
+	text := it.Text
+	if sum := reminderSummary(it); sum != "" && s.id == "reminders" {
+		text += "  (" + sum + ")"
+	}
+	lbl := widget.NewLabel(text)
 	lbl.Wrapping = fyne.TextWrapWord
 	if it.Done {
 		lbl.Importance = widget.LowImportance
@@ -457,10 +461,18 @@ func (u *ui) editCtxItem(key string, s *ctxSection, it *ContextItem, changed fun
 		return nil
 	}
 	var dlg *formDialog
-	dlg = newFormDialog("Edit "+s.noun, "Save", "Cancel", []*widget.FormItem{
-		widget.NewFormItem("Text", newLargeField(u.app, e)),
-	}, func(ok bool) {
+	fields := []*widget.FormItem{widget.NewFormItem("Text", newLargeField(u.app, e))}
+	applyExtra := func() bool { return true }
+	if s.id == "reminders" {
+		var extra []*widget.FormItem
+		extra, applyExtra = reminderFields(it)
+		fields = append(fields, extra...)
+	}
+	dlg = newFormDialog("Edit "+s.noun, "Save", "Cancel", fields, func(ok bool) {
 		if !ok || !u.board.hasContextOwner(key) || !ctxHasItem(u.board.ContextFor(key), s, it) {
+			return
+		}
+		if !applyExtra() {
 			return
 		}
 		it.Text = strings.TrimSpace(e.Text)

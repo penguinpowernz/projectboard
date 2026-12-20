@@ -74,6 +74,7 @@ type ui struct {
 	itemBtns  map[string]*kbButton
 	terms     *terminalsPage // running terminals page (listpages.go)
 	termsBtn  *kbButton
+	sowsPage  *sowsPage    // statements of work page (sowspage.go)
 	debPkgs   *debPkgsPage // Debian packages page (debpkgs.go)
 	debBtn    *kbButton
 	settings  *settingsPage // Settings page (settingspage.go)
@@ -295,8 +296,9 @@ func (u *ui) build() fyne.CanvasObject {
 	u.itemPages = u.buildItemPages()
 	u.terms = u.buildTerminalsPage()
 	u.debPkgs = u.buildDebPkgsPage()
+	u.sowsPage = u.buildSoWsPage()
 	u.settings = u.buildSettingsPage()
-	main := container.NewStack(u.cardsPane, u.graphPane, u.couplingPane, u.foldersPane, u.empty, u.pages.listPane, u.pages.pagePane, u.terms.pane, u.debPkgs.pane, u.settings.pane)
+	main := container.NewStack(u.cardsPane, u.graphPane, u.couplingPane, u.foldersPane, u.empty, u.pages.listPane, u.pages.pagePane, u.terms.pane, u.sowsPage.pane, u.debPkgs.pane, u.settings.pane)
 	for _, iv := range itemViews {
 		main.Add(u.itemPages[iv.view].pane)
 	}
@@ -611,7 +613,7 @@ func (u *ui) setView(v string) {
 		v = viewProjects // no project chosen (e.g. at startup)
 	}
 	if v != viewGraph && v != viewFolders && v != viewCoupling && v != viewProjects && v != viewProject &&
-		v != viewTerminals && v != viewDebPkgs && v != viewSettings && !isItemView(v) {
+		v != viewTerminals && v != viewDebPkgs && v != viewSoWs && v != viewSettings && !isItemView(v) {
 		v = viewCards
 	}
 	if u.sow != nil {
@@ -652,6 +654,7 @@ func (u *ui) setView(v string) {
 		{viewProjects, u.pages.listPane, u.projectsBtn},
 		{viewProject, u.pages.pagePane, nil},
 		{viewTerminals, u.terms.pane, u.termsBtn},
+		{viewSoWs, u.sowsPage.pane, nil},
 		{viewDebPkgs, u.debPkgs.pane, u.debBtn},
 		{viewSettings, u.settings.pane, nil},
 	}
@@ -761,6 +764,11 @@ func (u *ui) refreshGrid() {
 	if isItemView(u.view) {
 		u.empty.Hide()
 		u.refreshItemsPage()
+		return
+	}
+	if u.view == viewSoWs {
+		u.empty.Hide()
+		u.refreshSoWsPage()
 		return
 	}
 	if u.view == viewDebPkgs || u.view == viewSettings {

@@ -133,6 +133,12 @@ type GraphView struct {
 	bgDrag   bool              // a background drag is under way
 	panning  bool              // ... and it pans (rather than draws a box)
 
+	// Multi-selection (graphmulti.go): Ctrl+drag on the background draws a
+	// marquee; dragging any selected node moves them all.
+	multi     []*gnode
+	multiRing []*canvas.Circle
+	marq      *GraphBox // marquee being drawn, world units, or nil
+
 	// Running terminals, as dots beside their components (graphterms.go).
 	terms     map[string][]graphTerm // by component ID, as tmux last said
 	termNodes []*termNode
@@ -170,6 +176,7 @@ func (g *GraphView) Rebuild(projects []*Project, comps []*Component) {
 	g.follow = nil // its node is about to be replaced
 	g.dragNode, g.haloTarget = nil, nil
 	g.endRightDrag() // its nodes are about to be replaced
+	g.setMulti(nil)
 	byProject := map[string]*gnode{}
 
 	abs := g.absolute()
@@ -289,6 +296,9 @@ func (g *GraphView) rebuildObjs() {
 	termsUnder, termsOver := g.termObjs()
 	g.objs = append(g.objs, termsUnder...)
 	g.objs = append(g.objs, g.selRing)
+	for _, c := range g.multiRing {
+		g.objs = append(g.objs, c)
+	}
 	for _, n := range g.nodes {
 		g.objs = append(g.objs, n.w)
 	}
@@ -313,6 +323,7 @@ func (g *GraphView) rebuildObjs() {
 // takes the keyboard so the bar's keys work.
 func (g *GraphView) Select(n *gnode) {
 	hideReadmeHover()
+	g.setMulti(nil)
 	g.setSelection(n)
 	g.rebuildObjs()
 	if n != nil && g.Visible() {
@@ -351,6 +362,10 @@ func (g *GraphView) centreOn(n *gnode) {
 func (g *GraphView) Deselect() {
 	if g.sel != nil {
 		g.Select(nil)
+	} else if len(g.multi) > 0 {
+		g.setMulti(nil)
+		g.rebuildObjs()
+		g.Refresh()
 	}
 }
 
@@ -952,6 +967,7 @@ func (g *GraphView) layoutObjects() {
 	g.layoutTerms()
 	g.layoutBranches()
 	g.layoutSelection()
+	g.layoutMulti()
 	g.layoutHalos()
 	g.layoutHints()
 	for _, e := range g.edges {
@@ -1217,10 +1233,16 @@ func (g *GraphView) MouseUp(ev *desktop.MouseEvent) {
 func (g *GraphView) Dragged(ev *fyne.DragEvent) {
 	if !g.bgDrag {
 		g.bgDrag = true
-		g.panning = !(g.boxMode || shiftHeld())
-		if !g.panning {
+		g.panning = !(g.boxMode || shiftHeld() || ctrlHeld())
+		if !g.panning && !g.boxMode && !shiftHeld() {
+			g.startMarquee(ev)
+		} else if !g.panning {
 			g.startBoxDraw(ev)
 		}
+	}
+	if g.marq != nil {
+		g.dragMarquee(ev)
+		return
 	}
 	if g.drawing != nil {
 		g.dragBoxDraw(ev)
@@ -1237,6 +1259,7 @@ func (g *GraphView) Dragged(ev *fyne.DragEvent) {
 
 func (g *GraphView) DragEnd() {
 	g.bgDrag, g.panning = false, false
+	g.endMarquee()
 	g.endBoxDraw()
 }
 
@@ -1301,6 +1324,11 @@ func (w *nodeWidget) CreateRenderer() fyne.WidgetRenderer {
 }
 
 func (w *nodeWidget) Dragged(ev *fyne.DragEvent) {
+	if w.g.isMulti(w.n) {
+		w.moved = true
+		w.g.dragMulti(ev.Dragged.DX, ev.Dragged.DY)
+		return
+	}
 	if !w.n.dragging {
 		w.n.fromX, w.n.fromY = w.n.x, w.n.y
 	}
@@ -1321,6 +1349,10 @@ func (w *nodeWidget) Dragged(ev *fyne.DragEvent) {
 // goes back to where it was dragged from: the drop only adds the link.
 func (w *nodeWidget) DragEnd() {
 	g := w.g
+	if g.isMulti(w.n) {
+		g.endDragMulti()
+		return
+	}
 	w.n.dragging = false
 	var target *gnode
 	if g.dragNode == w.n { // not if a rebuild replaced the node mid-drag

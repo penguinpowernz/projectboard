@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"image/color"
 	"sort"
 	"strings"
@@ -11,6 +10,8 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/theme"
+
+	"github.com/penguinpowernz/projectboard/remoteapi"
 )
 
 // clockIcon marks an agent task waiting to be run (Material's "schedule").
@@ -315,25 +316,8 @@ func (u *ui) startAgentOnTasks(c *Component, tasks []*ContextItem) {
 	})
 }
 
-// agentTasksText is one prompt asking for all of tasks to be done, each
-// numbered; a single task is its own text.
-func agentTasksText(tasks []string) string {
-	var parts []string
-	for _, t := range tasks {
-		if t = strings.TrimSpace(t); t != "" {
-			parts = append(parts, t)
-		}
-	}
-	if len(parts) == 1 {
-		return parts[0]
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Do each of the following %d tasks.", len(parts))
-	for i, t := range parts {
-		fmt.Fprintf(&b, "\n\nTask %d:\n%s", i+1, t)
-	}
-	return b.String()
-}
+// agentTasksText is remoteapi.TasksText.
+func agentTasksText(tasks []string) string { return remoteapi.TasksText(tasks) }
 
 // startAgentTitled runs the agent on task (the prompt) in c's folder,
 // with title for the terminal tab, which is linked to the context item

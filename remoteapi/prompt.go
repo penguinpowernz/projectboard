@@ -1,6 +1,9 @@
 package remoteapi
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // Extra instructions the agent start dialog can add to an agent task.
 const (
@@ -35,4 +38,24 @@ func Prompt(task string, e Extras) string {
 		return task
 	}
 	return task + "\n\n" + strings.Join(extra, "\n")
+}
+
+// TasksText is one prompt asking for all of tasks to be done, each
+// numbered; a single task is its own text.
+func TasksText(tasks []string) string {
+	var parts []string
+	for _, t := range tasks {
+		if t = strings.TrimSpace(t); t != "" {
+			parts = append(parts, t)
+		}
+	}
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Do each of the following %d tasks.", len(parts))
+	for i, t := range parts {
+		fmt.Fprintf(&b, "\n\nTask %d:\n%s", i+1, t)
+	}
+	return b.String()
 }

@@ -18,3 +18,13 @@ func TestPrompt(t *testing.T) {
 		t.Errorf("all: %q", got)
 	}
 }
+
+func TestTasksText(t *testing.T) {
+	if got := TasksText([]string{" one ", ""}); got != "one" {
+		t.Errorf("single: got %q", got)
+	}
+	got := TasksText([]string{"one", "two\nlines"})
+	if want := "Do each of the following 2 tasks.\n\nTask 1:\none\n\nTask 2:\ntwo\nlines"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

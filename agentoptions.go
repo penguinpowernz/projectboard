@@ -1,8 +1,6 @@
 package main
 
 import (
-	"strings"
-
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
@@ -19,33 +17,8 @@ const (
 	agentSubagentsText = remoteapi.SubagentsText
 )
 
-// agentPrompt is task with the chosen extra instructions after it: the
-// subagents first, then the review before the commit so that its fixes
-// are committed too.
-func agentPrompt(task string, o remoteapi.Extras) string {
-	task = strings.TrimSpace(task)
-	if c := strings.TrimSpace(o.Context); c != "" && task != "" {
-		task += "\n\nAdditional context:\n" + c
-	}
-	var extra []string
-	if o.Subagents {
-		extra = append(extra, agentSubagentsText)
-	}
-	if o.Review {
-		extra = append(extra, agentReviewText)
-	}
-	if o.Commit {
-		if o.Review {
-			extra = append(extra, "After that, commit all the changes, fixes included, to the repository with a relevant commit message.")
-		} else {
-			extra = append(extra, agentCommitText)
-		}
-	}
-	if task == "" || len(extra) == 0 {
-		return task
-	}
-	return task + "\n\n" + strings.Join(extra, "\n")
-}
+// agentPrompt is remoteapi.Prompt, kept so the desktop callers read the same.
+func agentPrompt(task string, o remoteapi.Extras) string { return remoteapi.Prompt(task, o) }
 
 // agentOptions asks, before an agent task is started in c, which extra
 // instructions to give the agent: X expands a box for additional context to append to the prompt (not

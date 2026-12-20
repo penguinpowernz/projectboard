@@ -144,3 +144,20 @@ func TestTerminalPageViewSwitch(t *testing.T) {
 		t.Fatal("choosing a view didn't leave the terminal page")
 	}
 }
+
+// TestTerminalPageLeavesSoWPage checks that showing the terminals while a
+// statement of work page is open takes the SoW page off the window.
+func TestTerminalPageLeavesSoWPage(t *testing.T) {
+	u, c, set := termPageTestUI(t)
+	openTestSoW(t, u, c)
+	if u.sow == nil || !u.sowPane.Visible() {
+		t.Fatal("SoW page not shown")
+	}
+	u.showTermSet(c, set)
+	if u.sow != nil || u.sowPane.Visible() {
+		t.Fatal("SoW page still shown behind the terminal page")
+	}
+	if !u.cpage.pane.Visible() || u.root.Visible() {
+		t.Fatal("terminal page not shown")
+	}
+}

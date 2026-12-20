@@ -94,7 +94,8 @@ type ui struct {
 	taskTerms     map[string]taskTerm // terminal each agent/research task runs in, by task ID (taskterm.go)
 	taskTermsBusy bool                // tmux is being asked for them
 
-	curComp string // ID of the last component selected anywhere: Ctrl+G shows its actions (currentcomp.go)
+	curComp string   // ID of the last component selected anywhere: Ctrl+G shows its actions (currentcomp.go)
+	compMRU []string // component IDs, most recently made current first (currentcomp.go)
 
 	shown   bool // window is on screen rather than hidden in the tray (tray.go)
 	focused bool // app has keyboard focus

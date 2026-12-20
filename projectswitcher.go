@@ -710,7 +710,15 @@ func (u *ui) revealNewProject(p *Project) bool {
 // and the filter matches the project path too, so "web api" can find the
 // "api" component of the "Website" project.
 func (u *ui) componentSwitcher() {
-	comps := append([]*Component(nil), u.board.Components...)
+	all := u.board.Components
+	ids := make([]string, len(all))
+	for i, c := range all {
+		ids[i] = c.ID
+	}
+	var comps []*Component // most recently used first, without the current one
+	for _, i := range orderByMRU(ids, u.compMRU, u.curComp) {
+		comps = append(comps, all[i])
+	}
 	items := make([]switcherItem, len(comps))
 	for i, c := range comps {
 		name := c.Name
@@ -747,7 +755,7 @@ func (u *ui) componentSwitcher() {
 					} else if u.view == viewGraph {
 						u.showInGraph(c)
 					} else {
-						u.curComp = c.ID // the current component (currentcomp.go)
+						u.setCurrentComp(c.ID)
 						u.showGlassActions(c)
 					}
 					return

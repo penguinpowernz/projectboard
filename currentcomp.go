@@ -32,6 +32,58 @@ func (u *ui) currentComponent() *Component {
 	return u.componentByID(u.curComp)
 }
 
+// setCurrentComp makes the component id current and moves it to the front
+// of the most-recently-used list (u.compMRU).
+func (u *ui) setCurrentComp(id string) {
+	u.curComp = id
+	u.compMRU = touchMRU(u.compMRU, id)
+}
+
+// touchMRU returns mru with id moved (or added) to the front.
+func touchMRU(mru []string, id string) []string {
+	if id == "" {
+		return mru
+	}
+	out := make([]string, 0, len(mru)+1)
+	out = append(out, id)
+	for _, m := range mru {
+		if m != id && len(out) < maxMRU {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// maxMRU bounds the most-recently-used list, so IDs of deleted components
+// can't pile up.
+const maxMRU = 200
+
+// orderByMRU returns the indexes of ids ordered by mru (most recent first),
+// ids not in mru after those in their original order, and skipping the one
+// equal to skip.
+func orderByMRU(ids []string, mru []string, skip string) []int {
+	pos := make(map[string]int, len(ids))
+	for i, id := range ids {
+		if _, ok := pos[id]; !ok {
+			pos[id] = i
+		}
+	}
+	used := make(map[int]bool)
+	var out []int
+	for _, m := range mru {
+		if i, ok := pos[m]; ok && m != skip && !used[i] {
+			used[i] = true
+			out = append(out, i)
+		}
+	}
+	for i, id := range ids {
+		if id != skip && !used[i] {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
 // currentComponentActions (Ctrl+G) shows the current component's actions
 // in a glass modal, or closes it if it is already on top. It does nothing
 // while there is no current component.

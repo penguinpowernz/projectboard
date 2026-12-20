@@ -104,7 +104,7 @@ type sowList struct {
 // first. Pressing one (or its number, for the first nine) opens it; the
 // bin button deletes it once confirmed; n creates one.
 func (u *ui) showSoWList(c *Component) *sowList {
-	u.curComp = c.ID // the current component (currentcomp.go)
+	u.setCurrentComp(c.ID)
 	l := &sowList{u: u, c: c, body: container.NewVBox()}
 
 	create := newIconButton("Create…", theme.ContentAddIcon(), l.create)

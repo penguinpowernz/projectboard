@@ -164,10 +164,14 @@ func (u *ui) showComponentPage(c *Component) {
 // showTermSet puts c's tabs on the page and the page on the window.
 func (u *ui) showTermSet(c *Component, set *termSet) {
 	cp := u.cpage
-	u.curComp = c.ID // the current component (currentcomp.go)
+	u.setCurrentComp(c.ID)
 	u.docs.leave()
 	if cp.compID == "" {
 		cp.back = ""
+		if u.sow != nil {
+			cp.back = u.sow.back // the way back from the terminals is the SoW page's
+			u.leaveSoWPage()
+		}
 		if u.info.visible() {
 			cp.back = u.info.compID
 			u.info.leave()

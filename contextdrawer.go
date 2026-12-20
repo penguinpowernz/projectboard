@@ -264,7 +264,7 @@ func (d *contextDrawer) valid() bool { return d.key != "" && d.u.board.hasContex
 // show switches the drawer to key's context.
 func (d *contextDrawer) show(key string) {
 	if strings.HasPrefix(key, "c:") {
-		d.u.curComp = key[2:] // the current component (currentcomp.go)
+		d.u.setCurrentComp(key[2:])
 	}
 	if key == d.key {
 		d.refresh()

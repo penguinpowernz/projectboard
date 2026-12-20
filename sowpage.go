@@ -147,7 +147,7 @@ func (u *ui) showSoWPage(c *Component, id string) *sowView {
 	if cur == nil {
 		return nil
 	}
-	u.curComp = c.ID // the current component (currentcomp.go)
+	u.setCurrentComp(c.ID)
 	back := ""
 	if u.sow != nil {
 		back = u.sow.back // switching statements of work keeps the way back

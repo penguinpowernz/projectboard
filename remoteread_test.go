@@ -168,3 +168,84 @@ func TestRemoteBoardEndpoint(t *testing.T) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
+
+func TestRemoteTasksFrom(t *testing.T) {
+	snap := remoteSnapshot{
+		Components: []remoteapi.Component{{ID: "c1"}, {ID: "c2"}},
+		Tasks: map[string][]remoteapi.Task{
+			"c1": {rtask("t1", false), rtask("t2", false), rtask("t3", false), rtask("t4", true), rtask("t5", false)},
+			"c2": {rtask("o1", false)},
+		},
+	}
+	panes := []tmuxPane{
+		{Session: tabSession("c1", 1), Task: "t1", State: "attention", Activity: 100},
+		{Session: tabSession("c1", 2), Task: "t2", Activity: 200},
+		{Session: tabSession("c1", 3), Task: "t3", State: "done", Activity: 300},
+		// t5 belongs to c1 but runs in c2's terminal: waiting.
+		{Session: tabSession("c2", 1), Task: "t5", State: "active", Activity: 400},
+	}
+	got, ok := remoteTasksFrom(snap, "c1", panes)
+	if !ok {
+		t.Fatal("c1 not found")
+	}
+	want := []remoteapi.Task{
+		{ID: "t1", Text: "t1", Status: remoteapi.StatusAttention, Session: tabSession("c1", 1), Activity: 100},
+		{ID: "t2", Text: "t2", Status: remoteapi.StatusRunning, Session: tabSession("c1", 2), Activity: 200},
+		{ID: "t3", Text: "t3", Status: remoteapi.StatusIdle, Session: tabSession("c1", 3), Activity: 300},
+		{ID: "t4", Text: "t4", Done: true, Status: remoteapi.StatusDone},
+		{ID: "t5", Text: "t5", Status: remoteapi.StatusWaiting},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+	if _, ok := remoteTasksFrom(snap, "nope", panes); ok {
+		t.Error("unknown component found")
+	}
+	if got, _ := remoteTasksFrom(remoteSnapshot{Components: []remoteapi.Component{{ID: "e"}}}, "e", nil); got == nil || len(got) != 0 {
+		t.Errorf("empty component: want empty non-nil, got %#v", got)
+	}
+}
+
+func TestRemoteTasksEndpoint(t *testing.T) {
+	b := &Board{path: filepath.Join(t.TempDir(), "board.json")}
+	b.Settings.RemoteAPI.Devices = []*RemoteDevice{{ID: "d1", TokenHash: remoteTokenHash("secret")}}
+	r := newRemoteServer(&ui{board: b})
+	r.rboard = &fakeRemoteBoard{snap: remoteSnapshot{
+		Components: []remoteapi.Component{{ID: "c1"}},
+		Tasks:      map[string][]remoteapi.Task{"c1": {rtask("t1", false), rtask("t2", true)}},
+	}}
+	r.panes = func() []tmuxPane {
+		return []tmuxPane{{Session: tabSession("c1", 1), Task: "t1", State: "active", Activity: 7}}
+	}
+	h := r.handler()
+	do := func(path, auth string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", path, nil)
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := do("/api/v1/components/c1/tasks", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no token: %d", rec.Code)
+	}
+	if rec := do("/api/v1/components/nope/tasks", "Bearer d1.secret"); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown component: %d", rec.Code)
+	}
+	rec := do("/api/v1/components/c1/tasks", "Bearer d1.secret")
+	if rec.Code != 200 {
+		t.Fatalf("valid: %d %s", rec.Code, rec.Body)
+	}
+	var got []remoteapi.Task
+	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	want := []remoteapi.Task{
+		{ID: "t1", Text: "t1", Status: remoteapi.StatusActive, Session: tabSession("c1", 1), Activity: 7},
+		{ID: "t2", Text: "t2", Done: true, Status: remoteapi.StatusDone},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}

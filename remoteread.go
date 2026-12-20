@@ -95,3 +95,46 @@ func (r *remoteServer) handleBoard(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(remoteBoardFrom(snap, r.tmuxList()))
 }
+
+// remoteTasksFrom builds the GET /api/v1/components/{id}/tasks answer: the
+// component's agent tasks in the snapshot's (openFirst) order, each with its
+// status and, when it is in one of the component's terminals, that
+// terminal's session and last activity. ok is false for an unknown component.
+func remoteTasksFrom(s remoteSnapshot, compID string, panes []tmuxPane) (tasks []remoteapi.Task, ok bool) {
+	if _, ok := s.Component(compID); !ok {
+		return nil, false
+	}
+	terms := taskTermsFrom(panes, s.componentsForTerms(), s.termTabs())
+	state := map[string]string{}   // session -> hook state
+	activity := map[string]int64{} // session -> last activity
+	for _, p := range panes {
+		state[p.Session] = p.State
+		activity[p.Session] = p.Activity
+	}
+	tasks = []remoteapi.Task{}
+	for _, t := range s.Tasks[compID] {
+		term, in := terms[t.ID]
+		if in && term.compID != compID {
+			in = false
+		}
+		t.Status = remoteTaskStatus(t.Done, in, state[term.session])
+		t.Session, t.Activity = "", 0
+		if in {
+			t.Session, t.Activity = term.session, activity[term.session]
+		}
+		tasks = append(tasks, t)
+	}
+	return tasks, true
+}
+
+// handleTasks answers GET /api/v1/components/{id}/tasks.
+func (r *remoteServer) handleTasks(w http.ResponseWriter, req *http.Request) {
+	snap := r.board().Snapshot()
+	tasks, ok := remoteTasksFrom(snap, req.PathValue("id"), r.tmuxList())
+	if !ok {
+		http.Error(w, "no such component", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(tasks)
+}

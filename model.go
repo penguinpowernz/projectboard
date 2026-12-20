@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/penguinpowernz/projectboard/remoteapi"
@@ -168,6 +169,10 @@ type Board struct {
 	Contexts map[string]*Context `json:"contexts,omitempty"`
 
 	path string
+
+	// seenMu guards RemoteDevice.LastSeen/LastAddr, which the remote API
+	// updates from its own goroutines while Save marshals the board.
+	seenMu sync.Mutex
 }
 
 func newID() string {
@@ -239,8 +244,27 @@ func (b *Board) fixParents() {
 	}
 }
 
+// TouchRemoteDevice records that the paired device id was just seen at addr.
+// It only updates memory: the new values reach board.json the next time the
+// board is saved for some other reason, so polling doesn't rewrite the file
+// every few seconds. It reports whether the device exists.
+func (b *Board) TouchRemoteDevice(id, addr string, now time.Time) bool {
+	b.seenMu.Lock()
+	defer b.seenMu.Unlock()
+	for _, d := range b.Settings.RemoteAPI.Devices {
+		if d.ID == id {
+			d.LastSeen = now
+			d.LastAddr = addr
+			return true
+		}
+	}
+	return false
+}
+
 func (b *Board) Save() error {
+	b.seenMu.Lock()
 	data, err := json.MarshalIndent(b, "", "  ")
+	b.seenMu.Unlock()
 	if err != nil {
 		return err
 	}

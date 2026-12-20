@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSaveNewBoardIsPrivate(t *testing.T) {
@@ -82,5 +83,37 @@ func TestSaveLeavesNoTempFiles(t *testing.T) {
 			n = append(n, e.Name())
 		}
 		t.Errorf("unexpected files: %v", n)
+	}
+}
+
+func TestTouchRemoteDeviceUpdatesMemoryWithoutSaving(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "board.json")
+	b := &Board{path: p}
+	b.Settings.RemoteAPI.Devices = []*RemoteDevice{{ID: "d1"}}
+	now := time.Date(2026, 12, 21, 1, 2, 3, 0, time.UTC)
+
+	if !b.TouchRemoteDevice("d1", "10.0.0.5:4000", now) {
+		t.Fatal("known device not found")
+	}
+	if b.TouchRemoteDevice("nope", "x", now) {
+		t.Fatal("unknown device reported as found")
+	}
+	d := b.Settings.RemoteAPI.Devices[0]
+	if !d.LastSeen.Equal(now) || d.LastAddr != "10.0.0.5:4000" {
+		t.Fatalf("not updated in memory: %+v", d)
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatalf("touch wrote the board file (err=%v)", err)
+	}
+
+	if err := b.Save(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "10.0.0.5:4000") {
+		t.Fatalf("next save should carry LastAddr: %s", data)
 	}
 }

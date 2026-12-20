@@ -151,7 +151,7 @@ func (r *remoteServer) startLocked(addr string) error {
 func (r *remoteServer) handler() http.Handler {
 	mux := http.NewServeMux()
 	r.routes(mux)
-	return limitBody(r.requireAuth(mux))
+	return limitBody(r.requireAuth(withETag(mux)))
 }
 
 // routes registers every endpoint on mux using Go 1.22 method+path patterns,

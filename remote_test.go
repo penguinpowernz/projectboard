@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/tls"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -80,5 +81,27 @@ func TestLimitBodyCapsRequestBody(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/", strings.NewReader(strings.Repeat("x", remoteMaxBody))))
 	if got != nil {
 		t.Fatalf("body at the limit should read fine: %v", got)
+	}
+}
+
+func TestRemoteMuxPatterns(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/components/{id}/tasks", func(w http.ResponseWriter, req *http.Request) {
+		fmt.Fprint(w, req.PathValue("id"))
+	})
+	h := limitBody(mux)
+	do := func(method, path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+		return rec
+	}
+	if rec := do("GET", "/api/v1/components/abc/tasks"); rec.Code != 200 || rec.Body.String() != "abc" {
+		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
+	}
+	if rec := do("POST", "/api/v1/components/abc/tasks"); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("wrong method: got %d", rec.Code)
+	}
+	if rec := do("GET", "/api/v1/nope"); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown path: got %d", rec.Code)
 	}
 }

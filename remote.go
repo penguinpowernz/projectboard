@@ -127,7 +127,17 @@ func (r *remoteServer) startLocked(addr string) error {
 // handler is the API's routes, with every request body capped at
 // remoteMaxBody.
 func (r *remoteServer) handler() http.Handler {
-	return limitBody(http.NewServeMux())
+	mux := http.NewServeMux()
+	r.routes(mux)
+	return limitBody(mux)
+}
+
+// routes registers every endpoint on mux using Go 1.22 method+path patterns,
+// e.g. "GET /api/v1/components/{id}/tasks", read in a handler with
+// req.PathValue("id"). The mux answers 404 for unknown paths and 405 (with
+// an Allow header) for a known path used with the wrong method, so no
+// router dependency is needed.
+func (r *remoteServer) routes(mux *http.ServeMux) {
 }
 
 // limitBody wraps each request body in http.MaxBytesReader so a handler

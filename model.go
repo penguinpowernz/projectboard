@@ -121,6 +121,11 @@ type RemoteDevice struct {
 const (
 	defaultAgentCmd         = "claude"
 	defaultAgentTerminalCmd = `x-terminal-emulator -e "$@"`
+
+	// defaultRemoteAddr is the remote API's listen address when none is
+	// set. It stays loopback so turning the API on never exposes it by
+	// surprise; the settings say to put a LAN or Tailscale address here.
+	defaultRemoteAddr = "127.0.0.1:8765"
 )
 
 // GraphPoint is a node's position on the graph, in world units.

@@ -67,6 +67,9 @@ func (u *ui) dropped(pos fyne.Position, items []fyne.URI) {
 			x += float32(math.Cos(a)) * componentRadius * 3
 			y += float32(math.Sin(a)) * componentRadius * 3
 		}
+		if vis, ok := g.visibleWorld(componentRadius + 24); ok {
+			x, y = clampToRect(vis, x, y)
+		}
 		if g.absolute() {
 			u.board.SetGraphPos("c:"+c.ID, x, y)
 		} else {

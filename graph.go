@@ -161,6 +161,7 @@ func (g *GraphView) Rebuild(projects []*Project, comps []*Component) {
 		g.saved[n.id] = [2]float32{n.x, n.y}
 	}
 	g.nodes, g.edges = nil, nil
+	hideReadmeHover()
 	g.follow = nil // its node is about to be replaced
 	g.dragNode, g.haloTarget = nil, nil
 	g.endRightDrag() // its nodes are about to be replaced
@@ -178,14 +179,26 @@ func (g *GraphView) Rebuild(projects []*Project, comps []*Component) {
 			n.x, n.y = bp.X, bp.Y
 			return
 		}
+		// A new node should appear where the user is looking. While the
+		// view is auto-fitting everything is visible anyway.
+		vis, haveVis := g.visibleWorld(n.r + 24)
+		haveVis = haveVis && g.userView
+		if haveVis {
+			nearX, nearY = nearInView(vis, nearX, nearY)
+		}
 		if abs {
 			n.x, n.y = g.freeSpot(n.r, nearX, nearY, spread)
+		} else {
+			n.x = nearX + (rand.Float32()-0.5)*spread
+			n.y = nearY + (rand.Float32()-0.5)*spread
+		}
+		if haveVis {
+			n.x, n.y = clampToRect(vis, n.x, n.y)
+		}
+		if abs {
 			g.u.board.SetGraphPos(n.id, n.x, n.y)
 			pinned = true
-			return
 		}
-		n.x = nearX + (rand.Float32()-0.5)*spread
-		n.y = nearY + (rand.Float32()-0.5)*spread
 	}
 
 	for i, p := range projects {
@@ -288,6 +301,7 @@ func (g *GraphView) rebuildObjs() {
 // Select selects n (nil deselects), showing its floating action bar, and
 // takes the keyboard so the bar's keys work.
 func (g *GraphView) Select(n *gnode) {
+	hideReadmeHover()
 	g.setSelection(n)
 	g.rebuildObjs()
 	if n != nil && g.Visible() {
@@ -638,6 +652,45 @@ func (g *GraphView) TakeKeyboard() {
 
 // absolute reports whether nodes are pinned rather than simulated.
 func (g *GraphView) absolute() bool { return g.u.board.Settings.GraphAbsolute }
+
+// worldRect is a rectangle in graph world units.
+type worldRect struct{ minX, minY, maxX, maxY float32 }
+
+func (r worldRect) contains(x, y float32) bool {
+	return x >= r.minX && x <= r.maxX && y >= r.minY && y <= r.maxY
+}
+
+// clampToRect pulls (x, y) to the nearest point inside r.
+func clampToRect(r worldRect, x, y float32) (float32, float32) {
+	return clamp(x, r.minX, r.maxX), clamp(y, r.minY, r.maxY)
+}
+
+// nearInView returns (x, y) if it lies inside r, else the centre of r.
+func nearInView(r worldRect, x, y float32) (float32, float32) {
+	if r.contains(x, y) {
+		return x, y
+	}
+	return (r.minX + r.maxX) / 2, (r.minY + r.maxY) / 2
+}
+
+// visibleWorld is the part of the world currently on screen, shrunk by
+// margin world units on every side (so a node of that size fits fully). It
+// reports false if the view has no size yet.
+func (g *GraphView) visibleWorld(margin float32) (worldRect, bool) {
+	if g.scale <= 0 || g.size.Width <= 0 || g.size.Height <= 0 {
+		return worldRect{}, false
+	}
+	c := g.center()
+	r := worldRect{
+		minX: (0-c.X)/g.scale + margin, minY: (0-c.Y)/g.scale + margin,
+		maxX: (g.size.Width-c.X)/g.scale - margin, maxY: (g.size.Height-c.Y)/g.scale - margin,
+	}
+	if r.maxX < r.minX || r.maxY < r.minY { // view smaller than the node
+		cx, cy := (r.minX+r.maxX)/2, (r.minY+r.maxY)/2
+		r = worldRect{cx, cy, cx, cy}
+	}
+	return r, true
+}
 
 // freeSpot picks a point near (nx, ny) where a node of radius r doesn't
 // overlap any node placed so far, widening the search as it goes.
@@ -1241,6 +1294,7 @@ func (w *nodeWidget) Dragged(ev *fyne.DragEvent) {
 	}
 	w.n.dragging = true
 	w.moved = true
+	hideReadmeHover()
 	w.g.follow = nil // stop re-centring while a node is moved
 	w.g.dragNode = w.n
 	w.n.x += ev.Dragged.DX / w.g.scale
@@ -1359,6 +1413,9 @@ func (w *nodeWidget) TappedSecondary(ev *fyne.PointEvent) {
 func (w *nodeWidget) MouseIn(*desktop.MouseEvent) {
 	w.circle.StrokeWidth = 4
 	w.circle.Refresh()
+	if !w.n.dragging {
+		showReadmeHover(w)
+	}
 	if w.g.OnHover == nil {
 		return
 	}
@@ -1374,6 +1431,7 @@ func (w *nodeWidget) MouseMoved(ev *desktop.MouseEvent) { w.g.moveRightDrag(ev) 
 func (w *nodeWidget) MouseOut() {
 	w.circle.StrokeWidth = 2
 	w.circle.Refresh()
+	hideReadmeHover()
 	if w.g.OnHover != nil {
 		w.g.OnHover("")
 	}

@@ -42,6 +42,8 @@ type ui struct {
 	win   fyne.Window
 	board *Board
 
+	remote remoteHooks // what the settings' Remote API group asks of the server
+
 	filter string // filterAll, filterUnassigned or a project ID
 
 	grid     *ReorderGrid // component cards; drag to reorder

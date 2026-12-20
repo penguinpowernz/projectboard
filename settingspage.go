@@ -137,6 +137,8 @@ func (p *settingsPage) load() {
 		colourSel.SetSelectedIndex(1)
 	}
 
+	remoteItems, remoteSave := u.remoteSettingsItems()
+
 	help := widget.NewLabel("Defaults used by every component that doesn't override them.\nRun with sh -c in the component directory; $COMP_PATH and $PWD are set to its path.\nAgents (A in a component's actions) run the agent command with the agent task's text as its last argument; the agent terminal command gets that command line as \"$@\" (and the text as $AGENT_TASK).\nAgent models are offered when an agent starts, one per line as \"Label = id\"; efforts are lowest first, comma separated; \"default\" passes no flag, and blank means the built-in lists.\nFile: " + u.board.path)
 	help.Importance = widget.LowImportance
 	help.Wrapping = fyne.TextWrapWord
@@ -155,7 +157,7 @@ func (p *settingsPage) load() {
 		widget.NewFormItem("Agent terminal command", agentTermE),
 		widget.NewFormItem("Extra context", extraE),
 		widget.NewFormItem("Prompt guard", guardC),
-	}, agentModels.items...), widget.NewFormItem("", help))...)
+	}, agentModels.items...), append(remoteItems, widget.NewFormItem("", help))...)...)
 	p.body.Objects = []fyne.CanvasObject{form}
 	p.body.Refresh()
 
@@ -184,6 +186,7 @@ func (p *settingsPage) load() {
 		s.PromptGuard = guardC.Checked
 		s.AgentInOSTerminal = agentWhere.SelectedIndex() == 1
 		agentModels.save()
+		remoteSave()
 		if abs := graphSel.SelectedIndex() == 1; abs != s.GraphAbsolute {
 			s.GraphAbsolute = abs
 			u.graph.SetAbsolute(abs)

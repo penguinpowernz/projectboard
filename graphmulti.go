@@ -13,14 +13,15 @@ import (
 // for a single node. A click on empty space (or selecting a node) clears it.
 // Plain drag still pans and Shift+drag still draws a named box.
 
-// ctrlHeld reports whether Ctrl is down right now.
+// ctrlHeld reports whether Ctrl or Alt is down right now (either starts a
+// marquee; some window managers grab Alt+drag, so Ctrl is the fallback).
 func ctrlHeld() bool {
 	a := fyne.CurrentApp()
 	if a == nil {
 		return false
 	}
 	d, ok := a.Driver().(desktop.Driver)
-	return ok && d.CurrentKeyModifiers()&fyne.KeyModifierControl != 0
+	return ok && d.CurrentKeyModifiers()&(fyne.KeyModifierControl|fyne.KeyModifierAlt) != 0
 }
 
 // nodesInRect returns the nodes whose centre lies inside the rectangle

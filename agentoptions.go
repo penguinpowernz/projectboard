@@ -8,13 +8,15 @@ import (
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+
+	"github.com/penguinpowernz/projectboard/remoteapi"
 )
 
 // Extra instructions the agent start dialog can add to an agent task.
 const (
-	agentReviewText    = "When the work is done, do a static analysis of your changes for bugs and security issues, and fix any you find."
-	agentCommitText    = "When the work is done, commit the changes to the repository with a relevant commit message."
-	agentSubagentsText = "Use subagents to do the work: give each one a task, or an independent part of one, and run them in parallel where they don't depend on each other."
+	agentReviewText    = remoteapi.ReviewText
+	agentCommitText    = remoteapi.CommitText
+	agentSubagentsText = remoteapi.SubagentsText
 )
 
 // agentExtras are the extra instructions chosen in the agent start dialog.

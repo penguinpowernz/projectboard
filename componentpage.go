@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"image/color"
 	"os"
 	"sort"
 	"strconv"
@@ -85,9 +86,10 @@ func (u *ui) buildComponentPage() *componentPage {
 	cp.hint = widget.NewLabel(termPageHint)
 	cp.hint.Importance = widget.LowImportance
 	cp.hint.Wrapping = fyne.TextWrapWord
+	cp.hint.Alignment = fyne.TextAlignTrailing
 	// The help text sits at the bottom in a short scrollbox, in case it is
 	// too long for the window.
-	hintBox := container.NewVScroll(cp.hint)
+	hintBox := container.NewVScroll(container.NewThemeOverride(cp.hint, &hintTheme{app: u.app}))
 	hintBox.SetMinSize(fyne.NewSize(0, 48))
 	cp.task = newIconButton("", theme.ListIcon(), u.goToShownTabTask)
 	cp.task.Importance = widget.LowImportance
@@ -715,3 +717,27 @@ func (d *doubleTapCard) CreateRenderer() fyne.WidgetRenderer {
 }
 
 func (d *doubleTapCard) DoubleTapped(*fyne.PointEvent) { d.onDouble() }
+
+// hintTheme shrinks the text of the terminal page's help text slightly.
+type hintTheme struct{ app fyne.App }
+
+func (t *hintTheme) inner() fyne.Theme {
+	if t.app != nil {
+		if th := t.app.Settings().Theme(); th != nil {
+			return th
+		}
+	}
+	return theme.DefaultTheme()
+}
+
+func (t *hintTheme) Color(n fyne.ThemeColorName, v fyne.ThemeVariant) color.Color {
+	return t.inner().Color(n, v)
+}
+func (t *hintTheme) Icon(n fyne.ThemeIconName) fyne.Resource { return t.inner().Icon(n) }
+func (t *hintTheme) Font(s fyne.TextStyle) fyne.Resource     { return t.inner().Font(s) }
+func (t *hintTheme) Size(n fyne.ThemeSizeName) float32 {
+	if n == theme.SizeNameText {
+		return t.inner().Size(n) * 0.85
+	}
+	return t.inner().Size(n)
+}

@@ -823,6 +823,10 @@ func (u *ui) viewSwitcher() {
 			u.toast.show("Prompt guard off")
 		}
 	}})
+	views = append(views, struct {
+		name string
+		open func()
+	}{"Restart", func() { u.restart() }})
 	items := make([]switcherItem, len(views))
 	for i, v := range views {
 		items[i] = switcherItem{label: v.name, match: v.name, color: color.Transparent}

@@ -146,6 +146,7 @@ type tasksScreen struct {
 	toolbar *fyne.Container
 	note    *widget.Label
 	bar     *pollBar
+	banner  *widget.Label
 
 	rowObjs   map[string]*taskTap // by task id
 	checks    map[string]*widget.Check
@@ -160,6 +161,11 @@ var lastTasksScreen *tasksScreen
 func (u *App) showTasks(c remoteapi.Component) {
 	s := &tasksScreen{u: u, c: c, sel: map[string]bool{}}
 	lastTasksScreen = s
+	u.tasksScr = s
+	s.banner = widget.NewLabel("")
+	s.banner.Importance = widget.SuccessImportance
+	s.banner.Wrapping = fyne.TextWrapWord
+	s.banner.Hide()
 	s.entry = widget.NewEntry()
 	s.entry.SetPlaceHolder("Add agent task…")
 	s.entry.OnSubmitted = func(string) { s.addTask() }
@@ -173,7 +179,7 @@ func (u *App) showTasks(c remoteapi.Component) {
 	s.bar = u.newPollBar()
 	s.buildToolbar()
 
-	top := container.NewVBox(s.toolbar, s.bar, container.NewBorder(nil, nil, nil, s.add, s.entry))
+	top := container.NewVBox(s.toolbar, s.banner, s.bar, container.NewBorder(nil, nil, nil, s.add, s.entry))
 	body := container.NewBorder(top, nil, nil, nil, container.NewVScroll(container.NewVBox(s.list, s.note)))
 	u.push(c.Name, body, &page{Refresh: s.refresh})
 	s.refresh()
@@ -396,4 +402,11 @@ func (s *tasksScreen) edit(t remoteapi.Task) {
 	}, u.win)
 	d.Resize(fyne.NewSize(300, 250))
 	d.Show()
+}
+
+// showBanner shows a one-line notice under the toolbar, such as
+// "Started in pb-1".
+func (s *tasksScreen) showBanner(msg string) {
+	s.banner.SetText(msg)
+	s.banner.Show()
 }

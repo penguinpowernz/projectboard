@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -416,6 +417,19 @@ func TestRemoteUIStart(t *testing.T) {
 	calls := fakeTmux(t, "pb-c1", "pb-c1_2")
 	fyne.DoAndWait(func() { u.toast = newToaster() })
 	rb := u.remoteBoard()
+
+	// A model or effort the board doesn't offer is refused, nothing runs.
+	for _, bad := range []remoteapi.StartRequest{
+		{TaskIDs: []string{"t2"}, Model: "--dangerously-skip-permissions"},
+		{TaskIDs: []string{"t2"}, Effort: "--x"},
+	} {
+		if _, err := rb.Start("c1", bad); !errors.Is(err, errBadChoice) {
+			t.Errorf("Start(%+v) = %v, want errBadChoice", bad, err)
+		}
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("tmux ran for a bad choice: %v", *calls)
+	}
 
 	// A task starting with "-" goes after "--"; extras and choice are kept.
 	b.ContextFor("c:c1").AgentTasks[1].Text = "-fix the bug"

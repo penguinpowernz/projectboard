@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 
 	"fyne.io/fyne/v2"
 
@@ -22,6 +23,35 @@ var errNoTasks = errors.New("task_ids required")
 
 // errEmptyTask is the answer to a start whose tasks have no text.
 var errEmptyTask = errors.New("the agent task is empty")
+
+// errBadChoice is the answer to a start whose model or effort isn't one the
+// board offers for the agent.
+var errBadChoice = errors.New("unknown model or effort")
+
+// startMu serializes remote starts, so two at once can't pick the same tmux
+// session number.
+var startMu sync.Mutex
+
+// choiceOffered reports whether ch is allowed by cfg: a list that is empty
+// accepts anything, as the agent has no flags for it.
+func choiceOffered(cfg AgentModelConfig, ch AgentChoice) bool {
+	ok := func(v string, has func(string) bool, n int) bool { return v == "" || n == 0 || has(v) }
+	return ok(ch.Model, func(v string) bool {
+		for _, m := range cfg.Models {
+			if m.ID == v {
+				return true
+			}
+		}
+		return false
+	}, len(cfg.Models)) && ok(ch.Effort, func(v string) bool {
+		for _, e := range cfg.Efforts {
+			if choiceValue(e) == v {
+				return true
+			}
+		}
+		return false
+	}, len(cfg.Efforts))
+}
 
 // runTmux runs tmux with args and waits. Tests swap it for a recorder.
 var runTmux = func(args ...string) error { return exec.Command("tmux", args...).Run() }
@@ -124,6 +154,11 @@ func (r uiRemoteBoard) Start(compID string, req remoteapi.StartRequest) (res rem
 			err = errEmptyTask
 			return
 		}
+		ch := AgentChoice{Model: req.Model, Effort: req.Effort}.normalized()
+		if !choiceOffered(u.board.AgentModelConfig(u.board.agentProviderKey()), ch) {
+			err = errBadChoice
+			return
+		}
 		c = u.componentByID(compID)
 		prompt = remoteapi.Prompt(task, req.Extras)
 		res.Prompt = u.board.Settings.WithExtraContext(prompt)
@@ -132,6 +167,8 @@ func (r uiRemoteBoard) Start(compID string, req remoteapi.StartRequest) (res rem
 		return remoteapi.StartResult{}, err
 	}
 	ch := AgentChoice{Model: req.Model, Effort: req.Effort}.normalized()
+	startMu.Lock()
+	defer startMu.Unlock()
 	res.Session, err = r.u.startAgentDetached(c, "", prompt, joinTasks(req.TaskIDs...), ch, req.Extras)
 	if err != nil {
 		return remoteapi.StartResult{}, err

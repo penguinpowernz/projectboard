@@ -197,7 +197,7 @@ func remoteWriteErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errNoComponent), errors.Is(err, errNoTask):
 		code = http.StatusNotFound
-	case errors.Is(err, errBlankText), errors.Is(err, errNoTasks), errors.Is(err, errEmptyTask):
+	case errors.Is(err, errBlankText), errors.Is(err, errNoTasks), errors.Is(err, errEmptyTask), errors.Is(err, errBadChoice):
 		code = http.StatusBadRequest
 	case errors.Is(err, errDuplicate):
 		code = http.StatusConflict

@@ -32,6 +32,64 @@ Add to `~/.claude/settings.json`:
 }
 ```
 
+## Phone app
+
+The `phoneapp/` directory is a Fyne mobile app (Android first) for managing a
+component's agent tasks from your phone: browse components, add, edit, delete
+and tick agent tasks, send them to Claude with the same preflight choices as
+the desktop, and see what each task's terminal is doing.
+
+### Turning on the API
+
+The board serves an HTTPS API for the phone, **off by default**. In Settings
+tick **Serve the phone app API** and set the **Listen address**. The default,
+`127.0.0.1:8765`, is loopback only and no use from a phone: put your Tailscale
+address (e.g. `100.x.y.z:8765`) or `0.0.0.0:8765` there. Saving applies it at
+once, and the Status line shows what it is listening on or why it failed.
+
+### Pairing
+
+1. In Settings press **Pair a phone…**. A 6-digit code shows for 2 minutes.
+2. In the app enter the board's address, a name for the phone and the code,
+   then tap **Pair**.
+
+The code never crosses the network (it is the password of a PAKE run inside
+TLS), and it is mixed with the certificate fingerprint, so a man in the middle
+makes pairing fail. Three wrong codes close the window. Pairing is accepted
+only while the dialog is open. The phone then pins the board's certificate and
+keeps a per-phone token. Paired phones are listed in Settings, each with a
+**Revoke** button that cuts it off on its next request.
+
+### Security notes
+
+- The API can start Claude with any prompt in any component's folder, which is
+  running code on your desktop. Only turn it on on a network you trust.
+- Traffic is always TLS with a self-signed certificate (`remote-key.pem` and
+  `remote-cert.pem`, next to `board.json`). If the certificate changes the
+  phone refuses to connect until you pair again.
+- Only a hash of each token is stored, so `board.json` doesn't give access.
+- Repeated bad tokens from one address are blocked for a while.
+- The phone keeps its token in the app's plain preferences. If a phone is
+  lost, **Revoke** it.
+- Every remote start, add and delete pops a toast on the desktop.
+
+### Tailscale
+
+Don't port-forward the API to the internet. Put the desktop and the phone on
+[Tailscale](https://tailscale.com) (or a WireGuard VPN), set the listen address
+to the desktop's Tailscale IP and use that address in the app. Only your own
+devices can then reach it.
+
+### Building
+
+```
+make phone-run   # phone-shaped window on the desktop, for quick checks
+make phone-apk   # Android release APK
+```
+
+`phone-apk` needs `ANDROID_NDK_HOME` set and the `fyne` CLI matching Fyne v2.8
+(`go install fyne.io/tools/cmd/fyne@latest`). iOS needs a Mac.
+
 ## Statement of work
 
 A component can have several statements of work (SoWs), each with a name, a

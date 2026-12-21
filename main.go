@@ -26,7 +26,12 @@ func main() {
 	flag.Usage = usage
 	toggle := flag.Bool("toggle", false, "show or hide the running instance's window (starts one if none is running)")
 	hidden := flag.Bool("hidden", false, "start hidden in the system tray")
+	showVersion := flag.Bool("v", false, "print the git commit this binary was built from and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println("projectboard", buildCommit)
+		return
+	}
 
 	cmd := cmdShow
 	if *toggle {

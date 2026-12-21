@@ -158,7 +158,9 @@ func (p *settingsPage) load() {
 		widget.NewFormItem("Extra context", extraE),
 		widget.NewFormItem("Prompt guard", guardC),
 	}, agentModels.items...), append(remoteItems, widget.NewFormItem("", help))...)...)
-	p.body.Objects = []fyne.CanvasObject{form}
+	verL := widget.NewLabel("projectboard " + buildCommit)
+	verL.Importance = widget.LowImportance
+	p.body.Objects = []fyne.CanvasObject{form, widget.NewSeparator(), verL}
 	p.body.Refresh()
 
 	p.revert = func() {

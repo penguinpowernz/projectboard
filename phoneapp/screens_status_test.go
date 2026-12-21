@@ -115,3 +115,48 @@ func waitFor(t *testing.T, f func() bool) {
 	}
 	t.Fatal("condition not met")
 }
+
+// gatedStatus answers Status calls in the order tests release them, so a test
+// can make an older poll finish after a newer one.
+type gatedStatus struct {
+	fakeAPI
+	calls chan chan []remoteapi.Terminal
+}
+
+func (g gatedStatus) Status(ctx context.Context) ([]remoteapi.Terminal, error) {
+	c := make(chan []remoteapi.Terminal, 1)
+	g.calls <- c
+	return <-c, nil
+}
+
+func TestStalePollDoesNotRollBackBaseline(t *testing.T) {
+	g := gatedStatus{calls: make(chan chan []remoteapi.Terminal, 2)}
+	u := newTestApp(t, g)
+	u.api = g
+	var mu sync.Mutex
+	var got []*fyne.Notification
+	u.notify = func(n *fyne.Notification) { mu.Lock(); got = append(got, n); mu.Unlock() }
+	u.lastState = map[string]string{}
+
+	u.pollStatus(nil) // older poll
+	older := <-g.calls
+	u.pollStatus(nil) // newer poll
+	newer := <-g.calls
+	term := func(state string) []remoteapi.Terminal {
+		return []remoteapi.Terminal{{ComponentID: "c1", Session: "s1", State: state}}
+	}
+	newer <- term(remoteapi.StatusAttention)
+	time.Sleep(100 * time.Millisecond)
+	older <- term(remoteapi.StatusRunning) // stale answer arrives last
+	time.Sleep(100 * time.Millisecond)
+	u.pollStatus(nil)
+	third := <-g.calls
+	third <- term(remoteapi.StatusAttention)
+	time.Sleep(100 * time.Millisecond)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 {
+		t.Errorf("notifications = %d, want 1 (a stale poll must not reset the baseline)", len(got))
+	}
+}

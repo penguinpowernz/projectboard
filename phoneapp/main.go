@@ -75,14 +75,16 @@ type App struct {
 	notify func(*fyne.Notification) // fyne.CurrentApp().SendNotification
 	pair   func(ctx context.Context, addr, name, code string) (API, Creds, error)
 
-	screen    atomic.Value // string; the root screen showing
-	pages     []*page      // page stack, root first; the last one is shown
-	fg        atomic.Bool  // app is in the foreground
-	tickOn    sync.Once
-	bars      []*pollBar
-	lastState map[string]string // terminal session -> state at the last poll; nil before the first
-	tasksScr  *tasksScreen      // the Tasks screen last shown, for the start banner
-	connect   *connectForm      // the Connect screen showing, for tests
+	screen      atomic.Value // string; the root screen showing
+	pages       []*page      // page stack, root first; the last one is shown
+	fg          atomic.Bool  // app is in the foreground
+	tickOn      sync.Once
+	bars        []*pollBar
+	lastState   map[string]string // terminal session -> state at the last poll; nil before the first
+	pollSeq     uint64            // status polls started (UI thread)
+	pollApplied uint64            // newest status poll whose answer was used
+	tasksScr    *tasksScreen      // the Tasks screen last shown, for the start banner
+	connect     *connectForm      // the Connect screen showing, for tests
 }
 
 // newApp wires an App to a window and shows Connect or, when a pairing is

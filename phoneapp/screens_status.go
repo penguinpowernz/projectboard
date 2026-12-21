@@ -193,10 +193,18 @@ func (u *App) pollStatus(then func(statusResult)) {
 	if u.api == nil {
 		return
 	}
+	u.pollSeq++
+	seq := u.pollSeq
 	call(u, func(ctx context.Context) (statusResult, error) {
 		ts, texts, err := u.fetchStatus(ctx)
 		return statusResult{ts, texts}, err
 	}, func(r statusResult, err error) {
+		// Polls can overlap when the board is slow; an answer older than
+		// one already applied would roll the baseline back and notify twice.
+		if seq < u.pollApplied {
+			return
+		}
+		u.pollApplied = seq
 		u.pollResult(err)
 		if err != nil {
 			return

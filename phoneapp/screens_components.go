@@ -11,7 +11,6 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
@@ -217,7 +216,7 @@ func (u *App) showComponents() {
 	search.OnChanged = func(s string) { v.query = s; v.rebuild() }
 
 	tools := container.NewGridWithColumns(2,
-		widget.NewButtonWithIcon("Status", theme.InfoIcon(), u.showBoardStatus),
+		widget.NewButtonWithIcon("Status", theme.InfoIcon(), u.showStatus),
 		widget.NewButtonWithIcon("Settings", theme.SettingsIcon(), u.showBoardSettings),
 	)
 	top := container.NewVBox(tools, search, bar)
@@ -238,46 +237,6 @@ func (u *App) showComponents() {
 	}
 	u.setRootPage(ScreenComponents, "Components", body, &page{Refresh: refresh})
 	refresh()
-}
-
-// terminalLine is one line of the Status listing.
-func terminalLine(t remoteapi.Terminal) string {
-	name := t.ComponentName
-	if name == "" {
-		name = t.ComponentID
-	}
-	state := t.State
-	if state == "" {
-		state = remoteapi.StatusRunning
-	}
-	return fmt.Sprintf("%s: %s (%s)", name, t.Session, state)
-}
-
-// showBoardStatus lists the board's running terminals in a dialog.
-func (u *App) showBoardStatus() {
-	call(u, func(ctx context.Context) ([]remoteapi.Terminal, error) {
-		return u.api.Status(ctx)
-	}, func(ts []remoteapi.Terminal, err error) {
-		if err != nil {
-			dialog.ShowError(err, u.win)
-			return
-		}
-		var obj fyne.CanvasObject
-		if len(ts) == 0 {
-			obj = widget.NewLabel("No agents are running.")
-		} else {
-			lines := make([]fyne.CanvasObject, len(ts))
-			for i, t := range ts {
-				l := widget.NewLabel(terminalLine(t))
-				l.Wrapping = fyne.TextWrapWord
-				lines[i] = l
-			}
-			obj = container.NewVScroll(container.NewVBox(lines...))
-		}
-		d := dialog.NewCustom("Status", "Close", obj, u.win)
-		d.Resize(fyne.NewSize(300, 300))
-		d.Show()
-	})
 }
 
 // showBoardSettings offers to forget the pairing.

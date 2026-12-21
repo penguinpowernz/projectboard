@@ -72,15 +72,17 @@ type App struct {
 
 	// Replaceable for tests.
 	newAPI func(Creds) API
+	notify func(*fyne.Notification) // fyne.CurrentApp().SendNotification
 	pair   func(ctx context.Context, addr, name, code string) (API, Creds, error)
 
-	screen   atomic.Value // string; the root screen showing
-	pages    []*page      // page stack, root first; the last one is shown
-	fg       atomic.Bool  // app is in the foreground
-	tickOn   sync.Once
-	bars     []*pollBar
-	tasksScr *tasksScreen // the Tasks screen last shown, for the start banner
-	connect  *connectForm // the Connect screen showing, for tests
+	screen    atomic.Value // string; the root screen showing
+	pages     []*page      // page stack, root first; the last one is shown
+	fg        atomic.Bool  // app is in the foreground
+	tickOn    sync.Once
+	bars      []*pollBar
+	lastState map[string]string // terminal session -> state at the last poll; nil before the first
+	tasksScr  *tasksScreen      // the Tasks screen last shown, for the start banner
+	connect   *connectForm      // the Connect screen showing, for tests
 }
 
 // newApp wires an App to a window and shows Connect or, when a pairing is
@@ -90,6 +92,7 @@ func newApp(a fyne.App, w fyne.Window) *App {
 	u.fg.Store(true)
 	a.Lifecycle().SetOnEnteredForeground(func() { u.fg.Store(true); u.pollNow() })
 	a.Lifecycle().SetOnExitedForeground(func() { u.fg.Store(false) })
+	u.notify = func(n *fyne.Notification) { fyne.CurrentApp().SendNotification(n) }
 	u.newAPI = func(c Creds) API { return NewClient(c.Base, c.DeviceID, c.Token, c.Fingerprint) }
 	u.pair = func(ctx context.Context, addr, name, code string) (API, Creds, error) {
 		c, err := Pair(ctx, addr, name, code)
@@ -139,6 +142,7 @@ func (u *App) saveCreds(c Creds) {
 // forgetCreds drops the credentials but keeps the address and the phone's
 // name, so Pair again has them filled in.
 func (u *App) forgetCreds() {
+	u.lastState = nil
 	p := u.app.Preferences()
 	p.SetString(prefDeviceID, "")
 	p.SetString(prefToken, "")
@@ -223,7 +227,8 @@ const pollEvery = 3 * time.Second
 // page is one entry of the page stack. Refresh, when set, re-fetches what
 // the page shows; it runs on the UI thread and must not block.
 type page struct {
-	Refresh func()
+	Refresh    func()
+	statusPage bool // Refresh already polls the terminals
 }
 
 // setRootPage is setRoot for a root page that polls.
@@ -257,8 +262,12 @@ func (u *App) pollNow() {
 	if !u.fg.Load() || len(u.pages) == 0 {
 		return
 	}
-	if p := u.pages[len(u.pages)-1]; p != nil && p.Refresh != nil {
+	p := u.pages[len(u.pages)-1]
+	if p != nil && p.Refresh != nil {
 		p.Refresh()
+	}
+	if p == nil || !p.statusPage {
+		u.pollStatus(nil) // keeps notifications flowing from any screen
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/driver/desktop"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 )
@@ -179,9 +180,10 @@ func (u *ui) showGlassActions(c *Component) {
 		items = append(items, termList)
 	}
 	items = append(items, hint)
+	pad := theme.Padding() * 5
 	bg := canvas.NewRectangle(glassBackground)
 	bg.CornerRadius = theme.InputRadiusSize()
-	d = newGlassModal(u.win, container.NewStack(bg, container.NewPadded(container.NewVBox(items...))))
+	d = newGlassModal(u.win, container.NewStack(bg, container.New(layout.NewCustomPaddedLayout(pad, pad, pad*1.5, pad*1.5), container.NewVBox(items...))))
 	ctxKey := "c:" + c.ID
 	modals.showWithKeys(d, func(r rune) bool {
 		// Digits pick a terminal, ahead of the buttons' keys (but not a

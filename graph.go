@@ -392,9 +392,9 @@ func (g *GraphView) setSelection(n *gnode) {
 // most 3) and the key -> action map. The grid has
 // no background of its own, so the buttons, each with a drop shadow, look
 // like they hover over the graph. Each button has a small light key cell on
-// its left showing the letter that presses it. Using an action deselects the
-// node first, so the bar never outlives what it was for (e.g. a removed
-// component). A muted line below lists the context drawer's add hotkeys,
+// its left showing the letter that presses it. Using an action leaves the
+// bar open: only a click on empty space (Tapped) or Escape closes it. If the
+// action removes the node, the next rebuild drops the selection. A muted line below lists the context drawer's add hotkeys,
 // which also work while the bar has the keyboard (TypedRune).
 //
 // An action with confirm set asks in place (armButton): its first press
@@ -402,7 +402,7 @@ func (g *GraphView) setSelection(n *gnode) {
 // key again or Enter removes; Escape or Backspace (TypedKey), or any other
 // key, puts it back.
 func (g *GraphView) actionBar(actions []keyAction) (fyne.CanvasObject, map[rune]func()) {
-	return keyBar(actions, func() { g.Select(nil) }, g.showSubBar, &g.armed, g.TakeKeyboard)
+	return keyBar(actions, func() {}, g.showSubBar, &g.armed, g.TakeKeyboard)
 }
 
 // keyBar builds a floating grid of action buttons (rows of at most 3, in

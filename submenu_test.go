@@ -37,9 +37,12 @@ func TestGraphBarTerminalSubMenu(t *testing.T) {
 	}
 
 	g.TypedRune('t')
-	g.TypedRune('t') // embedded terminal: leaves the graph, deselecting
-	if g.sel != nil {
+	g.TypedRune('t') // embedded terminal: the bar stays until empty space is clicked
+	if u.cpage.compID != "c1" {
 		t.Fatal("t t did not run the embedded terminal action")
+	}
+	if g.sel == nil {
+		t.Fatal("using an action closed the bar; only a click on empty space should")
 	}
 }
 

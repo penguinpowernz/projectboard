@@ -3,17 +3,20 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
+	"path/filepath"
 	"strings"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/storage"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 )
 
 // The statements of work menu: s on a component's actions opens a sub-menu
-// with Create (n), List (l) and the sowRecent most recently used statements
+// with Create (n), List (l), Import from file (o), Import (i), AI prompt (p) and the sowRecent most recently used statements
 // of work, named on their buttons and picked with 1, 2 and 3.
 
 // sowRecent is how many statements of work the sub-menu offers by number.
@@ -29,6 +32,9 @@ func (u *ui) sowActions(c *Component) []keyAction {
 	acts := []keyAction{
 		{key: 'n', label: "Create statement of work…", short: "Create", icon: theme.ContentAddIcon(), run: func() { u.sowCreateDialog(c) }},
 		{key: 'l', label: "List statements of work", short: "List", icon: theme.ListIcon(), run: func() { u.showSoWList(c) }},
+		{key: 'o', label: "Import from file…", short: "Import file", icon: theme.FolderOpenIcon(), run: func() { u.sowImportFile(c) }},
+		{key: 'i', label: "Import…", short: "Import", icon: theme.ContentPasteIcon(), run: func() { u.sowImportDialog(c) }},
+		{key: 'p', label: "AI prompt example…", short: "AI prompt", icon: theme.HelpIcon(), run: func() { u.sowPromptDialog() }},
 	}
 	for i, s := range u.board.ContextFor("c:" + c.ID).RecentSoWs(sowRecent) {
 		id, name := s.ID, sowButtonName(s)
@@ -38,6 +44,104 @@ func (u *ui) sowActions(c *Component) []keyAction {
 		})
 	}
 	return acts
+}
+
+// importSoW makes a new statement of work called name in c from JSON and
+// opens it. A problem with the JSON or the name is the error.
+func (u *ui) importSoW(c *Component, name string, data []byte) (*sowView, error) {
+	in, err := parseSoW(data)
+	if err != nil {
+		return nil, err
+	}
+	if u.componentByID(c.ID) == nil {
+		return nil, errors.New("the component has gone")
+	}
+	ctx := u.board.EnsureContext("c:" + c.ID)
+	s, err := ctx.AddSoW(name)
+	if err != nil {
+		u.board.PruneContexts()
+		return nil, err
+	}
+	s.Description, s.Phases = in.Description, in.Phases
+	u.save()
+	return u.showSoWPage(c, s.ID), nil
+}
+
+// sowImportFile asks for a JSON file, starting in c's folder, and imports
+// it as a new statement of work named after the file.
+func (u *ui) sowImportFile(c *Component) *dialog.FileDialog {
+	d := dialog.NewFileOpen(func(r fyne.URIReadCloser, err error) {
+		if err != nil {
+			showErr(err, u.win)
+			return
+		}
+		if r == nil {
+			return
+		}
+		defer r.Close()
+		data, err := io.ReadAll(io.LimitReader(r, sowMaxJSONBytes+1))
+		if err == nil {
+			name := strings.TrimSuffix(r.URI().Name(), filepath.Ext(r.URI().Name()))
+			_, err = u.importSoW(c, firstNonBlank(name, "Imported"), data)
+		}
+		if err != nil {
+			showErr(err, u.win)
+		}
+	}, u.win)
+	d.SetFilter(storage.NewExtensionFileFilter([]string{".json"}))
+	if c.Path != "" {
+		if l, err := storage.ListerForURI(storage.NewFileURI(c.Path)); err == nil {
+			d.SetLocation(l)
+		}
+	}
+	d.Resize(u.bigDialogSize(fyne.NewSize(800, 560)))
+	d.Show()
+	return d
+}
+
+// sowImportDialog asks for a name and pasted JSON, and imports them as a
+// new statement of work for c. A problem is shown in the dialog so that
+// what was pasted isn't lost.
+func (u *ui) sowImportDialog(c *Component) *sowImport {
+	name := newEscEntry()
+	name.SetPlaceHolder("Name, e.g. Initial release")
+	e := newSowEntry(true)
+	e.Wrapping = fyne.TextWrapOff
+	e.SetPlaceHolder("Paste the statement of work JSON here")
+	e.SetMinRowsVisible(14)
+	problem := widget.NewLabel("")
+	problem.Importance = widget.DangerImportance
+	problem.Wrapping = fyne.TextWrapWord
+	e.OnChanged = func(string) { problem.SetText("") }
+
+	var d *dialog.CustomDialog
+	do := func() {
+		if clipName(name.Text) == "" {
+			problem.SetText("name required")
+			return
+		}
+		if _, err := u.importSoW(c, name.Text, []byte(e.Text)); err != nil {
+			problem.SetText(err.Error())
+			return
+		}
+		d.Hide()
+	}
+	paste := newIconButton("Paste clipboard", theme.ContentPasteIcon(), func() {
+		clip := u.app.Clipboard().Content()
+		if len(clip) > sowMaxJSONBytes {
+			problem.SetText(fmt.Sprintf("The clipboard is too big (over %d KiB)", sowMaxJSONBytes>>10))
+			return
+		}
+		e.SetText(clip)
+	})
+	imp := newIconButton("Import", theme.ConfirmIcon(), do)
+	imp.Importance = widget.HighImportance
+	content := container.NewBorder(name, container.NewVBox(problem, container.NewHBox(paste, imp)), nil, nil, e)
+	d = newCustomDialog("Import statement of work (JSON)", "Cancel", content, u.win)
+	d.Resize(u.bigDialogSize(fyne.NewSize(700, 560)))
+	modals.show(d)
+	u.win.Canvas().Focus(name)
+	return &sowImport{text: e, problem: problem, do: do}
 }
 
 // openSoW opens c's statement of work with that id, or lists them if it

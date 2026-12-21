@@ -50,7 +50,8 @@ func subActions(t *testing.T, u *ui, c *Component) []keyAction {
 	return nil
 }
 
-// TestSoWMenuLists checks the sub-menu has Create (n), List (l) and the
+// TestSoWMenuLists checks the sub-menu has Create (n), List (l), Import from
+// file (o), Import (i), AI prompt (p) and the
 // three most recently used statements of work on 1, 2 and 3, named.
 func TestSoWMenuLists(t *testing.T) {
 	u, c, done := sowTestUI(t)
@@ -60,21 +61,21 @@ func TestSoWMenuLists(t *testing.T) {
 	for _, a := range subActions(t, u, c) {
 		got = append(got, string(a.key)+":"+a.label)
 	}
-	want := []string{"n:Create statement of work…", "l:List statements of work", "1:newest", "2:newer", "3:new"}
+	want := []string{"n:Create statement of work…", "l:List statements of work", "o:Import from file…", "i:Import…", "p:AI prompt example…", "1:newest", "2:newer", "3:new"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("sub-menu %q, want %q", got, want)
 	}
 
 	// Fewer than three: only those.
 	u.board.ContextFor("c:c1").SoWs = u.board.ContextFor("c:c1").SoWs[:1]
-	if n := len(subActions(t, u, c)); n != 3 {
-		t.Fatalf("%d actions with one statement of work, want 3", n)
+	if n := len(subActions(t, u, c)); n != 6 {
+		t.Fatalf("%d actions with one statement of work, want 6", n)
 	}
 
 	// A long name is shortened on its button but stays whole.
 	long := strings.Repeat("long ", 30)
 	u.board.ContextFor("c:c1").SoWs[0].Name = long
-	if a := subActions(t, u, c)[2]; len([]rune(a.label)) > 40 {
+	if a := subActions(t, u, c)[5]; len([]rune(a.label)) > 40 {
 		t.Fatalf("label of %d runes", len([]rune(a.label)))
 	}
 }
@@ -251,7 +252,7 @@ func TestSoWOpenGone(t *testing.T) {
 	addTestSoWs(t, u.board, "x")
 	acts := subActions(t, u, c)
 	u.board.ContextFor("c:c1").SoWs = nil
-	acts[2].run()
+	acts[5].run()
 	if u.sow != nil || modals.top() == nil {
 		t.Fatal("a deleted statement of work opened, or nothing opened")
 	}
@@ -375,5 +376,30 @@ func TestSoWListBounded(t *testing.T) {
 	}
 	if first := ctx.FindSoW(l.ids[0]); first.Used != int64(sowMaxPerComp+4) {
 		t.Fatalf("first listed was used at %d, want the most recent", first.Used)
+	}
+}
+
+// TestSoWSubmenuImport checks the sub-menu's Import modal makes a new
+// statement of work from pasted JSON, and shows a problem without closing.
+func TestSoWSubmenuImport(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	imp := u.sowImportDialog(c)
+	imp.do() // no name
+	if imp.problem.Text == "" {
+		t.Fatal("no problem shown for a missing name")
+	}
+	n := len(modals.open)
+	if _, err := u.importSoW(c, "Bad", []byte("{")); err == nil {
+		t.Fatal("bad JSON imported")
+	}
+	if len(modals.open) != n {
+		t.Fatal("dialog closed on a problem")
+	}
+	v, err := u.importSoW(c, "From paste", []byte(`{"phases":[{"name":"One","tasks":[{"text":"a"}]}]}`))
+	if err != nil || v == nil || v.sow().Name != "From paste" || len(v.sow().Phases) != 1 {
+		t.Fatalf("import gave %v, %v", v, err)
+	}
+	for modals.closeTop() {
 	}
 }

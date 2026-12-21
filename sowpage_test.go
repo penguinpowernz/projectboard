@@ -64,8 +64,8 @@ func TestSoWAction(t *testing.T) {
 			}
 		}
 	}
-	if len(sub) != 2 || sub[0].key != 'n' || sub[1].key != 'l' {
-		t.Fatalf("component actions' s has sub-menu %+v, want n and l", sub)
+	if len(sub) != 5 || sub[0].key != 'n' || sub[1].key != 'l' || sub[2].key != 'o' || sub[3].key != 'i' || sub[4].key != 'p' {
+		t.Fatalf("component actions' s has sub-menu %+v, want n, l, o, i and p", sub)
 	}
 }
 
@@ -419,16 +419,13 @@ func TestSoWSaveOnExit(t *testing.T) {
 	}
 }
 
-// TestSoWPromptDialog checks the import dialog's AI prompt button shows the
+// TestSoWPromptDialog checks the sub-menu's AI prompt action shows the
 // prompt and copies it.
 func TestSoWPromptDialog(t *testing.T) {
-	u, c, done := sowTestUI(t)
+	u, _, done := sowTestUI(t)
 	defer done()
-	v := openTestSoW(t, u, c)
-	v.importDialog()
 	open := len(modals.open)
-
-	pressOverlayButton(t, u, "AI prompt…")
+	u.sowPromptDialog()
 	if len(modals.open) != open+1 {
 		t.Fatalf("prompt dialog not shown: %d dialogs, was %d", len(modals.open), open)
 	}

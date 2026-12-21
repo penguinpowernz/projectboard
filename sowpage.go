@@ -772,10 +772,9 @@ func (v *sowView) importDialog() *sowImport {
 		}
 		e.SetText(clip)
 	})
-	prompt := newIconButton("AI prompt…", theme.HelpIcon(), func() { v.promptDialog() })
 	imp := newIconButton("Import", theme.ConfirmIcon(), do)
 	imp.Importance = widget.HighImportance
-	content := container.NewBorder(nil, container.NewVBox(problem, container.NewHBox(paste, prompt, imp)), nil, nil, e)
+	content := container.NewBorder(nil, container.NewVBox(problem, container.NewHBox(paste, imp)), nil, nil, e)
 	d = newCustomDialog("Paste statement of work (JSON)", "Cancel", content, u.win)
 	d.Resize(u.bigDialogSize(fyne.NewSize(700, 560)))
 	modals.show(d)
@@ -787,8 +786,11 @@ func (v *sowView) importDialog() *sowImport {
 // import from a markdown document (sowAIPrompt), to read or copy into an
 // agent chat. The text can be edited before it is copied. It returns the
 // box with the text and the Copy button.
-func (v *sowView) promptDialog() (*sowEntry, *kbButton) {
-	u := v.u
+func (v *sowView) promptDialog() (*sowEntry, *kbButton) { return v.u.sowPromptDialog() }
+
+// sowPromptDialog is the AI prompt dialog, also offered by the statements
+// of work sub-menu.
+func (u *ui) sowPromptDialog() (*sowEntry, *kbButton) {
 	e := newSowEntry(true)
 	e.Wrapping = fyne.TextWrapWord
 	e.SetMinRowsVisible(16)

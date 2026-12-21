@@ -10,6 +10,7 @@ import (
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 )
@@ -33,6 +34,15 @@ import (
 // saved as it is changed; text typed into a box is saved when the box
 // loses focus or the page is left. Esc or the Back button goes back to
 // where the page was opened from.
+//
+// Below the description are: a collapsed "End-of-phase task" box whose text
+// is sent to the agent at the end of each phase; the "Pause between phases"
+// tick (on by default); and the model and effort the agent is started with
+// (as in the agent start dialog, if the agent offers any), with a "Reset
+// phases" button that gives every phase the SoW's choice. Each phase card
+// ticks "Send phase as one prompt (uses subagents)" and can choose its own
+// model and effort. In the Edit task dialog Ctrl+N saves the task and
+// closes it.
 
 // sowEdge is how close to the top or bottom of the list, in text-scaled
 // pixels, a dragged task has to be for the list to scroll, and sowScroll
@@ -63,6 +73,21 @@ type sowEntry struct {
 	escEntry
 	onBlur func()
 	onEsc  func()
+	onSave func() // called on Ctrl+N, if set
+}
+
+func (e *sowEntry) TypedShortcut(s fyne.Shortcut) {
+	if e.onSave != nil && isSaveShortcut(s) {
+		e.onSave()
+		return
+	}
+	e.escEntry.TypedShortcut(s)
+}
+
+// isSaveShortcut reports whether s is Ctrl+N.
+func isSaveShortcut(s fyne.Shortcut) bool {
+	cs, ok := s.(*desktop.CustomShortcut)
+	return ok && cs.KeyName == fyne.KeyN && cs.Modifier == fyne.KeyModifierShortcutDefault
 }
 
 func (e *sowEntry) TypedKey(k *fyne.KeyEvent) {
@@ -104,6 +129,10 @@ type sowView struct {
 
 	name    *sowEntry
 	desc    *sowEntry
+	endAcc  *widget.Accordion // the end-of-phase task, collapsed
+	endText *sowEntry
+	pause   *widget.Check
+	picker  *agentModelPicker // the SoW's model and effort, nil if none offered
 	summary *widget.Label
 	copyBtn *kbButton
 	playBtn *kbButton // plays the statement of work, or pauses it (sowrun.go)
@@ -205,6 +234,28 @@ func (u *ui) showSoWPage(c *Component, id string) *sowView {
 	v.copyBtn = newIconButton("Copy JSON", theme.ContentCopyIcon(), v.copyJSON)
 	v.delBtn = newIconButton("Delete…", theme.DeleteIcon(), v.deleteSoW)
 	v.playBtn = newIconButton("Play", theme.MediaPlayIcon(), v.togglePlay)
+	v.endText = newSowEntry(true)
+	v.endText.onEsc = v.exit
+	v.endText.SetPlaceHolder("e.g. Review the code for bugs and security issues")
+	v.endText.OnChanged = func(t string) {
+		if s := v.sow(); s != nil && !v.loading {
+			s.EndPrompt = clipText(t)
+			v.dirty = true
+		}
+	}
+	v.endText.onBlur = v.flush
+	v.endAcc = widget.NewAccordion(widget.NewAccordionItem("End-of-phase task (sent after each phase)", v.endText))
+
+	v.pause = widget.NewCheck("Pause between phases", func(on bool) {
+		if s := v.sow(); s != nil && !v.loading {
+			s.NoPhasePause = !on
+			v.dirty = true
+			v.flush()
+		}
+	})
+	v.pause.Checked = true
+	modelRow := v.sowModelRow()
+
 	toolbar := container.NewHBox(
 		v.playBtn,
 		newIconButton("Paste JSON…", theme.ContentPasteIcon(), func() { v.importDialog() }),
@@ -220,14 +271,14 @@ func (u *ui) showSoWPage(c *Component, id string) *sowView {
 	v.overlay = container.NewWithoutLayout(v.source, v.marker)
 	v.scroll = container.NewVScroll(container.NewStack(v.body, v.overlay))
 
-	hint := widget.NewLabel("Drag a task by its row to move it · eye: ignore or include it · Esc to go back")
+	hint := widget.NewLabel("Drag a task by its row to move it · eye: ignore or include it · Ctrl+N saves an edited task · Esc to go back")
 	hint.Importance = widget.LowImportance
 	top := container.NewVBox(
 		NewPathLabel(tildePath(c.Path)),
 		widget.NewLabelWithStyle("Name", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 		v.name,
 		widget.NewLabelWithStyle("Description", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		v.desc, toolbar, widget.NewSeparator())
+		v.desc, v.endAcc, v.pause, modelRow, toolbar, widget.NewSeparator())
 	content := container.NewBorder(top, hint, nil, nil, v.scroll)
 
 	title := "Statement of work"
@@ -316,10 +367,12 @@ func (v *sowView) live() bool { return v.u.componentByID(v.compID) != nil }
 // load shows the name, the description and the phases.
 func (v *sowView) load() {
 	v.loading = true
-	name, text := "", ""
+	name, text, end, pause := "", "", "", true
 	if s := v.sow(); s != nil {
-		name, text = s.Name, s.Description
+		name, text, end, pause = s.Name, s.Description, s.EndPrompt, s.pausesBetween()
 	}
+	v.endText.SetText(end)
+	v.pause.SetChecked(pause)
 	if v.name.Text != name {
 		v.name.SetText(name)
 	}
@@ -328,6 +381,64 @@ func (v *sowView) load() {
 	}
 	v.loading = false
 	v.rebuild()
+}
+
+// choiceRow makes the model and effort picker for a SoW or phase whose
+// choice is *model and *effort ("" for the agent's last choice), saving
+// changes. It gives nil, nil if the agent offers nothing to choose.
+func (v *sowView) choiceRow(model, effort *string) (*agentModelPicker, fyne.CanvasObject) {
+	u := v.u
+	cfg := u.board.AgentModelConfig(agentName(u.board))
+	var preset *AgentChoice
+	if *model != "" || *effort != "" {
+		preset = &AgentChoice{Model: *model, Effort: *effort}
+	}
+	p := newAgentModelPicker(cfg, preset, u.board.lastAgentChoice(), func() { u.win.Canvas().Unfocus() })
+	if !p.offered() || len(p.rows()) == 0 {
+		return nil, nil
+	}
+	store := func() {
+		ch := p.choice()
+		*model, *effort = ch.Model, ch.Effort
+		v.dirty = true
+	}
+	// Chosen with the mouse or keys; no rebuild, so the slider isn't lost
+	// while it moves, and the save waits for it to be let go.
+	if p.model != nil {
+		old := p.model.OnChanged
+		p.model.OnChanged = func(t string) {
+			old(t)
+			store()
+			v.flush()
+		}
+	}
+	if p.effort != nil {
+		old, ended := p.effort.OnChanged, p.effort.OnChangeEnded
+		p.effort.OnChanged = func(f float64) { old(f); store() }
+		p.effort.OnChangeEnded = func(f float64) { ended(f); v.flush() }
+	}
+	return p, container.NewVBox(p.rows()...)
+}
+
+// sowModelRow is the SoW's model and effort with the Reset phases button,
+// or an empty box if the agent offers no choice.
+func (v *sowView) sowModelRow() fyne.CanvasObject {
+	s := v.sow()
+	if s == nil {
+		return container.NewVBox()
+	}
+	p, row := v.choiceRow(&s.Model, &s.Effort)
+	v.picker = p
+	if p == nil {
+		return container.NewVBox()
+	}
+	reset := newIconButton("Reset phases", theme.ViewRefreshIcon(), func() {
+		if s := v.sow(); s != nil {
+			s.resetPhaseChoices()
+			v.changed()
+		}
+	})
+	return container.NewBorder(nil, nil, nil, reset, row)
 }
 
 // flush saves text typed since the last save.
@@ -434,6 +545,17 @@ func (v *sowView) buildCard(idx, n int, p *SoWPhase) *sowCard {
 	desc.OnChanged = func(t string) { p.Description, v.dirty = clipText(t), true }
 	desc.onBlur = v.flush
 
+	batch := widget.NewCheck("Send phase as one prompt (uses subagents)", func(on bool) {
+		p.Batch = on
+		v.dirty = true
+		v.flush()
+	})
+	batch.Checked = p.Batch
+	var pickRow fyne.CanvasObject = container.NewVBox()
+	if _, row := v.choiceRow(&p.Model, &p.Effort); row != nil {
+		pickRow = row
+	}
+
 	c.list = container.NewVBox()
 	for _, t := range p.Tasks {
 		r := newSowRow(v, p, t)
@@ -457,7 +579,7 @@ func (v *sowView) buildCard(idx, n int, p *SoWPhase) *sowCard {
 		v.changed()
 	}
 
-	c.obj = infoCard(container.NewVBox(head, desc, c.list, c.add))
+	c.obj = infoCard(container.NewVBox(head, desc, batch, pickRow, c.list, c.add))
 	return c
 }
 
@@ -627,10 +749,18 @@ func (v *sowView) promptDialog() (*sowEntry, *kbButton) {
 	return e, cp
 }
 
-// editTask changes a task's text and description in a dialog.
-func (v *sowView) editTask(t *SoWTask) {
+// sowEdit is the Edit task dialog and its boxes.
+type sowEdit struct {
+	dlg  *formDialog
+	text *sowEntry
+	desc *sowEntry
+}
+
+// editTask changes a task's text and description in a dialog; Ctrl+N in
+// either box saves it.
+func (v *sowView) editTask(t *SoWTask) *sowEdit {
 	u := v.u
-	text := newEscEntry()
+	text := newSowEntry(false)
 	text.SetText(t.Text)
 	text.Validator = func(s string) error {
 		if strings.TrimSpace(s) == "" {
@@ -640,9 +770,11 @@ func (v *sowView) editTask(t *SoWTask) {
 	}
 	desc := newSowEntry(true)
 	desc.SetText(t.Description)
+	taskField := newLargeField(u.app, text)
+	taskField.Validator = text.Validator // shows the hint, as for an escEntry
 	var dlg *formDialog
 	dlg = newFormDialog("Edit task", "Save", "Cancel", []*widget.FormItem{
-		widget.NewFormItem("Task", newLargeField(u.app, text)),
+		widget.NewFormItem("Task", taskField),
 		widget.NewFormItem("Details", newLargeField(u.app, desc)),
 	}, func(ok bool) {
 		if !ok {
@@ -656,9 +788,11 @@ func (v *sowView) editTask(t *SoWTask) {
 		v.changed()
 	}, u.win)
 	text.OnSubmitted = func(string) { dlg.Submit() }
+	text.onSave, desc.onSave = dlg.Submit, dlg.Submit
 	dlg.Resize(u.bigDialogSize(fyne.NewSize(560, 0)))
 	modals.show(dlg)
 	u.win.Canvas().Focus(text)
+	return &sowEdit{dlg: dlg, text: text, desc: desc}
 }
 
 // ---------------------------------------------------------- task rows
@@ -712,6 +846,9 @@ func newSowRow(v *sowView, p *SoWPhase, t *SoWTask) *sowRow {
 	}
 	doneBtn := newIconButton("", tick, func() {
 		t.Done = !t.Done
+		if !t.Done {
+			p.EndSent = false // the phase's end prompt is due again
+		}
 		v.changed()
 	})
 	doneBtn.Importance = widget.LowImportance

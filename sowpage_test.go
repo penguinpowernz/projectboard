@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
 )
 
 func sowTestUI(t *testing.T) (*ui, *Component, func()) {
@@ -465,5 +467,146 @@ func TestSoWPageNav(t *testing.T) {
 	u.setView(viewGraph)
 	if u.sow != nil || !u.root.Visible() {
 		t.Fatal("switching view left the page open")
+	}
+}
+
+// TestSoWPauseAndBatchChecks checks "Pause between phases" is ticked by
+// default, and that it and a phase's batch tick save when toggled.
+func TestSoWPauseAndBatchChecks(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	v := openTestSoW(t, u, c)
+	s, err := parseSoW([]byte(sowTestJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.replace(s)
+	if !v.pause.Checked {
+		t.Fatal("pause between phases isn't ticked by default")
+	}
+	v.pause.SetChecked(false)
+	if !v.sow().NoPhasePause || v.sow().pausesBetween() {
+		t.Fatal("unticking pause didn't set NoPhasePause")
+	}
+	if len(v.cards) != 3 {
+		t.Fatalf("%d cards", len(v.cards))
+	}
+	chk := findCheck(t, v.cards[0].obj, "Send phase as one prompt (uses subagents)")
+	if chk == nil || chk.Checked {
+		t.Fatal("phase has no unticked batch check")
+	}
+	chk.SetChecked(true)
+	if !v.sow().Phases[0].Batch || v.sow().Phases[1].Batch {
+		t.Fatal("ticking batch didn't set only that phase's Batch")
+	}
+	b2, err := loadBoard(u.board.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := b2.ContextFor(v.key).FindSoW(v.id); got == nil || !got.NoPhasePause || !got.Phases[0].Batch {
+		t.Fatal("toggles weren't saved")
+	}
+	// reopened, the page shows the saved state
+	v = u.showSoWPage(c, v.id)
+	if v.pause.Checked || !findCheck(t, v.cards[0].obj, "Send phase as one prompt (uses subagents)").Checked {
+		t.Fatal("reopened page lost the toggles")
+	}
+}
+
+func findCheck(t *testing.T, o fyne.CanvasObject, text string) *widget.Check {
+	var found *widget.Check
+	walkObjects(t, o, func(o fyne.CanvasObject) {
+		if c, ok := o.(*widget.Check); ok && c.Text == text {
+			found = c
+		}
+	})
+	return found
+}
+
+// TestSoWEndPromptAccordion checks the end-of-phase task is collapsed by
+// default and saved as typed.
+func TestSoWEndPromptAccordion(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	v := openTestSoW(t, u, c)
+	if len(v.endAcc.Items) != 1 || v.endAcc.Items[0].Open {
+		t.Fatal("end-of-phase accordion isn't collapsed")
+	}
+	v.endText.SetText("Review the code")
+	v.endText.FocusLost()
+	if v.sow().EndPrompt != "Review the code" || v.dirty {
+		t.Fatalf("end prompt %q, dirty %v", v.sow().EndPrompt, v.dirty)
+	}
+	v = u.showSoWPage(c, v.id)
+	if v.endText.Text != "Review the code" {
+		t.Fatal("end prompt not shown on reopening")
+	}
+}
+
+// TestSoWModelsAndReset checks the SoW and phase pickers store their
+// choices and Reset phases copies the SoW's to every phase.
+func TestSoWModelsAndReset(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	u.board.Settings.AgentCmd = "claude"
+	v := openTestSoW(t, u, c)
+	s, _ := parseSoW([]byte(sowTestJSON))
+	v.replace(s)
+	v = u.showSoWPage(c, v.id) // rebuilt with the agent's models
+	if v.picker == nil || v.picker.model == nil || len(v.picker.cfg.Models) < 2 {
+		t.Skip("agent offers no models")
+	}
+	v.picker.model.SetSelectedIndex(1)
+	want := v.picker.choice()
+	if want.Model == "" || v.sow().Model != want.Model {
+		t.Fatalf("SoW model %q, want %q", v.sow().Model, want.Model)
+	}
+	if v.sow().Phases[0].Model != "" {
+		t.Fatal("changing the SoW's model changed a phase")
+	}
+	var reset *kbButton
+	walkObjects(t, v.pane, func(o fyne.CanvasObject) {
+		if b, ok := o.(*kbButton); ok && b.Text == "Reset phases" {
+			reset = b
+		}
+	})
+	if reset == nil {
+		t.Fatal("no Reset phases button")
+	}
+	v.sow().Phases[1].Model, v.sow().Phases[1].Effort = "other", "high"
+	test.Tap(reset)
+	for _, p := range v.sow().Phases {
+		if p.Model != want.Model || p.Effort != want.Effort {
+			t.Fatalf("phase %q has %q/%q after reset, want %q/%q", p.Name, p.Model, p.Effort, want.Model, want.Effort)
+		}
+	}
+}
+
+// TestSoWEditTaskCtrlN checks Ctrl+N in the Task and Details boxes saves
+// the task and closes the dialog.
+func TestSoWEditTaskCtrlN(t *testing.T) {
+	for _, box := range []string{"text", "desc"} {
+		t.Run(box, func(t *testing.T) {
+			u, c, done := sowTestUI(t)
+			defer done()
+			v := openTestSoW(t, u, c)
+			s, _ := parseSoW([]byte(sowTestJSON))
+			v.replace(s)
+			task := v.sow().Phases[0].Tasks[0]
+			ed := v.editTask(task)
+			e := ed.text
+			if box == "desc" {
+				e = ed.desc
+			}
+			ed.text.SetText("renamed")
+			ed.desc.SetText("more")
+			e.TypedShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyN, Modifier: fyne.KeyModifierShortcutDefault})
+			if modals.top() != nil {
+				t.Fatal("dialog still open")
+			}
+			if task.Text != "renamed" || task.Description != "more" {
+				t.Fatalf("task not saved: %q / %q", task.Text, task.Description)
+			}
+		})
 	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/penguinpowernz/projectboard/remoteapi"
 	"strings"
 	"testing"
 )
@@ -281,5 +282,193 @@ func TestSoWStatusInProgressWhenStarted(t *testing.T) {
 	task.Session = "pb-x"
 	if s.status() != sowStatusInProgress {
 		t.Fatalf("status %q with a task in progress", s.status())
+	}
+}
+
+func TestSoWPausesBetweenOption(t *testing.T) {
+	var nilSoW *SoW
+	if nilSoW.pausesBetween() {
+		t.Fatal("nil SoW pauses")
+	}
+	if !(&SoW{}).pausesBetween() || (&SoW{NoPhasePause: true}).pausesBetween() {
+		t.Fatal("pausesBetween should default on and follow NoPhasePause")
+	}
+}
+
+// With the pause off the run goes on to the next phase (it tries to send
+// it, which stops the run only if the agent can't be started).
+func TestSoWNoPhasePauseSendsNext(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	fakeSessions(t)
+	v := playTestSoW(t, u, c)
+	s := v.sow()
+	s.NoPhasePause = true
+	for _, n := range []string{"a1", "a2"} {
+		taskNamed(s, n).Done = true
+	}
+	a3 := taskNamed(s, "a3")
+	a3.Session = "pb-x"
+	r := &sowRun{compID: c.ID, sowID: v.id, playing: true, taskID: a3.ID, session: "pb-x"}
+	u.sowRuns = map[string]*sowRun{v.id: r}
+	u.sowAgentDone("pb-x")
+	if !a3.Done {
+		t.Fatal("a3 not done")
+	}
+	if r.endPhase != "" {
+		t.Fatalf("endPhase %q", r.endPhase)
+	}
+	// the pause toast is what a paused phase end shows; it must not appear
+	if strings.Contains(u.toast.msg.Text, "Phase finished") {
+		t.Fatal("paused despite NoPhasePause")
+	}
+}
+
+func TestSoWNextStepKinds(t *testing.T) {
+	s := &SoW{Name: "W", EndPrompt: "  review it  "}
+	p1 := s.AddPhase("One")
+	a, b := p1.AddTask("a"), p1.AddTask("b")
+	p2 := s.AddPhase("Two")
+	p2.Batch = true
+	c, d := p2.AddTask("c"), p2.AddTask("d")
+	e := p2.AddTask("e")
+	e.Ignored = true
+	p3 := s.AddPhase("Three")
+	p3.AddTask("f").Ignored = true // nothing to do: no end step either
+
+	st := s.nextStep()
+	if st.kind != stepTask || st.tasks[0] != a {
+		t.Fatalf("step %+v, want task a", st)
+	}
+	a.Done = true
+	if st = s.nextStep(); st.kind != stepTask || st.tasks[0] != b {
+		t.Fatalf("step %+v, want task b", st)
+	}
+	b.Done = true
+	if st = s.nextStep(); st.kind != stepEnd || st.phase != p1 {
+		t.Fatalf("step %+v, want end of One", st)
+	}
+	p1.EndSent = true
+	if st = s.nextStep(); st.kind != stepBatch || len(st.tasks) != 2 || st.tasks[0] != c || st.tasks[1] != d {
+		t.Fatalf("step %+v, want batch c d", st)
+	}
+	c.Done, d.Done = true, true
+	if st = s.nextStep(); st.kind != stepEnd || st.phase != p2 {
+		t.Fatalf("step %+v, want end of Two", st)
+	}
+	if s.finished() {
+		t.Fatal("finished with an end step to do")
+	}
+	p2.EndSent = true
+	if s.nextStep() != nil || !s.finished() {
+		t.Fatal("not finished after every step")
+	}
+	s.EndPrompt = " "
+	p1.EndSent, p2.EndSent = false, false
+	if s.nextStep() != nil {
+		t.Fatal("a blank end prompt made a step")
+	}
+}
+
+func TestSoWStepPrompts(t *testing.T) {
+	s := &SoW{Name: "Rel", EndPrompt: "check for bugs"}
+	p := s.AddPhase("Build")
+	p.Batch = true
+	t1, t2 := p.AddTask("first thing"), p.AddTask("second thing")
+	t2.Description = "careful"
+	set := &Settings{AgentSubagents: true, AgentCommit: true}
+
+	batch := (&sowStep{kind: stepBatch, phase: p, tasks: []*SoWTask{t1, t2}}).prompt(s, set)
+	for _, want := range []string{"Rel", "Build", "1. first thing", "2. second thing", "careful", remoteapi.SubagentsText, remoteapi.CommitText} {
+		if !strings.Contains(batch, want) {
+			t.Errorf("batch prompt lacks %q:\n%s", want, batch)
+		}
+	}
+	single := (&sowStep{kind: stepTask, phase: p, tasks: []*SoWTask{t1}}).prompt(s, set)
+	if strings.Contains(single, remoteapi.SubagentsText) || !strings.Contains(single, remoteapi.CommitText) || !strings.Contains(single, "first thing") {
+		t.Errorf("single task prompt wrong:\n%s", single)
+	}
+	end := (&sowStep{kind: stepEnd, phase: p}).prompt(s, set)
+	if strings.Contains(end, remoteapi.SubagentsText) || !strings.Contains(end, "check for bugs") || !strings.Contains(end, "Build") || !strings.Contains(end, "Rel") {
+		t.Errorf("end prompt wrong:\n%s", end)
+	}
+}
+
+// Every task of a batch shares the session; the agent finishing ticks them
+// all off, the end step then runs before the pause.
+func TestSoWBatchDoneThenEndStepThenPause(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	fakeSessions(t)
+	v := playTestSoW(t, u, c)
+	s := v.sow()
+	s.EndPrompt = "review"
+	p := s.Phases[0]
+	p.Batch = true
+	a1, a2, a3 := taskNamed(s, "a1"), taskNamed(s, "a2"), taskNamed(s, "a3")
+	for _, x := range []*SoWTask{a1, a2, a3} {
+		x.Session = "pb-b"
+	}
+	r := &sowRun{compID: c.ID, sowID: v.id, taskID: a1.ID, session: "pb-b"} // paused
+	u.sowRuns = map[string]*sowRun{v.id: r}
+	u.sowAgentDone("pb-b")
+	for _, x := range []*SoWTask{a1, a2, a3} {
+		if !x.Done || x.Session != "" {
+			t.Fatalf("%s done=%v session=%q", x.Text, x.Done, x.Session)
+		}
+	}
+	if st := s.nextStep(); st.kind != stepEnd || st.phase != p {
+		t.Fatalf("next step %+v, want the end step", st)
+	}
+
+	// the end step finishing marks the phase and the run pauses after it
+	r.session, r.endPhase, r.playing = "pb-e", p.ID, true
+	u.sowAgentDone("pb-e")
+	if !p.EndSent || r.endPhase != "" || r.running() {
+		t.Fatalf("EndSent=%v run %+v", p.EndSent, r)
+	}
+	if r.playing {
+		t.Fatal("run kept playing past the end of the phase")
+	}
+	if st := s.nextStep(); st == nil || st.phase.Name != "Two" {
+		t.Fatalf("next step %+v, want phase Two", st)
+	}
+}
+
+// Clearing and restoring work on every task of a batch.
+func TestSoWBatchClearAndRestore(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	fakeSessions(t, "pb-b")
+	v := playTestSoW(t, u, c)
+	s := v.sow()
+	a1, a2 := taskNamed(s, "a1"), taskNamed(s, "a2")
+	a1.Session, a2.Session = "pb-b", "pb-b"
+	u.sowRuns = nil
+	u.restoreSoWRuns()
+	if a1.Session != "pb-b" || a2.Session != "pb-b" {
+		t.Fatalf("restore dropped batch sessions: %q %q", a1.Session, a2.Session)
+	}
+	r := u.sowRunOf(v.id)
+	u.sowClearTask(r)
+	if a1.Session != "" || a2.Session != "" || r.running() {
+		t.Fatalf("clear left %q %q", a1.Session, a2.Session)
+	}
+	a1.Session, a2.Session = "pb-b", "pb-b"
+	u.sowAgentDone("pb-b") // nothing tied to it any more
+	if a1.Done {
+		t.Fatal("untied run finished a task")
+	}
+}
+
+func TestSoWChoiceUsedForArgv(t *testing.T) {
+	s := &SoW{Model: "sonnet", Effort: "low"}
+	p := s.AddPhase("P")
+	if got := s.choiceFor(p, AgentChoice{Model: "opus"}); got.Model != "sonnet" {
+		t.Fatalf("choice %+v", got)
+	}
+	p.Model = "haiku"
+	if got := s.choiceFor(p, AgentChoice{}); got.Model != "haiku" {
+		t.Fatalf("choice %+v", got)
 	}
 }

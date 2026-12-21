@@ -56,6 +56,16 @@ type SoW struct {
 	Used        int64       `json:"used,omitempty"`
 	Description string      `json:"description,omitempty"`
 	Phases      []*SoWPhase `json:"phases,omitempty"`
+	// NoPhasePause turns off the pause between phases when the SoW is
+	// played; by default (false) the run pauses after each phase.
+	NoPhasePause bool `json:"no_phase_pause,omitempty"`
+	// EndPrompt is a task sent to the agent at the end of each phase
+	// (e.g. "review the code for bugs and security issues"); "" for none.
+	EndPrompt string `json:"end_prompt,omitempty"`
+	// Model and Effort are what the agent is started with for the SoW's
+	// phases that don't choose their own; "" is the agent's last choice.
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
 }
 
 // SoWPhase is one phase of a statement of work.
@@ -64,6 +74,47 @@ type SoWPhase struct {
 	Name        string     `json:"name"`
 	Description string     `json:"description,omitempty"`
 	Tasks       []*SoWTask `json:"tasks,omitempty"`
+	// Batch sends all of the phase's tasks as one prompt, telling the
+	// agent to use subagents, instead of one task at a time.
+	Batch bool `json:"batch,omitempty"`
+	// Model and Effort override the SoW's for this phase; "" uses its.
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	// EndSent is set once the SoW's EndPrompt has been done for the phase.
+	EndSent bool `json:"end_sent,omitempty"`
+}
+
+// pausesBetween reports whether a run pauses after each phase.
+func (s *SoW) pausesBetween() bool { return s != nil && !s.NoPhasePause }
+
+// choiceFor is the model and effort to start the agent with for phase p:
+// the phase's own, else the SoW's, else def (the agent's last choice).
+func (s *SoW) choiceFor(p *SoWPhase, def AgentChoice) AgentChoice {
+	ch := def
+	if s != nil {
+		if s.Model != "" {
+			ch.Model = s.Model
+		}
+		if s.Effort != "" {
+			ch.Effort = s.Effort
+		}
+	}
+	if p != nil {
+		if p.Model != "" {
+			ch.Model = p.Model
+		}
+		if p.Effort != "" {
+			ch.Effort = p.Effort
+		}
+	}
+	return ch.normalized()
+}
+
+// resetPhaseChoices sets every phase's model and effort to the SoW's.
+func (s *SoW) resetPhaseChoices() {
+	for _, p := range s.Phases {
+		p.Model, p.Effort = s.Model, s.Effort
+	}
 }
 
 // SoWTask is one task of a phase. The user can mark it ignored, which
@@ -256,6 +307,7 @@ func (s *SoW) MoveTask(taskID, toID string, index int) bool {
 // board file safe to use: every phase and task gets an id, ids are unique
 // (moves go by id), and nothing is nil.
 func (s *SoW) normalize() {
+	s.EndPrompt = clipText(s.EndPrompt)
 	seen := map[string]bool{}
 	fresh := func(id string) string {
 		if id == "" || seen[id] {

@@ -37,9 +37,10 @@ var sowSessionAlive = tmuxHasSession
 // sowRun is what playing one statement of work is doing.
 type sowRun struct {
 	compID, sowID string
-	playing       bool   // the next task is sent when the current one finishes
-	taskID        string // the task running, "" if none
+	playing       bool   // the next step is sent when the current one finishes
+	taskID        string // the task running (the first of a batch), "" if none
 	session       string // the terminal it runs in
+	endPhase      string // the phase whose end prompt is running, "" if none
 }
 
 // running reports whether a task of the run is running.
@@ -60,24 +61,130 @@ func (s *SoW) nextTask() (*SoWPhase, *SoWTask) {
 	return nil, nil
 }
 
+// Kinds of step a run sends to the agent.
+const (
+	stepTask  = iota // one task
+	stepBatch        // all of a Batch phase's pending tasks at once
+	stepEnd          // the SoW's end prompt for a finished phase
+)
+
+// sowStep is one prompt a run sends to the agent.
+type sowStep struct {
+	kind  int
+	phase *SoWPhase
+	tasks []*SoWTask // the task, or the batch; none for an end step
+}
+
+// pending are the tasks of p that are neither ignored nor done.
+func (p *SoWPhase) pending() []*SoWTask {
+	var out []*SoWTask
+	for _, t := range p.Tasks {
+		if !t.Ignored && !t.Done {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// endPending reports whether p still needs the end prompt sent: there is
+// one, it hasn't been, and the phase has a task that isn't ignored.
+func (s *SoW) endPending(p *SoWPhase) bool {
+	if s == nil || p == nil || p.EndSent || strings.TrimSpace(s.EndPrompt) == "" {
+		return false
+	}
+	for _, t := range p.Tasks {
+		if !t.Ignored {
+			return true
+		}
+	}
+	return false
+}
+
+// nextStep is what a run sends next, nil if the statement of work is
+// finished: for the first phase with something left, its next task (or all
+// of them if it is a batch), or once they are done its end prompt.
+func (s *SoW) nextStep() *sowStep {
+	if s == nil {
+		return nil
+	}
+	for _, p := range s.Phases {
+		if pend := p.pending(); len(pend) > 0 {
+			if p.Batch {
+				return &sowStep{kind: stepBatch, phase: p, tasks: pend}
+			}
+			return &sowStep{kind: stepTask, phase: p, tasks: pend[:1]}
+		}
+		if s.endPending(p) {
+			return &sowStep{kind: stepEnd, phase: p}
+		}
+	}
+	return nil
+}
+
+// sowContext writes the statement of work and phase context of a prompt.
+func sowContext(b *strings.Builder, s *SoW, p *SoWPhase) {
+	if n := strings.TrimSpace(s.Name); n != "" {
+		fmt.Fprintf(b, "\n\nStatement of work: %s", n)
+	}
+	if d := strings.TrimSpace(s.Description); d != "" {
+		fmt.Fprintf(b, "\n%s", d)
+	}
+	if p != nil {
+		fmt.Fprintf(b, "\n\nPhase: %s", strings.TrimSpace(p.Name))
+		if d := strings.TrimSpace(p.Description); d != "" {
+			fmt.Fprintf(b, "\n%s", d)
+		}
+	}
+}
+
+// sowBatchPrompt is what the agent is told for the tasks of the Batch
+// phase p: all of them, numbered, to be done together.
+func sowBatchPrompt(s *SoW, p *SoWPhase, tasks []*SoWTask) string {
+	var b strings.Builder
+	b.WriteString("You are working through a statement of work. Do all of the tasks of this phase.")
+	sowContext(&b, s, p)
+	b.WriteString("\n\nYour tasks:")
+	for i, t := range tasks {
+		fmt.Fprintf(&b, "\n\n%d. %s", i+1, strings.TrimSpace(t.Text))
+		if d := strings.TrimSpace(t.Description); d != "" {
+			fmt.Fprintf(&b, "\nDetails: %s", d)
+		}
+	}
+	return b.String()
+}
+
+// sowEndPrompt is what the agent is told at the end of phase p.
+func sowEndPrompt(s *SoW, p *SoWPhase) string {
+	var b strings.Builder
+	b.WriteString("You are working through a statement of work. The tasks of this phase are done; now do the end of phase step.")
+	sowContext(&b, s, p)
+	fmt.Fprintf(&b, "\n\nEnd of phase step:\n%s", strings.TrimSpace(s.EndPrompt))
+	return b.String()
+}
+
+// prompt is what the agent is told for the step, with the extra
+// instructions the settings choose. Only a batch is told to use subagents.
+func (st *sowStep) prompt(s *SoW, set *Settings) string {
+	e := remoteapi.Extras{Review: set.AgentReview, Commit: set.AgentCommit}
+	var task string
+	switch st.kind {
+	case stepBatch:
+		task, e.Subagents = sowBatchPrompt(s, st.phase, st.tasks), true
+	case stepEnd:
+		task = sowEndPrompt(s, st.phase)
+	default:
+		task = sowTaskPrompt(s, st.phase, st.tasks[0])
+	}
+	return set.WithExtraContext(agentPrompt(task, e))
+}
+
 // sowTaskPrompt is what the agent is told for task t of phase p of s: the
 // task and its details, with the statement of work and the phase for
 // context. The agent's extra instructions are added after it.
 func sowTaskPrompt(s *SoW, p *SoWPhase, t *SoWTask) string {
 	var b strings.Builder
 	b.WriteString("You are working through a statement of work, one task at a time.")
-	if n := strings.TrimSpace(s.Name); n != "" {
-		fmt.Fprintf(&b, "\n\nStatement of work: %s", n)
-	}
-	if d := strings.TrimSpace(s.Description); d != "" {
-		fmt.Fprintf(&b, "\n%s", d)
-	}
-	if p != nil {
-		fmt.Fprintf(&b, "\n\nPhase: %s", strings.TrimSpace(p.Name))
-		if d := strings.TrimSpace(p.Description); d != "" {
-			fmt.Fprintf(&b, "\n%s", d)
-		}
-	}
+	sowContext(&b, s, p)
 	fmt.Fprintf(&b, "\n\nYour task:\n%s", strings.TrimSpace(t.Text))
 	if d := strings.TrimSpace(t.Description); d != "" {
 		fmt.Fprintf(&b, "\n\nDetails:\n%s", d)
@@ -140,31 +247,43 @@ func (u *ui) sowSendNext(r *sowRun) {
 	if c != nil {
 		s = u.board.ContextFor("c:" + c.ID).FindSoW(r.sowID)
 	}
-	p, t := s.nextTask()
+	st := s.nextStep()
 	switch {
 	case s == nil:
 		r.playing = false
 		return
-	case t == nil:
+	case st == nil:
 		r.playing = false
 		u.toast.show("Statement of work finished: " + s.Name)
 		return
 	}
 	set := &u.board.Settings
-	prompt := agentPrompt(sowTaskPrompt(s, p, t), remoteapi.Extras{Subagents: set.AgentSubagents, Review: set.AgentReview, Commit: set.AgentCommit})
-	prompt = set.WithExtraContext(prompt)
-	argv := u.board.AgentArgvWith(prompt, u.board.lastAgentChoice())
+	prompt := st.prompt(s, set)
+	argv := u.board.AgentArgvWith(prompt, s.choiceFor(st.phase, u.board.lastAgentChoice()))
 	if argv == nil {
 		r.playing = false
 		return
 	}
 	u.launchAgent(c, prompt, func() {
-		tab := u.openTab(c, tabSpec{title: agentName(u.board), argv: argv, task: t.ID})
-		r.taskID, r.session = t.ID, tab.Session
-		t.Session = tab.Session
+		tabTask, what := "", "end of phase "+strings.TrimSpace(st.phase.Name)
+		if st.kind != stepEnd {
+			t := st.tasks[0]
+			tabTask, what = t.ID, oneLine(t.Text)
+			if st.kind == stepBatch {
+				what = fmt.Sprintf("%d tasks of %s", len(st.tasks), strings.TrimSpace(st.phase.Name))
+			}
+		}
+		tab := u.openTab(c, tabSpec{title: agentName(u.board), argv: argv, task: tabTask})
+		r.taskID, r.session, r.endPhase = tabTask, tab.Session, ""
+		if st.kind == stepEnd {
+			r.endPhase = st.phase.ID
+		}
+		for _, t := range st.tasks {
+			t.Session = tab.Session
+		}
 		s.touch()
 		u.save()
-		u.toast.show("Sent to " + agentName(u.board) + ": " + clip(oneLine(t.Text), 60))
+		u.toast.show("Sent to " + agentName(u.board) + ": " + clip(what, 60))
 	}, func() {
 		r.playing = false
 		u.sowRunChanged(r.sowID)
@@ -181,20 +300,33 @@ func (u *ui) sowAgentDone(session string) {
 			continue
 		}
 		var phase *SoWPhase
-		if s := u.sowOf(r); s != nil {
-			p, _, t := s.FindTask(r.taskID)
-			if t != nil {
-				t.Done, t.Session = true, ""
-				phase = p
+		s := u.sowOf(r)
+		if s != nil {
+			if r.endPhase != "" {
+				for _, p := range s.Phases {
+					if p.ID == r.endPhase {
+						p.EndSent, phase = true, p
+					}
+				}
+			} else {
+				tasks := s.tasksOfSession(session)
+				if _, _, t := s.FindTask(r.taskID); t != nil && len(tasks) == 0 {
+					tasks = []*SoWTask{t}
+				}
+				for _, t := range tasks {
+					p, _, _ := s.FindTask(t.ID)
+					t.Done, t.Session = true, ""
+					phase = p
+				}
 			}
 			s.touch()
 			u.save()
 		}
-		r.taskID, r.session = "", ""
+		r.taskID, r.session, r.endPhase = "", "", ""
 		switch {
 		case !r.playing:
 			u.toast.show("Statement of work paused after its task finished")
-		case phase != nil && phase.finished() && !u.sowOf(r).finished():
+		case phase != nil && s.pausesBetween() && phase.finished() && !s.endPending(phase) && !s.finished():
 			r.playing = false
 			u.toast.show("Phase finished, statement of work paused: " + clip(oneLine(phase.Name), 60))
 		default:
@@ -235,13 +367,32 @@ func (u *ui) sowOf(r *sowRun) *SoW {
 // sowClearTask unties r from its task and terminal, taking the task's in
 // progress mark off (it is left not done).
 func (u *ui) sowClearTask(r *sowRun) {
-	if s := u.sowOf(r); s != nil {
-		if _, _, t := s.FindTask(r.taskID); t != nil && t.Session == r.session {
-			t.Session = ""
+	if s := u.sowOf(r); s != nil && r.session != "" {
+		cleared := false
+		for _, t := range s.tasksOfSession(r.session) {
+			t.Session, cleared = "", true
+		}
+		if cleared {
 			u.save()
 		}
 	}
-	r.taskID, r.session = "", ""
+	r.taskID, r.session, r.endPhase = "", "", ""
+}
+
+// tasksOfSession are the tasks marked in progress in that session: one, or
+// all of a batch.
+func (s *SoW) tasksOfSession(session string) []*SoWTask {
+	var out []*SoWTask
+	if s != nil && session != "" {
+		for _, p := range s.Phases {
+			for _, t := range p.Tasks {
+				if t.Session == session {
+					out = append(out, t)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // restoreSoWRuns runs when the board starts: every task marked in progress
@@ -261,9 +412,11 @@ func (u *ui) restoreSoWRuns() {
 					if t.Session == "" {
 						continue
 					}
-					if t.Done || !sowSessionAlive(t.Session) || u.sowRunOf(s.ID).running() {
+					if r := u.sowRunOf(s.ID); t.Done || !sowSessionAlive(t.Session) || (r.running() && r.session != t.Session) {
 						t.Session, changed = "", true
 						continue
+					} else if r.running() {
+						continue // another task of the same batch
 					}
 					if u.sowRuns == nil {
 						u.sowRuns = map[string]*sowRun{}
@@ -291,8 +444,7 @@ func (p *SoWPhase) finished() bool {
 
 // finished reports whether s has no task left to do.
 func (s *SoW) finished() bool {
-	_, t := s.nextTask()
-	return t == nil
+	return s.nextStep() == nil
 }
 
 // sowRunChanged redraws the statement of work page if it shows that one.
@@ -312,7 +464,7 @@ func (v *sowView) updatePlay() {
 		v.playBtn.SetIcon(theme.MediaPlayIcon())
 	}
 	s := v.sow()
-	_, next := s.nextTask()
+	next := s.nextStep()
 	r := v.u.sowRunOf(v.id)
 	running := r != nil && r.running()
 	setEnabled(v.playBtn, v.u.sowPlaying(v.id) || running || next != nil)

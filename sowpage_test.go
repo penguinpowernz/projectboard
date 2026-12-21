@@ -130,7 +130,7 @@ func TestSoWImportAndEdit(t *testing.T) {
 	}
 
 	// Delete a task.
-	test.Tap(findButton(v.cards[0].rows[0].content, 3))
+	test.Tap(findButton(v.cards[0].rows[0].content, 4))
 	if got := taskTexts(s.Phases[0]); !reflect.DeepEqual(got, []string{"a2", "a3"}) {
 		t.Fatalf("after delete: %v", got)
 	}

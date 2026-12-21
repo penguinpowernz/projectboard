@@ -149,19 +149,23 @@ type sowView struct {
 	focusAdd string // phase whose add box gets the keyboard after the next rebuild
 	focusNew string // phase whose name box does
 
+	expanded map[string]bool // phase id -> the user opened (true) or closed (false) a done phase; absent: done phases are collapsed
+
 	drag sowDrag
 }
 
 // sowCard is one phase's card.
 type sowCard struct {
-	phase *SoWPhase
-	obj   fyne.CanvasObject
-	list  *fyne.Container // the task rows
-	rows  []*sowRow
-	name  *sowEntry
-	add   *sowEntry
-	play  *kbButton
-	done  *widget.Check
+	phase     *SoWPhase
+	obj       fyne.CanvasObject
+	list      *fyne.Container // the task rows
+	fold      *kbButton       // expands or collapses a done phase
+	collapsed bool            // only the header and "Phase done" show
+	rows      []*sowRow
+	name      *sowEntry
+	add       *sowEntry
+	play      *kbButton
+	done      *widget.Check
 }
 
 // sowDrag is the task being dragged and where it would land.
@@ -556,7 +560,25 @@ func (v *sowView) buildCard(idx, n int, p *SoWPhase) *sowCard {
 	play.Importance = widget.LowImportance
 	setEnabled(play, v.sow() != nil && v.sow().phasePlayable(p))
 	c.play = play
-	head := container.NewBorder(nil, nil, nil, container.NewHBox(play, up, down, del), c.name)
+	collapsed := p.Done && !v.expanded[p.ID]
+	chev := theme.MenuDropDownIcon()
+	if collapsed {
+		chev = theme.MenuExpandIcon()
+	}
+	fold := newIconButton("", chev, func() {
+		if v.expanded == nil {
+			v.expanded = map[string]bool{}
+		}
+		v.expanded[p.ID] = collapsed
+		v.rebuild()
+	})
+	fold.Importance = widget.LowImportance
+	c.fold = fold
+	btns := container.NewHBox(play, up, down, del)
+	if p.Done {
+		btns = container.NewHBox(fold, play, up, down, del)
+	}
+	head := container.NewBorder(nil, nil, nil, btns, c.name)
 
 	desc := newSowEntry(true)
 	desc.SetPlaceHolder("What this phase is for…")
@@ -575,10 +597,12 @@ func (v *sowView) buildCard(idx, n int, p *SoWPhase) *sowCard {
 			return
 		}
 		p.Done = on
+		delete(v.expanded, p.ID) // back to the default: done collapsed
 		v.dirty = true
 		v.flush()
 		v.updatePlay()
 		setEnabled(c.play, v.sow() != nil && v.sow().phasePlayable(p))
+		v.rebuild()
 	})
 	done.Checked = p.Done
 	c.done = done
@@ -610,7 +634,14 @@ func (v *sowView) buildCard(idx, n int, p *SoWPhase) *sowCard {
 		v.changed()
 	}
 
-	c.obj = infoCard(container.NewVBox(head, desc, batch, done, pickRow, c.list, c.add))
+	hide := container.NewVBox(desc, batch)
+	rest := container.NewVBox(pickRow, c.list, c.add)
+	if collapsed {
+		hide.Hide()
+		rest.Hide()
+	}
+	c.collapsed = collapsed
+	c.obj = infoCard(container.NewVBox(head, hide, done, rest))
 	return c
 }
 
@@ -836,6 +867,7 @@ type sowRow struct {
 	phaseID string
 	task    *SoWTask
 	content fyne.CanvasObject
+	play    *kbButton // sends just this task to the agent
 }
 
 var _ fyne.Draggable = (*sowRow)(nil)
@@ -893,8 +925,18 @@ func newSowRow(v *sowView, p *SoWPhase, t *SoWTask) *sowRow {
 	})
 	del.Importance = widget.LowImportance
 
+	play := newIconButton("", theme.MediaPlayIcon(), func() {
+		v.flush()
+		if comp := v.u.componentByID(v.compID); comp != nil {
+			v.u.sowPlayTask(comp, v.id, p.ID, t.ID)
+		}
+	})
+	play.Importance = widget.LowImportance
+	setEnabled(play, !t.Done && !t.Ignored)
+	r.play = play
+
 	grip := widget.NewIcon(theme.MenuIcon())
-	r.content = container.NewBorder(nil, nil, container.NewHBox(grip, toggle, doneBtn), container.NewHBox(edit, del), body)
+	r.content = container.NewBorder(nil, nil, container.NewHBox(grip, toggle, doneBtn), container.NewHBox(play, edit, del), body)
 	r.ExtendBaseWidget(r)
 	return r
 }

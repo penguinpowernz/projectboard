@@ -695,3 +695,92 @@ func TestSoWPlayedPhaseNotReplayedWhenDone(t *testing.T) {
 		t.Fatalf("unforced step %+v, want phase Two", st)
 	}
 }
+
+func TestSoWPlayTaskRefusals(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	fakeSessions(t, "pb-x")
+	v := playTestSoW(t, u, c)
+	s := v.sow()
+	a1, a2, a3 := taskNamed(s, "a1"), taskNamed(s, "a2"), taskNamed(s, "a3")
+	one := s.Phases[0]
+
+	a2.Done, a3.Ignored = true, true
+	u.sowPlayTask(c, v.id, one.ID, a2.ID)
+	u.sowPlayTask(c, v.id, one.ID, a3.ID)
+	u.board.Settings.AgentInOSTerminal = true
+	u.sowPlayTask(c, v.id, one.ID, a1.ID)
+	u.board.Settings.AgentInOSTerminal = false
+	if len(u.TerminalTabs()) != 0 || a1.inProgress() || u.sowPlaying(v.id) {
+		t.Fatal("a task that must not run was sent")
+	}
+
+	// one task of the SoW already running
+	b1 := taskNamed(s, "b1")
+	b1.Session = "pb-x"
+	u.sowRuns = map[string]*sowRun{v.id: {compID: c.ID, sowID: v.id, taskID: b1.ID, session: "pb-x"}}
+	u.sowPlayTask(c, v.id, one.ID, a1.ID)
+	if len(u.TerminalTabs()) != 0 || a1.inProgress() {
+		t.Fatal("a second task was started while one was running")
+	}
+}
+
+// A task played alone is ticked off when the agent finishes, and nothing
+// else is sent.
+func TestSoWPlayedTaskTickedOffWithoutContinuing(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	fakeSessions(t)
+	v := playTestSoW(t, u, c)
+	s := v.sow()
+	a1 := taskNamed(s, "a1")
+	a1.Session = "pb-x"
+	u.sowRuns = map[string]*sowRun{v.id: {compID: c.ID, sowID: v.id, taskID: a1.ID, session: "pb-x"}}
+	u.sowAgentDone("pb-x")
+	if !a1.Done || taskNamed(s, "a2").inProgress() || u.sowPlaying(v.id) || len(u.TerminalTabs()) != 0 {
+		t.Fatal("a played task did not just finish")
+	}
+}
+
+func TestSoWRowPlayButtonDisabled(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	v := playTestSoW(t, u, c)
+	s := v.sow()
+	taskNamed(s, "a1").Done = true
+	taskNamed(s, "a2").Ignored = true
+	v.rebuild()
+	rows := v.cards[0].rows
+	if !rows[0].play.Disabled() || !rows[1].play.Disabled() || rows[2].play.Disabled() {
+		t.Fatal("row play buttons wrong for done, ignored and pending tasks")
+	}
+}
+
+func TestSoWDonePhaseCollapsed(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	v := playTestSoW(t, u, c)
+	one := v.sow().Phases[0]
+	if v.cards[0].collapsed {
+		t.Fatal("phase not done is collapsed")
+	}
+	v.cards[0].done.SetChecked(true)
+	if !v.cards[0].collapsed {
+		t.Fatal("ticking Phase done did not collapse the card")
+	}
+	v.cards[0].fold.OnTapped()
+	if v.cards[0].collapsed {
+		t.Fatal("expanding did not stick")
+	}
+	v.rebuild()
+	if v.cards[0].collapsed {
+		t.Fatal("expansion lost on rebuild")
+	}
+	v.cards[0].fold.OnTapped()
+	if !v.cards[0].collapsed || !one.Done {
+		t.Fatal("collapse failed")
+	}
+	if v.cards[0].list == nil || v.cards[0].add == nil || len(v.cards[0].rows) == 0 {
+		t.Fatal("hidden card widgets not populated")
+	}
+}

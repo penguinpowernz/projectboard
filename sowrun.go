@@ -285,6 +285,60 @@ func (u *ui) sowPlayPhase(c *Component, sowID, phaseID string) {
 	u.sowPlayFrom(c, sowID, phaseID)
 }
 
+// sowPlayTask sends just one task to the agent, through the same prompt
+// preflight as a played run, without starting a continuing run: the task is
+// ticked off when the agent finishes (sowAgentDone) but nothing more is sent.
+func (u *ui) sowPlayTask(c *Component, sowID, phaseID, taskID string) {
+	if c == nil || u.componentByID(c.ID) != c {
+		return
+	}
+	s := u.board.ContextFor("c:" + c.ID).FindSoW(sowID)
+	if s == nil {
+		return
+	}
+	p := s.Phase(phaseID)
+	_, _, t := s.FindTask(taskID)
+	if p == nil || t == nil || t.Done || t.Ignored {
+		return
+	}
+	if u.board.Settings.AgentInOSTerminal {
+		u.toast.show("Playing a statement of work needs the agent in an embedded terminal")
+		return
+	}
+	if u.sowRuns == nil {
+		u.sowRuns = map[string]*sowRun{}
+	}
+	r := u.sowRuns[sowID]
+	if r == nil {
+		r = &sowRun{compID: c.ID, sowID: sowID}
+		u.sowRuns[sowID] = r
+	}
+	if r.running() && !sowSessionAlive(r.session) {
+		u.sowClearTask(r) // its terminal has gone
+	}
+	if r.running() {
+		u.toast.show("A task of this statement of work is already running")
+		return
+	}
+	st := &sowStep{kind: stepTask, phase: p, tasks: []*SoWTask{t}}
+	prompt := st.prompt(s, &u.board.Settings)
+	argv := u.board.AgentArgvWith(prompt, s.choiceFor(p, u.board.lastAgentChoice()))
+	if argv == nil {
+		return
+	}
+	u.launchAgent(c, prompt, func() {
+		tab := u.openTab(c, tabSpec{title: agentName(u.board), argv: argv, task: t.ID})
+		r.playing = false
+		r.taskID, r.session, r.endPhase = t.ID, tab.Session, ""
+		p.Done = false
+		t.Session = tab.Session
+		s.touch()
+		u.save()
+		u.toast.show("Sent to " + agentName(u.board) + ": " + clip(oneLine(t.Text), 60))
+		u.sowRunChanged(sowID)
+	}, nil)
+}
+
 // sowPause stops the next task being sent once the running one finishes.
 func (u *ui) sowPause(sowID string) {
 	if r := u.sowRunOf(sowID); r != nil && r.playing {

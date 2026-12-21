@@ -791,20 +791,20 @@ func (u *ui) viewSwitcher() {
 		name string
 		open func()
 	}{
-		{"Projects", func() { u.setView(viewProjects) }},
-		{"Cards", func() { u.setView(viewCards) }},
-		{"Graph", func() { u.setView(viewGraph) }},
-		{"Service Coupling", func() { u.setView(viewCoupling) }},
-		{"Folders", func() { u.setView(viewFolders) }},
-		{"Tasks", func() { u.setView(viewTasks) }},
-		{"Agent tasks", func() { u.setView(viewAgentTasks) }},
-		{"Research tasks", func() { u.setView(viewResearch) }},
-		{"Reminders", func() { u.setView(viewReminders) }},
-		{"Statements of work", func() { u.setView(viewSoWs) }},
-		{"Terminals", func() { u.setView(viewTerminals) }},
-		{"Debian packages", func() { u.setView(viewDebPkgs) }},
-		{"Prompts log", func() { u.setView(viewPrompts) }},
-		{"Settings", func() { u.setView(viewSettings) }},
+		{"View: Projects", func() { u.setView(viewProjects) }},
+		{"View: Cards", func() { u.setView(viewCards) }},
+		{"View: Graph", func() { u.setView(viewGraph) }},
+		{"View: Service Coupling", func() { u.setView(viewCoupling) }},
+		{"View: Folders", func() { u.setView(viewFolders) }},
+		{"View: Tasks", func() { u.setView(viewTasks) }},
+		{"View: Agent tasks", func() { u.setView(viewAgentTasks) }},
+		{"View: Research tasks", func() { u.setView(viewResearch) }},
+		{"View: Reminders", func() { u.setView(viewReminders) }},
+		{"View: Statements of work", func() { u.setView(viewSoWs) }},
+		{"View: Terminals", func() { u.setView(viewTerminals) }},
+		{"View: Debian packages", func() { u.setView(viewDebPkgs) }},
+		{"View: Prompts log", func() { u.setView(viewPrompts) }},
+		{"View: Settings", func() { u.setView(viewSettings) }},
 	}
 	state := "off"
 	if u.board.Settings.PromptGuard {
@@ -823,6 +823,22 @@ func (u *ui) viewSwitcher() {
 			u.toast.show("Prompt guard off")
 		}
 	}})
+	curTheme := themeName(u.app)
+	for i, n := range themeNames {
+		n := n
+		label := "Theme: " + themeLabels[i]
+		if n == curTheme {
+			label += " (current)"
+		}
+		views = append(views, struct {
+			name string
+			open func()
+		}{label, func() {
+			applyTheme(u.app, textZoom(u.app), n)
+			u.app.Preferences().SetString(themePref, n)
+			u.refresh()
+		}})
+	}
 	views = append(views, struct {
 		name string
 		open func()

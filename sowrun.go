@@ -42,6 +42,7 @@ type sowRun struct {
 	session       string // the terminal it runs in
 	endPhase      string // the phase whose end prompt is running, "" if none
 	fromPhase     string // the phase the run was played from, "" for the first not done
+	fromSent      bool   // a step has been sent since the run was played, so fromPhase is no longer forced
 }
 
 // running reports whether a task of the run is running.
@@ -113,7 +114,13 @@ func (s *SoW) nextStep() *sowStep { return s.nextStepFrom("") }
 // nextStepFrom is nextStep starting at the phase with that id and going on
 // to the later ones; "" (or an unknown id) starts at the first. The named
 // phase is played even if it is marked done.
-func (s *SoW) nextStepFrom(phaseID string) *sowStep {
+func (s *SoW) nextStepFrom(phaseID string) *sowStep { return s.nextStepAt(phaseID, true) }
+
+// nextStepAt is nextStepFrom; force says whether the named phase is played
+// even if it is marked done. A run forces it only for its first step: once
+// that phase has been played it is done like any other, and mustn't be sent
+// again.
+func (s *SoW) nextStepAt(phaseID string, force bool) *sowStep {
 	if s == nil {
 		return nil
 	}
@@ -126,7 +133,7 @@ func (s *SoW) nextStepFrom(phaseID string) *sowStep {
 	}
 	for i := start; i < len(s.Phases); i++ {
 		p := s.Phases[i]
-		if p.Done && !(named && i == start) {
+		if p.Done && !(force && named && i == start) {
 			continue
 		}
 		if pend := p.pending(); len(pend) > 0 {
@@ -257,7 +264,7 @@ func (u *ui) sowPlayFrom(c *Component, sowID, phaseID string) {
 	if r.running() && !sowSessionAlive(r.session) {
 		u.sowClearTask(r) // its terminal has gone
 	}
-	r.fromPhase = phaseID
+	r.fromPhase, r.fromSent = phaseID, false
 	r.playing = true
 	if !r.running() {
 		u.sowSendNext(r)
@@ -298,10 +305,10 @@ func (u *ui) sowSendNext(r *sowRun) {
 		r.playing = false
 		return
 	}
-	st := s.nextStepFrom(r.fromPhase)
+	st := s.nextStepAt(r.fromPhase, !r.fromSent)
 	switch {
 	case st == nil:
-		r.playing, r.fromPhase = false, ""
+		r.playing, r.fromPhase, r.fromSent = false, "", false
 		u.toast.show("Statement of work finished: " + s.Name)
 		return
 	}
@@ -323,6 +330,10 @@ func (u *ui) sowSendNext(r *sowRun) {
 		}
 		tab := u.openTab(c, tabSpec{title: agentName(u.board), argv: argv, task: tabTask})
 		r.taskID, r.session, r.endPhase = tabTask, tab.Session, ""
+		r.fromSent = true
+		if st.kind != stepEnd {
+			st.phase.Done = false // playing a done phase reopens it
+		}
 		if st.kind == stepEnd {
 			r.endPhase = st.phase.ID
 		}

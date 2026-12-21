@@ -681,3 +681,17 @@ func TestSoWDoneJSONRoundTrip(t *testing.T) {
 		t.Fatalf("done not round-tripped: %s", s.JSON())
 	}
 }
+
+// A phase played from its Play button is forced only for the first step:
+// once it is done it is skipped like any other, and not sent again.
+func TestSoWPlayedPhaseNotReplayedWhenDone(t *testing.T) {
+	s := mustSoW(t, `{"phases":[{"name":"One","tasks":[{"text":"a1"},{"text":"a2"}]},{"name":"Two","tasks":[{"text":"b1"}]}]}`)
+	one := s.Phases[0]
+	one.Done = true // marked done, yet it has tasks left
+	if st := s.nextStepAt(one.ID, true); st == nil || st.phase != one {
+		t.Fatalf("forced step %+v, want phase One", st)
+	}
+	if st := s.nextStepAt(one.ID, false); st == nil || st.phase.Name != "Two" {
+		t.Fatalf("unforced step %+v, want phase Two", st)
+	}
+}

@@ -377,3 +377,163 @@ func TestRemoteUIWriteFromOtherGoroutine(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// fakeTmux swaps runTmux and listTmuxSessions for recorders.
+func fakeTmux(t *testing.T, sessions ...string) *[][]string {
+	t.Helper()
+	var calls [][]string
+	oldRun, oldList := runTmux, listTmuxSessions
+	runTmux = func(args ...string) error { calls = append(calls, args); return nil }
+	listTmuxSessions = func() []string { return sessions }
+	t.Cleanup(func() { runTmux, listTmuxSessions = oldRun, oldList })
+	return &calls
+}
+
+func TestRemoteStartHandlers(t *testing.T) {
+	h, f := writeFixture(t)
+	rec := doWrite(h, "GET", "/api/v1/agent/options?component=c1&tasks=t1,t2", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"task_text":"t1+t2"`) {
+		t.Fatalf("options %d %s", rec.Code, rec.Body)
+	}
+	if rec := doWrite(h, "GET", "/api/v1/agent/options?component=zz", ""); rec.Code != 404 {
+		t.Errorf("unknown component: %d", rec.Code)
+	}
+	rec = doWrite(h, "POST", "/api/v1/components/c1/start", `{"task_ids":["t1"],"extras":{"review":true},"model":"opus"}`)
+	if rec.Code != 200 || len(f.started) != 1 || !f.started[0].Extras.Review || f.started[0].Model != "opus" {
+		t.Fatalf("start %d %s %+v", rec.Code, rec.Body, f.started)
+	}
+	if rec := doWrite(h, "POST", "/api/v1/components/c1/start", `{"task_ids":[]}`); rec.Code != 400 {
+		t.Errorf("no tasks: %d", rec.Code)
+	}
+}
+
+func TestRemoteUIStart(t *testing.T) {
+	u, b, _ := remoteTestUI(t)
+	dir := t.TempDir()
+	b.Components[0].Path = dir
+	b.Settings.AgentInOSTerminal = true // remote starts ignore it
+	b.Settings.ExtraContext = "never touch prod"
+	calls := fakeTmux(t, "pb-c1", "pb-c1_2")
+	fyne.DoAndWait(func() { u.toast = newToaster() })
+	rb := u.remoteBoard()
+
+	// A task starting with "-" goes after "--"; extras and choice are kept.
+	b.ContextFor("c:c1").AgentTasks[1].Text = "-fix the bug"
+	res, err := rb.Start("c1", remoteapi.StartRequest{
+		TaskIDs: []string{"t2"},
+		Extras:  remoteapi.Extras{Review: true, Commit: true, Context: "see x"},
+		Effort:  "high",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Session != "pb-c1_3" {
+		t.Errorf("session %q", res.Session)
+	}
+	if !strings.Contains(res.Prompt, "-fix the bug") || !strings.Contains(res.Prompt, "see x") || !strings.Contains(res.Prompt, "never touch prod") {
+		t.Errorf("prompt %q", res.Prompt)
+	}
+	if len(*calls) != 1 {
+		t.Fatalf("tmux calls %v", *calls)
+	}
+	args := (*calls)[0]
+	if got := strings.Join(args[:6], " "); got != "new-session -d -s pb-c1_3 -c "+dir {
+		t.Errorf("args %q", args)
+	}
+	joined := strings.Join(args, "\x00")
+	if !strings.Contains(joined, "\x00--\x00") {
+		t.Errorf("no -- before the command: %q", args)
+	}
+	var shell string
+	for i, a := range args {
+		if a == "--" {
+			shell = args[i+1]
+		}
+	}
+	if !strings.HasPrefix(shell, "'claude' ") || !strings.Contains(shell, " '--' '-fix the bug") {
+		t.Errorf("shell %q", shell)
+	}
+	if !strings.HasSuffix(shell, shellJoin([]string{res.Prompt})) {
+		t.Errorf("prompt not one quoted word: %q", shell)
+	}
+	if !strings.Contains(joined, "@pb_task\x00t2") || !strings.Contains(joined, "@pb_title\x00claude") {
+		t.Errorf("tags: %q", args)
+	}
+	fyne.DoAndWait(func() {
+		s := b.Settings
+		if s.AgentSubagents || !s.AgentReview || !s.AgentCommit {
+			t.Errorf("last choices %v %v %v", s.AgentSubagents, s.AgentReview, s.AgentCommit)
+		}
+		if l := u.taskTerms["t2"]; l.session != "pb-c1_3" || l.compID != "c1" {
+			t.Errorf("link %+v", l)
+		}
+	})
+
+	// Several tasks: one prompt, the session tagged with every ID.
+	res, err = rb.Start("c1", remoteapi.StartRequest{TaskIDs: []string{"t2", "t5"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(res.Prompt, "Do each of the following 2 tasks.") {
+		t.Errorf("prompt %q", res.Prompt)
+	}
+	args = (*calls)[1]
+	if !strings.Contains(strings.Join(args, "\x00"), "@pb_task\x00t2,t5") {
+		t.Errorf("tags: %q", args)
+	}
+	fyne.DoAndWait(func() {
+		for _, id := range []string{"t2", "t5"} {
+			if u.taskTerms[id].session != res.Session {
+				t.Errorf("task %s not linked: %+v", id, u.taskTerms[id])
+			}
+		}
+	})
+
+	// Errors start nothing.
+	n := len(*calls)
+	if _, err := rb.Start("zz", remoteapi.StartRequest{TaskIDs: []string{"t2"}}); err != errNoComponent {
+		t.Errorf("component: %v", err)
+	}
+	if _, err := rb.Start("c1", remoteapi.StartRequest{TaskIDs: []string{"nope"}}); err != errNoTask {
+		t.Errorf("task: %v", err)
+	}
+	if _, err := rb.Start("c1", remoteapi.StartRequest{TaskIDs: []string{"t4"}}); err != errEmptyTask {
+		t.Errorf("blank: %v", err)
+	}
+	if len(*calls) != n {
+		t.Errorf("tmux ran on error: %v", (*calls)[n:])
+	}
+}
+
+func TestRemoteUIOptions(t *testing.T) {
+	u, b, _ := remoteTestUI(t)
+	b.Settings.AgentSubagents = true
+	b.Settings.ExtraContext = "ctx"
+	b.Settings.AgentLast = map[string]AgentChoice{"claude": {Effort: "low"}}
+	b.ContextFor("c:c1").AgentTasks[1].Agent = &AgentChoice{Model: "opus", Effort: "max"}
+	rb := u.remoteBoard()
+	o, err := rb.Options("c1", []string{"t2", "t5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Agent != "claude" || !o.Subagents || o.ExtraContext != "ctx" || !strings.HasPrefix(o.TaskText, "Do each") ||
+		o.Choice != (remoteapi.Choice{Model: "opus", Effort: "max"}) || len(o.Efforts) == 0 {
+		t.Errorf("%+v", o)
+	}
+	o, _ = rb.Options("c1", []string{"t5"})
+	if o.TaskText != "open two" || o.Choice.Effort != "low" {
+		t.Errorf("%+v", o)
+	}
+	if _, err := rb.Options("zz", nil); err != errNoComponent {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestNextTabNumberWithoutSet(t *testing.T) {
+	if n := nextTabNumber("ab", nil, nil); n != 1 {
+		t.Errorf("got %d", n)
+	}
+	if n := nextTabNumber("ab", []int{1, 2}, []string{"pb-ab_5"}); n != 6 {
+		t.Errorf("got %d", n)
+	}
+}

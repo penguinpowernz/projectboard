@@ -27,6 +27,11 @@ type remoteBoard interface {
 	EditTask(compID, taskID string, text *string, done *bool) (remoteapi.Task, error)
 	// DeleteTask removes a task; its terminals are left running.
 	DeleteTask(compID, taskID string) error
+	// Options gives the start dialog's defaults for the tasks (none for a
+	// general one).
+	Options(compID string, taskIDs []string) (remoteapi.Options, error)
+	// Start runs the agent on the tasks in a detached tmux session.
+	Start(compID string, req remoteapi.StartRequest) (remoteapi.StartResult, error)
 }
 
 // Errors the write calls answer with; the handlers map them to statuses.

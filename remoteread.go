@@ -197,7 +197,7 @@ func remoteWriteErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errNoComponent), errors.Is(err, errNoTask):
 		code = http.StatusNotFound
-	case errors.Is(err, errBlankText):
+	case errors.Is(err, errBlankText), errors.Is(err, errNoTasks), errors.Is(err, errEmptyTask):
 		code = http.StatusBadRequest
 	case errors.Is(err, errDuplicate):
 		code = http.StatusConflict
@@ -273,4 +273,29 @@ func (r *remoteServer) handleDeleteTask(w http.ResponseWriter, req *http.Request
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleOptions answers GET /api/v1/agent/options?component={id}&tasks={tid,…}.
+func (r *remoteServer) handleOptions(w http.ResponseWriter, req *http.Request) {
+	q := req.URL.Query()
+	o, err := r.board().Options(q.Get("component"), remoteTaskIDs(q.Get("tasks")))
+	if err != nil {
+		remoteWriteErr(w, err)
+		return
+	}
+	remoteJSON(w, http.StatusOK, o)
+}
+
+// handleStart answers POST /api/v1/components/{id}/start.
+func (r *remoteServer) handleStart(w http.ResponseWriter, req *http.Request) {
+	var body remoteapi.StartRequest
+	if !remoteDecode(w, req, &body) {
+		return
+	}
+	res, err := r.board().Start(req.PathValue("id"), body)
+	if err != nil {
+		remoteWriteErr(w, err)
+		return
+	}
+	remoteJSON(w, http.StatusOK, res)
 }

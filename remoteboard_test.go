@@ -19,8 +19,9 @@ import (
 
 // fakeRemoteBoard is an in-memory remoteBoard.
 type fakeRemoteBoard struct {
-	snap   remoteSnapshot
-	nextID int
+	snap    remoteSnapshot
+	nextID  int
+	started []remoteapi.StartRequest
 }
 
 func (f *fakeRemoteBoard) Snapshot() remoteSnapshot { return f.snap }
@@ -94,6 +95,25 @@ func (f *fakeRemoteBoard) DeleteTask(compID, taskID string) error {
 		}
 	}
 	return errNoTask
+}
+
+// Options and Start record what they were asked and answer with canned values.
+func (f *fakeRemoteBoard) Options(compID string, taskIDs []string) (remoteapi.Options, error) {
+	if _, ok := f.snap.Component(compID); !ok {
+		return remoteapi.Options{}, errNoComponent
+	}
+	return remoteapi.Options{Agent: "claude", TaskText: strings.Join(taskIDs, "+")}, nil
+}
+
+func (f *fakeRemoteBoard) Start(compID string, req remoteapi.StartRequest) (remoteapi.StartResult, error) {
+	if _, ok := f.snap.Component(compID); !ok {
+		return remoteapi.StartResult{}, errNoComponent
+	}
+	if len(req.TaskIDs) == 0 {
+		return remoteapi.StartResult{}, errNoTasks
+	}
+	f.started = append(f.started, req)
+	return remoteapi.StartResult{Session: "pb-" + compID, Prompt: "p"}, nil
 }
 
 func (f *fakeRemoteBoard) textTaken(compID, text, skipID string) bool {

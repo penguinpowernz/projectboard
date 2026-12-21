@@ -166,6 +166,8 @@ func (r *remoteServer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/components/{id}/tasks", r.handleAddTask)
 	mux.HandleFunc("PATCH /api/v1/components/{id}/tasks/{tid}", r.handlePatchTask)
 	mux.HandleFunc("DELETE /api/v1/components/{id}/tasks/{tid}", r.handleDeleteTask)
+	mux.HandleFunc("GET /api/v1/agent/options", r.handleOptions)
+	mux.HandleFunc("POST /api/v1/components/{id}/start", r.handleStart)
 	mux.HandleFunc("GET /api/v1/status", r.handleStatus)
 	mux.HandleFunc("POST /api/v1/pair", r.handlePair)
 	mux.HandleFunc("POST /api/v1/pair/{pair_id}/confirm", r.handlePairConfirm)

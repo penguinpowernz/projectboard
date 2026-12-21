@@ -288,11 +288,23 @@ func (s *termSet) selected() *termTab { return s.tabFor(s.tabs.Selected()) }
 // nextTabNumber picks a tab number that is neither open nor the name of a
 // running tmux session (one detached from, or started by another board).
 func (s *termSet) nextTabNumber(sessions []string) int {
-	n := 1
-	for _, t := range s.list {
-		n = max(n, t.N+1)
+	open := make([]int, len(s.list))
+	for i, t := range s.list {
+		open[i] = t.N
 	}
-	for _, m := range componentTabNumbers(s.compID, sessions) {
+	return nextTabNumber(s.compID, open, sessions)
+}
+
+// nextTabNumber picks a tab number for the component with ID compID that is
+// neither among the open tabs' numbers nor the name of a session in
+// sessions. It needs no termSet, as the component's page may never have
+// been opened.
+func nextTabNumber(compID string, open []int, sessions []string) int {
+	n := 1
+	for _, o := range open {
+		n = max(n, o+1)
+	}
+	for _, m := range componentTabNumbers(compID, sessions) {
 		n = max(n, m+1)
 	}
 	return n

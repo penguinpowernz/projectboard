@@ -38,6 +38,8 @@ func TestTasksText(t *testing.T) {
 		want  string
 	}{
 		{"single trimmed, blanks dropped", []string{" one ", ""}, "one"},
+		{"none", nil, ""},
+		{"all blank", []string{" ", ""}, ""},
 		{"single", []string{"one"}, "one"},
 		{"two", []string{"one", "two\nlines"}, "Do each of the following 2 tasks.\n\nTask 1:\none\n\nTask 2:\ntwo\nlines"},
 		{"blanks skipped in numbering", []string{"a", " ", "b", "c"}, "Do each of the following 3 tasks.\n\nTask 1:\na\n\nTask 2:\nb\n\nTask 3:\nc"},

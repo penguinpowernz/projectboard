@@ -49,7 +49,10 @@ func TasksText(tasks []string) string {
 			parts = append(parts, t)
 		}
 	}
-	if len(parts) == 1 {
+	switch len(parts) {
+	case 0:
+		return ""
+	case 1:
 		return parts[0]
 	}
 	var b strings.Builder

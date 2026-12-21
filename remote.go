@@ -194,7 +194,7 @@ func remoteOpen(path string) bool {
 	}
 	if id, ok := strings.CutPrefix(path, "/api/v1/pair/"); ok {
 		id, ok = strings.CutSuffix(id, "/confirm")
-		return ok && id != "" && !strings.Contains(id, "/")
+		return ok && id != "" && id != "." && id != ".." && !strings.Contains(id, "/")
 	}
 	return false
 }

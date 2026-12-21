@@ -387,3 +387,14 @@ func TestRemoteLifecycleChangeAddr(t *testing.T) {
 		t.Fatalf("re-enable failed: %v", r.hooks().ListenErr())
 	}
 }
+
+func TestRemoteOpenRejectsDotSegments(t *testing.T) {
+	for _, p := range []string{"/api/v1/pair/../confirm", "/api/v1/pair/./confirm", "/api/v1/pair//confirm", "/api/v1/board"} {
+		if remoteOpen(p) {
+			t.Errorf("remoteOpen(%q) = true, want false", p)
+		}
+	}
+	if !remoteOpen("/api/v1/pair/abc/confirm") {
+		t.Error("pair confirm should be open")
+	}
+}

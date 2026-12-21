@@ -98,7 +98,7 @@ func (u *ui) agentTaskPickerAt(c *Component, current string) {
 				return
 			}
 			items := sec.items(u.board.EnsureContext(key))
-			*items = append(*items, &ContextItem{ID: newID(), Text: text})
+			*items = append(*items, newContextItem(text))
 			u.itemsChanged()
 		},
 		choose: func(i int) {

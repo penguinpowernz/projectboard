@@ -536,6 +536,9 @@ type ContextItem struct {
 	ID   string `json:"id"`
 	Text string `json:"text"`
 	Done bool   `json:"done,omitempty"`
+	// Created is when the item was added (Unix seconds); 0 for items made
+	// before it was kept. Notes are shown newest first by it (notes.go).
+	Created int64 `json:"created,omitempty"`
 	// ClosedAt is when the item was last ticked done (Unix seconds), so
 	// done agent tasks can be listed most recently closed first.
 	ClosedAt int64 `json:"closed_at,omitempty"`

@@ -186,7 +186,7 @@ func (r uiRemoteBoard) AddTask(compID, text string) (t remoteapi.Task, err error
 			err = errDuplicate
 			return
 		}
-		it := &ContextItem{ID: newID(), Text: text}
+		it := newContextItem(text)
 		ctx := u.board.EnsureContext("c:" + compID)
 		ctx.AgentTasks = append(ctx.AgentTasks, it)
 		t = remoteTaskOf(it)

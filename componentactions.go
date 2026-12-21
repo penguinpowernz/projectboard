@@ -35,7 +35,8 @@ func (u *ui) componentActions(c *Component) {
 // here, since the picker can add tasks too. d opens the documents page
 // (docs.go): the component's markdown and PDF files. s opens a SoW sub-menu
 // (sowlist.go): n creates a statement of work, l lists them and 1-3 open
-// the most recently used. Remove asks in place
+// the most recently used. n opens a Notes sub-menu (notesmenu.go): n adds a
+// note, l lists them. Remove asks in place
 // (confirm) where the bar or grid can, and with a dialog elsewhere (run).
 func (u *ui) componentKeyActions(c *Component) []keyAction {
 	cmd := func(key rune, label, short string, icon fyne.Resource, cmdline string) keyAction {
@@ -61,6 +62,7 @@ func (u *ui) componentKeyActions(c *Component) []keyAction {
 		{key: 'a', label: "Start agent on a task…", short: "Agent", icon: theme.ListIcon(), run: func() { u.agentTaskPicker(c) }},
 		{key: 'd', label: "Documents", short: "Docs", icon: theme.DocumentIcon(), run: func() { u.showDocsPage(c) }},
 		{key: 's', label: "Statements of work…", short: "SoW…", icon: theme.ContentPasteIcon(), sub: u.sowActions(c)},
+		{key: 'n', label: "Notes…", short: "Notes…", icon: theme.DocumentIcon(), sub: u.notesActions(c)},
 		cmd('f', "Open folder", "Folder", theme.FolderOpenIcon(), u.board.FilesCmd(c)),
 		cmd('o', openInLabel(u.board.CustomLabel(c)), custom, theme.MediaPlayIcon(), u.board.CustomCmd(c)),
 		{key: 'e', label: "Edit…", short: "Edit", icon: theme.DocumentCreateIcon(), run: func() { u.componentDialog(c) }},

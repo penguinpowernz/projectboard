@@ -426,7 +426,11 @@ func (p *infoPage) refresh() {
 		}
 		p.list.setTitle(s.id, sectionTitle(s, items))
 		s.list.Objects = s.list.Objects[:0]
-		for _, it := range items {
+		shown := items
+		if s.id == "notes" {
+			shown = notesNewestFirst(items)
+		}
+		for _, it := range shown {
 			s.list.Add(p.u.ctxItemRow(key, s, it, p.changed))
 		}
 		s.list.Refresh()
@@ -619,7 +623,7 @@ func (p *infoPage) addItem(s *ctxSection, text string) bool {
 		return false
 	}
 	items := s.items(p.u.board.EnsureContext(p.key()))
-	*items = append(*items, &ContextItem{ID: newID(), Text: text})
+	*items = append(*items, newContextItem(text))
 	p.changed()
 	return true
 }

@@ -304,6 +304,9 @@ func (d *contextDrawer) refresh() {
 		if s.key == 'a' {
 			items = doneLast(items)
 		}
+		if s.id == "notes" {
+			items = notesNewestFirst(items)
+		}
 		for _, it := range items {
 			s.list.Add(d.itemRow(s, it))
 		}
@@ -422,6 +425,11 @@ func (u *ui) ctxItemRow(key string, s *ctxSection, it *ContextItem, changed func
 	del := newIconButton("", theme.DeleteIcon(), func() { u.removeCtxItem(key, s, it, changed) })
 	del.Importance = widget.LowImportance
 	var left fyne.CanvasObject
+	if d := noteDate(it); d != "" && s.id == "notes" {
+		dl := widget.NewLabel(d)
+		dl.Importance = widget.LowImportance
+		left = newTooltip(dl, noteFullDate(it))
+	}
 	if s.checkable {
 		chk := widget.NewCheck("", nil)
 		chk.SetChecked(it.Done)
@@ -445,7 +453,7 @@ func (d *contextDrawer) addItem(s *ctxSection, text string) bool {
 		return false
 	}
 	items := s.items(d.u.board.EnsureContext(d.key))
-	*items = append(*items, &ContextItem{ID: newID(), Text: text})
+	*items = append(*items, newContextItem(text))
 	d.changed()
 	return true
 }

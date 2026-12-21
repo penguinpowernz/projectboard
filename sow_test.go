@@ -471,3 +471,15 @@ func TestSoWAIPrompt(t *testing.T) {
 		t.Fatalf("bad format in prompt:\n%s", p)
 	}
 }
+
+func TestSoWSetAllBatch(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		s := &SoW{Phases: []*SoWPhase{{Batch: !on}, {Batch: on}, {Batch: !on}}}
+		s.setAllBatch(on)
+		for i, p := range s.Phases {
+			if p.Batch != on {
+				t.Fatalf("on=%v: phase %d Batch=%v", on, i, p.Batch)
+			}
+		}
+	}
+}

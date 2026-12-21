@@ -121,6 +121,14 @@ func (s *SoW) resetPhaseChoices() {
 	}
 }
 
+// setAllBatch sets whether every phase is sent as one prompt (uses
+// subagents).
+func (s *SoW) setAllBatch(on bool) {
+	for _, p := range s.Phases {
+		p.Batch = on
+	}
+}
+
 // SoWTask is one task of a phase. The user can mark it ignored, which
 // leaves it where it is but out of the work.
 type SoWTask struct {

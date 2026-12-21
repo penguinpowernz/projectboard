@@ -262,6 +262,12 @@ func (u *ui) showSoWPage(c *Component, id string) *sowView {
 		v.playBtn,
 		newIconButton("Paste JSON…", theme.ContentPasteIcon(), func() { v.importDialog() }),
 		newIconButton("Add phase", theme.ContentAddIcon(), v.addPhase),
+		newIconButton("Phases: one prompt (subagents)", theme.ListIcon(), func() {
+			if sw := v.sow(); sw != nil {
+				sw.setAllBatch(true)
+				v.changed()
+			}
+		}),
 		v.copyBtn, v.delBtn, v.summary)
 
 	v.body = container.NewVBox()
@@ -275,12 +281,14 @@ func (u *ui) showSoWPage(c *Component, id string) *sowView {
 
 	hint := widget.NewLabel("Drag a task by its row to move it · eye: ignore or include it · Ctrl+N saves an edited task · Esc to go back")
 	hint.Importance = widget.LowImportance
-	top := container.NewVBox(
+	left := container.NewVBox(
 		NewPathLabel(tildePath(c.Path)),
 		widget.NewLabelWithStyle("Name", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 		v.name,
 		widget.NewLabelWithStyle("Description", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		v.desc, v.endAcc, v.pause, modelRow, toolbar, widget.NewSeparator())
+		v.desc)
+	right := container.NewVBox(v.endAcc, v.pause, modelRow)
+	top := container.NewVBox(container.New(twoThirdsLayout{}, left, right), toolbar, widget.NewSeparator())
 	content := container.NewBorder(top, hint, nil, nil, v.scroll)
 
 	title := "Statement of work"

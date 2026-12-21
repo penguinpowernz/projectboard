@@ -82,6 +82,10 @@ type SoWPhase struct {
 	Effort string `json:"effort,omitempty"`
 	// EndSent is set once the SoW's EndPrompt has been done for the phase.
 	EndSent bool `json:"end_sent,omitempty"`
+	// Done is set by the user (the phase's checkbox), or by a run when the
+	// phase finishes. A run skips a done phase, unless it is played from
+	// that phase on purpose.
+	Done bool `json:"done,omitempty"`
 }
 
 // pausesBetween reports whether a run pauses after each phase.
@@ -492,6 +496,7 @@ type sowPhaseIn struct {
 	Title       string      `json:"title"`
 	Description string      `json:"description"`
 	Tasks       []sowTaskIn `json:"tasks"`
+	Done        bool        `json:"done"`
 }
 
 type sowIn struct {
@@ -527,6 +532,7 @@ func parseSoW(data []byte) (*SoW, error) {
 	for _, pi := range in.Phases {
 		p := s.AddPhase(firstNonBlank(pi.Name, pi.Title))
 		p.Description = clipText(strings.TrimSpace(pi.Description))
+		p.Done = pi.Done
 		for _, ti := range pi.Tasks {
 			t := p.AddTask(ti.Text)
 			if t == nil {
@@ -556,6 +562,7 @@ func (s *SoW) JSON() string {
 	type phase struct {
 		Name        string `json:"name"`
 		Description string `json:"description,omitempty"`
+		Done        bool   `json:"done,omitempty"`
 		Tasks       []task `json:"tasks"`
 	}
 	out := struct {
@@ -563,7 +570,7 @@ func (s *SoW) JSON() string {
 		Phases      []phase `json:"phases"`
 	}{Description: s.Description, Phases: []phase{}}
 	for _, p := range s.Phases {
-		ph := phase{Name: p.Name, Description: p.Description, Tasks: []task{}}
+		ph := phase{Name: p.Name, Description: p.Description, Done: p.Done, Tasks: []task{}}
 		for _, t := range p.Tasks {
 			ph.Tasks = append(ph.Tasks, task{t.Text, t.Description, t.Ignored})
 		}

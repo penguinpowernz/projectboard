@@ -472,3 +472,212 @@ func TestSoWChoiceUsedForArgv(t *testing.T) {
 		t.Fatalf("choice %+v", got)
 	}
 }
+
+func TestSoWDonePhasesSkipped(t *testing.T) {
+	s := mustSoW(t, sowTestJSON)
+	one, two := s.Phases[0], s.Phases[1]
+	one.Done = true
+	if st := s.nextStep(); st == nil || st.phase != two || st.tasks[0].Text != "b1" {
+		t.Fatalf("step %+v, want b1 of Two", st)
+	}
+	if p, tk := s.nextTask(); p != two || tk.Text != "b1" {
+		t.Fatalf("nextTask %v %v", p, tk)
+	}
+	s.EndPrompt = "review"
+	one.EndSent = false
+	if st := s.nextStep(); st.kind != stepTask || st.phase != two {
+		t.Fatalf("a done phase's end prompt was sent: %+v", st)
+	}
+	two.Done = true
+	if st := s.nextStep(); st != nil && st.phase != s.Phases[2] {
+		t.Fatalf("step %+v with everything done", st)
+	}
+	s.Phases[2].Done = true
+	if !s.finished() || s.nextStep() != nil {
+		t.Fatal("not finished with every phase done")
+	}
+	if p, tk := s.nextTask(); p != nil || tk != nil {
+		t.Fatal("nextTask in a finished SoW")
+	}
+}
+
+func TestSoWPartlyDonePhaseContinues(t *testing.T) {
+	s := mustSoW(t, sowTestJSON)
+	taskNamed(s, "a1").Done = true
+	taskNamed(s, "a2").Done = true
+	if st := s.nextStep(); st.phase != s.Phases[0] || st.tasks[0].Text != "a3" {
+		t.Fatalf("step %+v, want a3", st)
+	}
+}
+
+func TestSoWNextStepFromPhase(t *testing.T) {
+	s := mustSoW(t, sowTestJSON)
+	one, two := s.Phases[0], s.Phases[1]
+	if st := s.nextStepFrom(two.ID); st.phase != two || st.tasks[0].Text != "b1" {
+		t.Fatalf("step %+v, want b1 though One is not done", st)
+	}
+	if st := s.nextStepFrom(""); st.phase != one {
+		t.Fatalf("step %+v, want phase One", st)
+	}
+	// the named phase is played even when done; later done ones are not
+	two.Done = true
+	if st := s.nextStepFrom(two.ID); st == nil || st.phase != two {
+		t.Fatalf("step %+v, want the done phase Two", st)
+	}
+	if st := s.nextStepFrom(one.ID); st.phase != one {
+		t.Fatalf("step %+v", st)
+	}
+	one.Done = true
+	if st := s.nextStepFrom(one.ID); st.phase != one {
+		t.Fatalf("named done phase One ignored: %+v", st)
+	}
+	// nothing pending in the named phase: move on to the later ones
+	for _, tk := range one.Tasks {
+		tk.Done = true
+	}
+	two.Done = false
+	if st := s.nextStepFrom(one.ID); st == nil || st.phase != two {
+		t.Fatalf("step %+v, want Two after One has nothing left", st)
+	}
+	// earlier phases are not considered
+	taskNamed(s, "b1").Done = true
+	one.Done = false
+	one.Tasks[0].Done = false
+	if st := s.nextStepFrom(two.ID); st != nil {
+		t.Fatalf("step %+v, want none after Two", st)
+	}
+}
+
+func TestSoWPhasePlayable(t *testing.T) {
+	s := mustSoW(t, sowTestJSON)
+	one, three := s.Phases[0], s.Phases[2]
+	if !s.phasePlayable(one) || s.phasePlayable(three) || s.phasePlayable(nil) {
+		t.Fatal("wrong playable")
+	}
+	one.Done = true // done phases can still be played on purpose
+	if !s.phasePlayable(one) {
+		t.Fatal("done phase with tasks not playable")
+	}
+	for _, tk := range one.Tasks {
+		tk.Done = true
+	}
+	if s.phasePlayable(one) {
+		t.Fatal("nothing left but playable")
+	}
+	s.EndPrompt = "review"
+	if !s.phasePlayable(one) {
+		t.Fatal("pending end prompt not playable")
+	}
+	one.EndSent = true
+	if s.phasePlayable(one) {
+		t.Fatal("end sent but playable")
+	}
+}
+
+func TestSoWRunMarksPhaseDone(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	fakeSessions(t)
+	v := playTestSoW(t, u, c)
+	s := v.sow()
+	one := s.Phases[0]
+	s.EndPrompt = "review"
+	for _, n := range []string{"a1", "a2"} {
+		taskNamed(s, n).Done = true
+	}
+	a3 := taskNamed(s, "a3")
+	a3.Session = "pb-x"
+	r := &sowRun{compID: c.ID, sowID: v.id, taskID: a3.ID, session: "pb-x"}
+	u.sowRuns = map[string]*sowRun{v.id: r}
+	u.sowAgentDone("pb-x")
+	if one.Done {
+		t.Fatal("phase done before its end prompt was sent")
+	}
+	r.session, r.endPhase = "pb-e", one.ID
+	u.sowAgentDone("pb-e")
+	if !one.Done || !one.EndSent {
+		t.Fatalf("Done=%v EndSent=%v after the end step", one.Done, one.EndSent)
+	}
+	if s.Phases[1].Done {
+		t.Fatal("next phase marked done")
+	}
+
+	// without an end prompt the last task finishing marks it
+	s2 := s.Phases[1]
+	s.EndPrompt = ""
+	b1 := taskNamed(s, "b1")
+	b1.Session = "pb-y"
+	r.taskID, r.session = b1.ID, "pb-y"
+	u.sowAgentDone("pb-y")
+	if !s2.Done {
+		t.Fatal("phase not done after its last task")
+	}
+}
+
+func TestSoWPlayPhaseRetargetsRunningRun(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	fakeSessions(t, "pb-x")
+	v := playTestSoW(t, u, c)
+	s := v.sow()
+	two := s.Phases[1]
+	a1 := taskNamed(s, "a1")
+	a1.Session = "pb-x"
+	r := &sowRun{compID: c.ID, sowID: v.id, taskID: a1.ID, session: "pb-x"}
+	u.sowRuns = map[string]*sowRun{v.id: r}
+
+	u.sowPlayPhase(c, v.id, "nope")
+	if r.playing || r.fromPhase != "" {
+		t.Fatal("unknown phase accepted")
+	}
+	u.sowPlayPhase(c, v.id, two.ID)
+	if !r.playing || r.fromPhase != two.ID || !r.running() {
+		t.Fatalf("run %+v", r)
+	}
+	if len(u.TerminalTabs()) != 0 {
+		t.Fatal("started a second task while one was running")
+	}
+	u.sowPause(v.id)
+	u.sowPlay(c, v.id)
+	if r.fromPhase != "" || !r.playing {
+		t.Fatalf("plain play kept fromPhase: %+v", r)
+	}
+}
+
+func TestSoWFinishedClearsFromPhase(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	fakeSessions(t)
+	v := playTestSoW(t, u, c)
+	s := v.sow()
+	for _, p := range s.Phases {
+		p.Done = true
+	}
+	r := &sowRun{compID: c.ID, sowID: v.id, playing: true, fromPhase: s.Phases[0].ID}
+	u.sowRuns = map[string]*sowRun{v.id: r}
+	u.sowSendNext(r) // phase One is played though done
+	if r.fromPhase != s.Phases[0].ID && r.fromPhase != "" {
+		t.Fatalf("fromPhase %q", r.fromPhase)
+	}
+	for _, p := range s.Phases {
+		for _, tk := range p.Tasks {
+			tk.Done = true
+		}
+	}
+	r.playing = true
+	u.sowSendNext(r)
+	if r.playing || r.fromPhase != "" {
+		t.Fatalf("run %+v after finishing", r)
+	}
+}
+
+func TestSoWDoneJSONRoundTrip(t *testing.T) {
+	s := mustSoW(t, `{"phases":[{"name":"A","done":true,"tasks":["x"]},{"name":"B","tasks":["y"]}]}`)
+	if !s.Phases[0].Done || s.Phases[1].Done {
+		t.Fatal("done not read")
+	}
+	s2 := mustSoW(t, s.JSON())
+	if !s2.Phases[0].Done || s2.Phases[1].Done {
+		t.Fatalf("done not round-tripped: %s", s.JSON())
+	}
+}

@@ -160,6 +160,8 @@ type sowCard struct {
 	rows  []*sowRow
 	name  *sowEntry
 	add   *sowEntry
+	play  *kbButton
+	done  *widget.Check
 }
 
 // sowDrag is the task being dragged and where it would land.
@@ -537,7 +539,16 @@ func (v *sowView) buildCard(idx, n int, p *SoWPhase) *sowCard {
 	setEnabled(down, idx < n-1)
 	del := newIconButton("", theme.DeleteIcon(), func() { v.deletePhase(p) })
 	del.Importance = widget.LowImportance
-	head := container.NewBorder(nil, nil, nil, container.NewHBox(up, down, del), c.name)
+	play := newIconButton("", theme.MediaPlayIcon(), func() {
+		v.flush()
+		if comp := v.u.componentByID(v.compID); comp != nil {
+			v.u.sowPlayPhase(comp, v.id, p.ID)
+		}
+	})
+	play.Importance = widget.LowImportance
+	setEnabled(play, v.sow() != nil && v.sow().phasePlayable(p))
+	c.play = play
+	head := container.NewBorder(nil, nil, nil, container.NewHBox(play, up, down, del), c.name)
 
 	desc := newSowEntry(true)
 	desc.SetPlaceHolder("What this phase is for…")
@@ -551,6 +562,18 @@ func (v *sowView) buildCard(idx, n int, p *SoWPhase) *sowCard {
 		v.flush()
 	})
 	batch.Checked = p.Batch
+	done := widget.NewCheck("Phase done", func(on bool) {
+		if v.loading {
+			return
+		}
+		p.Done = on
+		v.dirty = true
+		v.flush()
+		v.updatePlay()
+		setEnabled(c.play, v.sow() != nil && v.sow().phasePlayable(p))
+	})
+	done.Checked = p.Done
+	c.done = done
 	var pickRow fyne.CanvasObject = container.NewVBox()
 	if _, row := v.choiceRow(&p.Model, &p.Effort); row != nil {
 		pickRow = row
@@ -579,7 +602,7 @@ func (v *sowView) buildCard(idx, n int, p *SoWPhase) *sowCard {
 		v.changed()
 	}
 
-	c.obj = infoCard(container.NewVBox(head, desc, batch, pickRow, c.list, c.add))
+	c.obj = infoCard(container.NewVBox(head, desc, batch, done, pickRow, c.list, c.add))
 	return c
 }
 

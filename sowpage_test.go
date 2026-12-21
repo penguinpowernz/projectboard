@@ -610,3 +610,42 @@ func TestSoWEditTaskCtrlN(t *testing.T) {
 		})
 	}
 }
+
+// TestSoWPhaseDoneAndPlay checks a phase's Done tick saves and is shown on
+// reopening, and its play button is only enabled while there is work left.
+func TestSoWPhaseDoneAndPlay(t *testing.T) {
+	u, c, done := sowTestUI(t)
+	defer done()
+	v := openTestSoW(t, u, c)
+	s, err := parseSoW([]byte(sowTestJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.replace(s)
+	if v.cards[0].play.Disabled() || !v.cards[2].play.Disabled() {
+		t.Fatalf("play enabled: phase with tasks disabled=%v, empty phase disabled=%v",
+			v.cards[0].play.Disabled(), v.cards[2].play.Disabled())
+	}
+	chk := v.cards[0].done
+	if chk == nil || chk.Checked {
+		t.Fatal("phase has no unticked Done check")
+	}
+	chk.SetChecked(true)
+	if !v.sow().Phases[0].Done || v.sow().Phases[1].Done {
+		t.Fatal("ticking Done didn't set only that phase's Done")
+	}
+	if v.cards[0].play.Disabled() == v.sow().phasePlayable(v.sow().Phases[0]) {
+		t.Fatal("play button out of step with phasePlayable after ticking Done")
+	}
+	b2, err := loadBoard(u.board.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := b2.ContextFor(v.key).FindSoW(v.id); got == nil || !got.Phases[0].Done {
+		t.Fatal("Done wasn't saved")
+	}
+	v = u.showSoWPage(c, v.id)
+	if !v.cards[0].done.Checked || v.cards[1].done.Checked {
+		t.Fatal("reopened page lost the Done tick")
+	}
+}

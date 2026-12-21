@@ -41,6 +41,7 @@ type sowRun struct {
 	taskID        string // the task running (the first of a batch), "" if none
 	session       string // the terminal it runs in
 	endPhase      string // the phase whose end prompt is running, "" if none
+	fromPhase     string // the phase the run was played from, "" for the first not done
 }
 
 // running reports whether a task of the run is running.
@@ -51,6 +52,9 @@ func (r *sowRun) running() bool { return r != nil && r.session != "" }
 func (s *SoW) nextTask() (*SoWPhase, *SoWTask) {
 	if s != nil {
 		for _, p := range s.Phases {
+			if p.Done {
+				continue
+			}
 			for _, t := range p.Tasks {
 				if !t.Ignored && !t.Done {
 					return p, t
@@ -101,13 +105,30 @@ func (s *SoW) endPending(p *SoWPhase) bool {
 }
 
 // nextStep is what a run sends next, nil if the statement of work is
-// finished: for the first phase with something left, its next task (or all
-// of them if it is a batch), or once they are done its end prompt.
-func (s *SoW) nextStep() *sowStep {
+// finished: for the first phase with something left (done phases are
+// skipped), its next task (or all of them if it is a batch), or once they
+// are done its end prompt.
+func (s *SoW) nextStep() *sowStep { return s.nextStepFrom("") }
+
+// nextStepFrom is nextStep starting at the phase with that id and going on
+// to the later ones; "" (or an unknown id) starts at the first. The named
+// phase is played even if it is marked done.
+func (s *SoW) nextStepFrom(phaseID string) *sowStep {
 	if s == nil {
 		return nil
 	}
-	for _, p := range s.Phases {
+	start := 0
+	named := false
+	for i, p := range s.Phases {
+		if phaseID != "" && p.ID == phaseID {
+			start, named = i, true
+		}
+	}
+	for i := start; i < len(s.Phases); i++ {
+		p := s.Phases[i]
+		if p.Done && !(named && i == start) {
+			continue
+		}
 		if pend := p.pending(); len(pend) > 0 {
 			if p.Batch {
 				return &sowStep{kind: stepBatch, phase: p, tasks: pend}
@@ -119,6 +140,12 @@ func (s *SoW) nextStep() *sowStep {
 		}
 	}
 	return nil
+}
+
+// phasePlayable reports whether playing p would send anything: it has a
+// task that is neither ignored nor done, or an end prompt still to send.
+func (s *SoW) phasePlayable(p *SoWPhase) bool {
+	return p != nil && (len(p.pending()) > 0 || s.endPending(p))
 }
 
 // sowContext writes the statement of work and phase context of a prompt.
@@ -206,6 +233,12 @@ func (u *ui) sowPlaying(sowID string) bool {
 // task is still running (the run was paused meanwhile) it just carries on
 // from it.
 func (u *ui) sowPlay(c *Component, sowID string) {
+	u.sowPlayFrom(c, sowID, "")
+}
+
+// sowPlayFrom is sowPlay and sowPlayPhase: phaseID "" resumes at the first
+// phase not done.
+func (u *ui) sowPlayFrom(c *Component, sowID, phaseID string) {
 	if u.componentByID(c.ID) != c || u.board.ContextFor("c:"+c.ID).FindSoW(sowID) == nil {
 		return
 	}
@@ -224,11 +257,25 @@ func (u *ui) sowPlay(c *Component, sowID string) {
 	if r.running() && !sowSessionAlive(r.session) {
 		u.sowClearTask(r) // its terminal has gone
 	}
+	r.fromPhase = phaseID
 	r.playing = true
 	if !r.running() {
 		u.sowSendNext(r)
 	}
 	u.sowRunChanged(sowID)
+}
+
+// sowPlayPhase is sowPlay starting at one phase, even if it is marked done or
+// an earlier phase isn't, and going on to the later ones. If a task is
+// running it just carries on from it, with the run now aimed at that phase.
+func (u *ui) sowPlayPhase(c *Component, sowID, phaseID string) {
+	if c == nil || u.componentByID(c.ID) != c {
+		return
+	}
+	if s := u.board.ContextFor("c:" + c.ID).FindSoW(sowID); s == nil || s.Phase(phaseID) == nil {
+		return
+	}
+	u.sowPlayFrom(c, sowID, phaseID)
 }
 
 // sowPause stops the next task being sent once the running one finishes.
@@ -247,13 +294,14 @@ func (u *ui) sowSendNext(r *sowRun) {
 	if c != nil {
 		s = u.board.ContextFor("c:" + c.ID).FindSoW(r.sowID)
 	}
-	st := s.nextStep()
-	switch {
-	case s == nil:
+	if s == nil {
 		r.playing = false
 		return
+	}
+	st := s.nextStepFrom(r.fromPhase)
+	switch {
 	case st == nil:
-		r.playing = false
+		r.playing, r.fromPhase = false, ""
 		u.toast.show("Statement of work finished: " + s.Name)
 		return
 	}
@@ -318,6 +366,9 @@ func (u *ui) sowAgentDone(session string) {
 					t.Done, t.Session = true, ""
 					phase = p
 				}
+			}
+			if phase != nil && phase.finished() && !s.endPending(phase) {
+				phase.Done = true
 			}
 			s.touch()
 			u.save()

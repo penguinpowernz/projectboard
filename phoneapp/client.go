@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/penguinpowernz/projectboard/remoteapi"
@@ -45,6 +46,15 @@ type Client struct {
 	Token       string
 	Fingerprint string
 	hc          *http.Client
+
+	mu    sync.Mutex
+	etags map[string]etagEntry // GET path -> last answer
+}
+
+// etagEntry is a cached GET answer, replayed when the board says 304.
+type etagEntry struct {
+	etag string
+	body []byte
 }
 
 func pinnedHTTP(fp string) *http.Client {
@@ -104,6 +114,15 @@ func (c *Client) do(ctx context.Context, method, path string, auth bool, in, out
 	if auth {
 		req.Header.Set("Authorization", "Bearer "+c.DeviceID+"."+c.Token)
 	}
+	var cached etagEntry
+	if method == http.MethodGet && auth {
+		c.mu.Lock()
+		cached = c.etags[path]
+		c.mu.Unlock()
+		if cached.etag != "" {
+			req.Header.Set("If-None-Match", cached.etag)
+		}
+	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		return err
@@ -115,6 +134,21 @@ func (c *Client) do(ctx context.Context, method, path string, auth bool, in, out
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		return ErrUnauthorized
+	}
+	if resp.StatusCode == http.StatusNotModified && cached.etag != "" {
+		data = cached.body
+	} else if resp.StatusCode == http.StatusOK && method == http.MethodGet && auth {
+		if et := resp.Header.Get("ETag"); et != "" {
+			c.mu.Lock()
+			if c.etags == nil {
+				c.etags = map[string]etagEntry{}
+			}
+			c.etags[path] = etagEntry{etag: et, body: data}
+			c.mu.Unlock()
+		}
+	}
+	if resp.StatusCode == http.StatusNotModified && cached.etag != "" {
+		resp.StatusCode = http.StatusOK
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		var e remoteapi.Error

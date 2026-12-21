@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -74,6 +75,9 @@ type App struct {
 	pair   func(ctx context.Context, addr, name, code string) (API, Creds, error)
 
 	screen  atomic.Value // string; the root screen showing
+	pages   []*page      // page stack, root first; the last one is shown
+	fg      atomic.Bool  // app is in the foreground
+	tickOn  sync.Once
 	bars    []*pollBar
 	connect *connectForm // the Connect screen showing, for tests
 }
@@ -82,6 +86,9 @@ type App struct {
 // stored, Components.
 func newApp(a fyne.App, w fyne.Window) *App {
 	u := &App{app: a, win: w}
+	u.fg.Store(true)
+	a.Lifecycle().SetOnEnteredForeground(func() { u.fg.Store(true); u.pollNow() })
+	a.Lifecycle().SetOnExitedForeground(func() { u.fg.Store(false) })
 	u.newAPI = func(c Creds) API { return NewClient(c.Base, c.DeviceID, c.Token, c.Fingerprint) }
 	u.pair = func(ctx context.Context, addr, name, code string) (API, Creds, error) {
 		c, err := Pair(ctx, addr, name, code)
@@ -141,6 +148,7 @@ func (u *App) forgetCreds() {
 func (u *App) setRoot(name, title string, obj fyne.CanvasObject) {
 	u.screen.Store(name)
 	u.bars = nil
+	u.pages = nil
 	u.nav = container.NewNavigationWithTitle(obj, title)
 	u.win.SetContent(u.nav)
 }
@@ -205,6 +213,64 @@ func (u *App) pollResult(err error) {
 			b.Hide()
 		}
 	}
+}
+
+// pollEvery is how often the shown page refreshes while the app is in the
+// foreground.
+const pollEvery = 3 * time.Second
+
+// page is one entry of the page stack. Refresh, when set, re-fetches what
+// the page shows; it runs on the UI thread and must not block.
+type page struct {
+	Refresh func()
+}
+
+// setRootPage is setRoot for a root page that polls.
+func (u *App) setRootPage(name, title string, obj fyne.CanvasObject, pg *page) {
+	u.setRoot(name, title, obj)
+	u.pages = []*page{pg}
+	u.startTicker()
+}
+
+// push shows obj on top of the stack. The page below stops polling until
+// back comes to it again.
+func (u *App) push(title string, obj fyne.CanvasObject, pg *page) {
+	if len(u.pages) == 0 {
+		u.pages = []*page{{}}
+	}
+	u.pages = append(u.pages, pg)
+	u.nav.PushWithTitle(obj, title)
+}
+
+// pop goes back one page and refreshes the one revealed.
+func (u *App) pop() {
+	if len(u.pages) <= 1 || u.nav.Back() == nil {
+		return
+	}
+	u.pages = u.pages[:len(u.pages)-1]
+	u.pollNow()
+}
+
+// pollNow refreshes the shown page once, if the app is in the foreground.
+func (u *App) pollNow() {
+	if !u.fg.Load() || len(u.pages) == 0 {
+		return
+	}
+	if p := u.pages[len(u.pages)-1]; p != nil && p.Refresh != nil {
+		p.Refresh()
+	}
+}
+
+// startTicker starts the one 3 s poll loop. It only refreshes the page on
+// top, and nothing while the app is in the background.
+func (u *App) startTicker() {
+	u.tickOn.Do(func() {
+		go func() {
+			for range time.Tick(pollEvery) {
+				fyne.Do(u.pollNow)
+			}
+		}()
+	})
 }
 
 func main() {

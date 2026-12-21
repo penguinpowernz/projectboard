@@ -112,17 +112,17 @@ func TestClientPin(t *testing.T) {
 
 func TestClientErrors(t *testing.T) {
 	srv, _ := recorder(t, 401, `{"error":"no"}`)
-	if _, err := NewClient(srv.URL, "d", "t", "").Board(context.Background()); !errors.Is(err, ErrUnauthorized) {
+	if _, err := NewClient(srv.URL, "d", "t", fpOf(srv)).Board(context.Background()); !errors.Is(err, ErrUnauthorized) {
 		t.Fatal(err)
 	}
 	srv, _ = recorder(t, 404, `{"error":"no such component"}`)
-	_, err := NewClient(srv.URL, "d", "t", "").Tasks(context.Background(), "x")
+	_, err := NewClient(srv.URL, "d", "t", fpOf(srv)).Tasks(context.Background(), "x")
 	var se *StatusError
 	if !errors.As(err, &se) || se.Code != 404 || se.Msg != "no such component" {
 		t.Fatal(err)
 	}
 	srv, _ = recorder(t, 500, ``)
-	_, err = NewClient(srv.URL, "d", "t", "").Status(context.Background())
+	_, err = NewClient(srv.URL, "d", "t", fpOf(srv)).Status(context.Background())
 	if !errors.As(err, &se) || se.Code != 500 || se.Msg != "Internal Server Error" {
 		t.Fatal(err)
 	}
@@ -213,5 +213,14 @@ func TestPairMessage(t *testing.T) {
 		if got := PairMessage(c.err, "h:1"); got != c.want {
 			t.Errorf("%v: got %q", c.err, got)
 		}
+	}
+}
+
+func TestClientRefusesUnpinnedAuth(t *testing.T) {
+	srv, rec := recorder(t, 200, `{}`)
+	_ = rec
+	_, err := NewClient(srv.URL, "d", "t", "").Board(context.Background())
+	if !errors.Is(err, ErrCertChanged) {
+		t.Fatalf("want refusal, got %v", err)
 	}
 }

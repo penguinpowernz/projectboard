@@ -69,7 +69,7 @@ func pinnedHTTP(fp string) *http.Client {
 			},
 		},
 		TLSHandshakeTimeout: 10 * time.Second,
-	}}
+	}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 // NewClient returns a client pinned to fingerprint (empty accepts any).
@@ -82,6 +82,10 @@ func NewClient(base, deviceID, token, fingerprint string) *Client {
 func (c *Client) Close() { c.hc.CloseIdleConnections() }
 
 func (c *Client) do(ctx context.Context, method, path string, auth bool, in, out any) error {
+	if auth && (c.Fingerprint == "" || !strings.HasPrefix(c.Base, "https://")) {
+		// Never send the token over an unpinned or plaintext connection.
+		return fmt.Errorf("%w: no pinned https connection", ErrCertChanged)
+	}
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)

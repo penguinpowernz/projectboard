@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sort"
 
@@ -188,4 +189,88 @@ func (r *remoteServer) handleStatus(w http.ResponseWriter, req *http.Request) {
 	snap := r.board().Snapshot()
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(remoteStatusFrom(snap, r.tmuxList()))
+}
+
+// remoteWriteErr answers a failed write with the status its error means.
+func remoteWriteErr(w http.ResponseWriter, err error) {
+	code := http.StatusInternalServerError
+	switch {
+	case errors.Is(err, errNoComponent), errors.Is(err, errNoTask):
+		code = http.StatusNotFound
+	case errors.Is(err, errBlankText):
+		code = http.StatusBadRequest
+	case errors.Is(err, errDuplicate):
+		code = http.StatusConflict
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(remoteapi.Error{Error: err.Error()})
+}
+
+// remoteDecode reads a JSON body into v, answering 413 for one over the cap
+// and 400 for bad JSON. It reports whether the handler may go on.
+func remoteDecode(w http.ResponseWriter, req *http.Request, v any) bool {
+	err := json.NewDecoder(req.Body).Decode(v)
+	if err == nil {
+		return true
+	}
+	var tooBig *http.MaxBytesError
+	code := http.StatusBadRequest
+	if errors.As(err, &tooBig) {
+		code = http.StatusRequestEntityTooLarge
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(remoteapi.Error{Error: "bad request body"})
+	return false
+}
+
+func remoteJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+// handleAddTask answers POST /api/v1/components/{id}/tasks with 201 and the
+// new task.
+func (r *remoteServer) handleAddTask(w http.ResponseWriter, req *http.Request) {
+	var body remoteapi.AddTaskRequest
+	if !remoteDecode(w, req, &body) {
+		return
+	}
+	t, err := r.board().AddTask(req.PathValue("id"), body.Text)
+	if err != nil {
+		remoteWriteErr(w, err)
+		return
+	}
+	t.Status = remoteapi.StatusWaiting
+	remoteJSON(w, http.StatusCreated, t)
+}
+
+// handlePatchTask answers PATCH /api/v1/components/{id}/tasks/{tid}.
+func (r *remoteServer) handlePatchTask(w http.ResponseWriter, req *http.Request) {
+	var body remoteapi.PatchTaskRequest
+	if !remoteDecode(w, req, &body) {
+		return
+	}
+	t, err := r.board().EditTask(req.PathValue("id"), req.PathValue("tid"), body.Text, body.Done)
+	if err != nil {
+		remoteWriteErr(w, err)
+		return
+	}
+	t.Status = remoteapi.StatusWaiting
+	if t.Done {
+		t.Status = remoteapi.StatusDone
+	}
+	remoteJSON(w, http.StatusOK, t)
+}
+
+// handleDeleteTask answers DELETE /api/v1/components/{id}/tasks/{tid} with
+// 204.
+func (r *remoteServer) handleDeleteTask(w http.ResponseWriter, req *http.Request) {
+	if err := r.board().DeleteTask(req.PathValue("id"), req.PathValue("tid")); err != nil {
+		remoteWriteErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

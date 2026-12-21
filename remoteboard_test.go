@@ -2,11 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
@@ -15,9 +18,92 @@ import (
 )
 
 // fakeRemoteBoard is an in-memory remoteBoard.
-type fakeRemoteBoard struct{ snap remoteSnapshot }
+type fakeRemoteBoard struct {
+	snap   remoteSnapshot
+	nextID int
+}
 
 func (f *fakeRemoteBoard) Snapshot() remoteSnapshot { return f.snap }
+
+// AddTask mirrors uiRemoteBoard.AddTask on the in-memory snapshot.
+func (f *fakeRemoteBoard) AddTask(compID, text string) (remoteapi.Task, error) {
+	if _, ok := f.snap.Component(compID); !ok {
+		return remoteapi.Task{}, errNoComponent
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return remoteapi.Task{}, errBlankText
+	}
+	if f.textTaken(compID, text, "") {
+		return remoteapi.Task{}, errDuplicate
+	}
+	if f.snap.Tasks == nil {
+		f.snap.Tasks = map[string][]remoteapi.Task{}
+	}
+	f.nextID++
+	t := remoteapi.Task{ID: fmt.Sprintf("n%d", f.nextID), Text: text}
+	f.snap.Tasks[compID] = append(f.snap.Tasks[compID], t)
+	return t, nil
+}
+
+// EditTask mirrors uiRemoteBoard.EditTask, including setDone's ClosedAt rules.
+func (f *fakeRemoteBoard) EditTask(compID, taskID string, text *string, done *bool) (remoteapi.Task, error) {
+	if _, ok := f.snap.Component(compID); !ok {
+		return remoteapi.Task{}, errNoComponent
+	}
+	tasks := f.snap.Tasks[compID]
+	for i := range tasks {
+		if tasks[i].ID != taskID {
+			continue
+		}
+		var nt string
+		if text != nil {
+			nt = strings.TrimSpace(*text)
+			if nt == "" {
+				return remoteapi.Task{}, errBlankText
+			}
+			if f.textTaken(compID, nt, taskID) {
+				return remoteapi.Task{}, errDuplicate
+			}
+			tasks[i].Text = nt
+		}
+		if done != nil {
+			if *done && !tasks[i].Done {
+				tasks[i].ClosedAt = time.Now().Unix()
+			}
+			if !*done {
+				tasks[i].ClosedAt = 0
+			}
+			tasks[i].Done = *done
+		}
+		return tasks[i], nil
+	}
+	return remoteapi.Task{}, errNoTask
+}
+
+// DeleteTask mirrors uiRemoteBoard.DeleteTask.
+func (f *fakeRemoteBoard) DeleteTask(compID, taskID string) error {
+	if _, ok := f.snap.Component(compID); !ok {
+		return errNoComponent
+	}
+	tasks := f.snap.Tasks[compID]
+	for i := range tasks {
+		if tasks[i].ID == taskID {
+			f.snap.Tasks[compID] = append(tasks[:i:i], tasks[i+1:]...)
+			return nil
+		}
+	}
+	return errNoTask
+}
+
+func (f *fakeRemoteBoard) textTaken(compID, text, skipID string) bool {
+	for _, t := range f.snap.Tasks[compID] {
+		if t.ID != skipID && strings.TrimSpace(t.Text) == text {
+			return true
+		}
+	}
+	return false
+}
 
 var _ remoteBoard = (*fakeRemoteBoard)(nil)
 

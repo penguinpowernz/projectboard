@@ -1,6 +1,9 @@
 package main
 
 import (
+	"errors"
+	"strings"
+
 	"fyne.io/fyne/v2"
 
 	"github.com/penguinpowernz/projectboard/remoteapi"
@@ -18,7 +21,21 @@ type remoteBoard interface {
 	// Snapshot copies the projects, components and agent tasks as they are
 	// now.
 	Snapshot() remoteSnapshot
+	// AddTask appends an agent task to the component and returns it.
+	AddTask(compID, text string) (remoteapi.Task, error)
+	// EditTask changes a task's text and/or ticks it done or open.
+	EditTask(compID, taskID string, text *string, done *bool) (remoteapi.Task, error)
+	// DeleteTask removes a task; its terminals are left running.
+	DeleteTask(compID, taskID string) error
 }
+
+// Errors the write calls answer with; the handlers map them to statuses.
+var (
+	errNoComponent = errors.New("no such component")
+	errNoTask      = errors.New("no such task")
+	errBlankText   = errors.New("text required")
+	errDuplicate   = errors.New("a task with that text already exists")
+)
 
 // remoteSnapshot is the board at one moment, in remoteapi types.
 type remoteSnapshot struct {
@@ -118,4 +135,130 @@ func (u *ui) remoteSnapshot() remoteSnapshot {
 		}
 	}
 	return s
+}
+
+// agentTasks finds the component's agent tasks, nil and false when the
+// component is not on the board. Must run on the UI thread.
+func (u *ui) agentTasks(compID string) ([]*ContextItem, bool) {
+	if u.componentByID(compID) == nil {
+		return nil, false
+	}
+	if ctx := u.board.ContextFor("c:" + compID); ctx != nil {
+		return ctx.AgentTasks, true
+	}
+	return nil, true
+}
+
+// taskTextTaken reports whether a task other than skipID has text.
+func taskTextTaken(tasks []*ContextItem, text, skipID string) bool {
+	for _, t := range tasks {
+		if t.ID != skipID && strings.TrimSpace(t.Text) == text {
+			return true
+		}
+	}
+	return false
+}
+
+func remoteTaskOf(t *ContextItem) remoteapi.Task {
+	return remoteapi.Task{ID: t.ID, Text: t.Text, Done: t.Done, ClosedAt: t.ClosedAt}
+}
+
+// AddTask implements remoteBoard. The whole check and change run on the UI
+// thread, like contextDrawer.addItem.
+func (r uiRemoteBoard) AddTask(compID, text string) (t remoteapi.Task, err error) {
+	fyne.DoAndWait(func() {
+		u := r.u
+		tasks, ok := u.agentTasks(compID)
+		text = strings.TrimSpace(text)
+		switch {
+		case !ok:
+			err = errNoComponent
+			return
+		case text == "":
+			err = errBlankText
+			return
+		case taskTextTaken(tasks, text, ""):
+			err = errDuplicate
+			return
+		}
+		it := &ContextItem{ID: newID(), Text: text}
+		ctx := u.board.EnsureContext("c:" + compID)
+		ctx.AgentTasks = append(ctx.AgentTasks, it)
+		t = remoteTaskOf(it)
+		u.itemsChanged()
+		if u.toast != nil {
+			u.toast.show("Task added from phone")
+		}
+	})
+	return t, err
+}
+
+// EditTask implements remoteBoard.
+func (r uiRemoteBoard) EditTask(compID, taskID string, text *string, done *bool) (t remoteapi.Task, err error) {
+	fyne.DoAndWait(func() {
+		u := r.u
+		tasks, ok := u.agentTasks(compID)
+		if !ok {
+			err = errNoComponent
+			return
+		}
+		var it *ContextItem
+		for _, x := range tasks {
+			if x.ID == taskID {
+				it = x
+			}
+		}
+		if it == nil {
+			err = errNoTask
+			return
+		}
+		newText := ""
+		if text != nil {
+			newText = strings.TrimSpace(*text)
+			if newText == "" {
+				err = errBlankText
+				return
+			}
+			if taskTextTaken(tasks, newText, taskID) {
+				err = errDuplicate
+				return
+			}
+		}
+		if text != nil {
+			it.Text = newText
+		}
+		if done != nil {
+			it.setDone(*done)
+		}
+		t = remoteTaskOf(it)
+		if text != nil || done != nil {
+			u.itemsChanged()
+		}
+	})
+	return t, err
+}
+
+// DeleteTask implements remoteBoard.
+func (r uiRemoteBoard) DeleteTask(compID, taskID string) (err error) {
+	fyne.DoAndWait(func() {
+		u := r.u
+		tasks, ok := u.agentTasks(compID)
+		if !ok {
+			err = errNoComponent
+			return
+		}
+		for i, x := range tasks {
+			if x.ID == taskID {
+				ctx := u.board.ContextFor("c:" + compID)
+				ctx.AgentTasks = append(tasks[:i:i], tasks[i+1:]...)
+				u.itemsChanged()
+				if u.toast != nil {
+					u.toast.show("Task deleted from phone")
+				}
+				return
+			}
+		}
+		err = errNoTask
+	})
+	return err
 }

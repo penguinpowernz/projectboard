@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"image/color"
 	"math"
 
@@ -75,16 +76,20 @@ func (g *CouplingGraph) Rebuild(comps []*Component) {
 	// Group by project so the default layout keeps projects together.
 	ordered := make([]*Component, 0, len(comps))
 	seen := map[string]bool{}
+	var projOrder []string
+	byProj := map[string][]*Component{}
 	for _, c := range comps {
 		if seen[c.ID] {
 			continue
 		}
-		for _, d := range comps {
-			if d.ProjectID == c.ProjectID && !seen[d.ID] {
-				seen[d.ID] = true
-				ordered = append(ordered, d)
-			}
+		seen[c.ID] = true
+		if _, ok := byProj[c.ProjectID]; !ok {
+			projOrder = append(projOrder, c.ProjectID)
 		}
+		byProj[c.ProjectID] = append(byProj[c.ProjectID], c)
+	}
+	for _, p := range projOrder {
+		ordered = append(ordered, byProj[p]...)
 	}
 	radius := float32(math.Max(160, float64(len(ordered))*couplingR*1.6/(2*math.Pi)))
 	placed := false
@@ -114,15 +119,7 @@ func (g *CouplingGraph) Rebuild(comps []*Component) {
 		g.nodes = append(g.nodes, n)
 		byID[c.ID] = n
 	}
-	for _, cp := range b.Couplings {
-		na, nb := byID[cp.A], byID[cp.B]
-		if na == nil || nb == nil {
-			continue
-		}
-		l := canvas.NewLine(withAlpha(na.col, 0xd0))
-		l.StrokeWidth = 3
-		g.edges = append(g.edges, &cedge{a: na, b: nb, line: l})
-	}
+	g.edges = g.buildEdges(byID)
 	if placed {
 		g.u.save()
 	}
@@ -142,6 +139,45 @@ func (g *CouplingGraph) Rebuild(comps []*Component) {
 	}
 	if !g.userView {
 		g.fit()
+	}
+	g.Refresh()
+}
+
+// buildEdges makes a line for every coupling whose ends are both on the graph.
+func (g *CouplingGraph) buildEdges(byID map[string]*cnode) []*cedge {
+	var out []*cedge
+	for _, cp := range g.u.board.Couplings {
+		na, nb := byID[cp.A], byID[cp.B]
+		if na == nil || nb == nil {
+			continue
+		}
+		l := canvas.NewLine(withAlpha(na.col, 0xd0))
+		l.StrokeWidth = 3
+		out = append(out, &cedge{a: na, b: nb, line: l})
+	}
+	return out
+}
+
+// refreshEdges redraws the links after a coupling changed, leaving the node
+// widgets alone (a full Rebuild recreates every one of them).
+func (g *CouplingGraph) refreshEdges() {
+	byID := make(map[string]*cnode, len(g.nodes))
+	for _, n := range g.nodes {
+		byID[n.comp.ID] = n
+	}
+	g.edges = g.buildEdges(byID)
+	g.objs = g.objs[:0]
+	for _, n := range g.nodes {
+		g.objs = append(g.objs, n.halo)
+	}
+	for _, e := range g.edges {
+		g.objs = append(g.objs, e.line)
+	}
+	for _, n := range g.nodes {
+		g.objs = append(g.objs, n.w)
+	}
+	for _, n := range g.nodes {
+		g.objs = append(g.objs, n.label)
 	}
 	g.Refresh()
 }
@@ -330,10 +366,14 @@ func (w *couplingNodeWidget) DragEnd() {
 		}
 	}
 	b.SetGraphPos(w.n.id, w.n.x, w.n.y)
-	g.u.save()
+	// Write in the background: the fsync used to freeze the UI after a link.
+	b.SaveAsync(func(err error) {
+		if err != nil {
+			fyne.Do(func() { showErr(fmt.Errorf("saving board: %w", err), g.u.win) })
+		}
+	})
 	if target != nil {
-		g.Rebuild(g.comps())
-		return
+		g.refreshEdges()
 	}
 	g.layoutObjects()
 }

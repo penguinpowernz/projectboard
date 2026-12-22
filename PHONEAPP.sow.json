@@ -1,0 +1,165 @@
+{
+  "description": "A Fyne mobile app (Android first, iOS if built on a Mac) for managing a component's agent tasks from the phone. It talks to the running desktop board over an HTTP API the board serves, which is off until turned on in the settings. From the phone you can browse and search components grouped by project; list, add, edit, delete and tick agent tasks done (or open again); send one or several marked tasks to the agent (Claude) through the same preflight choices as the desktop start dialog; and see what each task's terminal is doing.",
+  "phases": [
+    {
+      "name": "1. remoteapi package",
+      "description": "Wire types, plus Prompt / TasksText / WithExtraContext moved out of the root package with wrappers left behind, so the phone and desktop agree on JSON types and build the same prompt.",
+      "tasks": [
+        {"text": "Create package remoteapi (no Fyne imports) with the wire types", "description": "Board, Task, Options, StartRequest, StartResult, Terminal and the other JSON types shared by the desktop and phoneapp."},
+        {"text": "Move agentReviewText, agentCommitText and agentSubagentsText into remoteapi/prompt.go", "description": "Keep thin wrappers in the root package, or call them directly."},
+        {"text": "Turn agentExtras into remoteapi.Extras{Subagents, Review, Commit bool; Context string}"},
+        {"text": "Turn agentPrompt into remoteapi.Prompt(task string, e Extras) string"},
+        {"text": "Turn agentTasksText into remoteapi.TasksText(tasks []string) string"},
+        {"text": "Add remoteapi.WithExtraContext(prompt, extra string) string as a pure counterpart of Settings.WithExtraContext", "description": "The phone uses it for the preview; the server sends extra_context in the options."},
+        {"text": "Keep agentoptions_test.go and agent_test.go passing through the wrappers"},
+        {"text": "Copy the pure-function cases into remoteapi/prompt_test.go", "description": "Table tests for Prompt, TasksText and WithExtraContext, and JSON round trips of the wire types."}
+      ]
+    },
+    {
+      "name": "2. Settings + server shell",
+      "description": "RemoteAPISettings, the settings page group, cert/key generation, start/stop on save, ping, device-token auth and back-off.",
+      "tasks": [
+        {"text": "Add RemoteAPI RemoteAPISettings to Settings in model.go", "description": "RemoteAPISettings{Enabled bool, Addr string, Devices []*RemoteDevice}; RemoteDevice{ID, Name, TokenHash, PairedAt, LastSeen, LastAddr}. Only the hex SHA-256 of the token is stored."},
+        {"text": "Set defaultRemoteAddr = \"127.0.0.1:8765\"", "description": "The default stays loopback so turning the API on never exposes it by surprise; the settings say to put a LAN or Tailscale address here."},
+        {"text": "Update LastSeen and LastAddr in memory on each request and save them only when the board is next saved for another reason", "description": "So polling doesn't rewrite board.json every 3 s."},
+        {"text": "Generate remote-key.pem (0600) and remote-cert.pem next to board.json once", "description": "Self-signed ECDSA P-256, valid for 10 years, CN projectboard. Not stored in board.json. Generation is idempotent."},
+        {"text": "Add a Remote API group to the settings page under the agent fields", "description": "Check \"Serve the phone app API\"; Listen address escEntry with placeholder 127.0.0.1:8765; Pair a phone… button (disabled while the API is off); Paired phones rows with name, paired date, last seen and address, and a Revoke button that asks \"Really?\"; Status line (\"Listening on https://…\" / \"Off\" / the listen error in red)."},
+        {"text": "Apply settings live on save with u.remote.apply(settings)", "description": "Stops the old server (http.Server.Shutdown with a 2 s timeout) and starts a new one if enabled. No restart needed."},
+        {"text": "Add a line to the settings help text about the phone app and the security caveat"},
+        {"text": "Add remote.go with remoteServer{u, mu, srv, status}, startRemote, apply and stop", "description": "startRemote in main.go after u.listen() if enabled; stop on a.Lifecycle().SetOnStopped."},
+        {"text": "Configure http.Server timeouts", "description": "ReadHeaderTimeout 5s, ReadTimeout 10s, WriteTimeout 15s, IdleTimeout 60s, MaxHeaderBytes 8<<10."},
+        {"text": "Wrap every request body in http.MaxBytesReader (64 KiB)"},
+        {"text": "Use Go 1.22+ http.ServeMux patterns for routes", "description": "GET /api/v1/... with {id} path values; no router dependency."},
+        {"text": "Serve TLS always with the self-signed certificate"},
+        {"text": "Add GET /api/v1/ping", "description": "Returns {\"app\":\"projectboard\",\"api\":1} with no auth."},
+        {"text": "Require Authorization: Bearer <device id>.<token> on every route except ping and the two pairing routes", "description": "Look up the device, hash the token and compare with subtle.ConstantTimeCompare on every request, so Revoke works at once (401)."},
+        {"text": "Add back-off on bad tokens", "description": "After 10 failures from one remote IP within a minute, answer 429 to that IP for 5 minutes. Small in-memory map, trimmed as it goes."},
+        {"text": "Test auth and server lifecycle", "description": "Missing, wrong or revoked token gives 401; back-off gives 429; enabling, disabling and changing the address on a loopback port; cert generation idempotent and key created 0600."}
+      ]
+    },
+    {
+      "name": "3. Pairing",
+      "description": "Pairing with a 6-digit code shown on the desktop and typed on the phone, run as a PAKE inside TLS and bound to the certificate fingerprint.",
+      "tasks": [
+        {"text": "Pick a PAKE library", "description": "filippo.io/cpace (CPace over ristretto255) first, github.com/schollz/pake/v3 as fallback. Check API, licence and maintenance. Run go mod vendor again."},
+        {"text": "Add the Pair a phone… dialog", "description": "\"Enter this code on the phone: 482 913\", a 2-minute countdown and Cancel. Code is 6 uniform random digits from crypto/rand. Pairing requests accepted only while the dialog is open."},
+        {"text": "Add POST /api/v1/pair", "description": "No auth; 403 when the dialog is not open. Takes {name, msg}, answers the first PAKE message with associated data \"projectboard-pair-v1\" || own fingerprint, keeps the attempt (id, name, address, session key, expiring in 30 s) and returns {pair_id, msg}. One attempt at a time; a second gets 409. Dialog shows \"<name> (<addr>) is pairing…\"."},
+        {"text": "Add POST /api/v1/pair/{pair_id}/confirm", "description": "Checks the phone's HMAC(key, \"phone\"). On mismatch the attempt fails and the failure count goes up; after 3 failures the window closes with \"Too many wrong codes. Pairing stopped.\" On match, create the RemoteDevice with a fresh 32-byte token (keep only its hash), save the board, and return {device_id, token, mac: HMAC(key, \"desktop\")} with the token sealed with AES-GCM under a key derived from the session key. Dialog shows \"Paired <name>\" and closes, plus a toast."},
+        {"text": "Discard the code after use", "description": "Closing the dialog, a successful pairing, or the countdown running out all discard it."},
+        {"text": "Show paired phones in Settings with Revoke"},
+        {"text": "Write a Go-only Pair client function", "description": "Records the certificate it was shown, runs the PAKE with the code, checks the desktop's MAC, opens the token and returns a client with device id, token and pinned fingerprint."},
+        {"text": "Test pairing end to end against the handlers", "description": "403 with the window shut; 409 for a second attempt; right code pairs and stores only the token hash; wrong code fails and the third failure closes the window; a different fingerprint fails like a wrong code (MITM); unconfirmed attempt expires after 30 s; code unusable after success, cancel or timeout. Run Pair through httptest.NewTLSServer."}
+      ]
+    },
+    {
+      "name": "4. Read endpoints",
+      "description": "board, tasks and status, with the status mapping and ETags.",
+      "tasks": [
+        {"text": "Add the remoteBoard interface with a ui implementation that wraps calls in fyne.DoAndWait", "description": "Reads take a snapshot inside DoAndWait, copying components, projects and agent tasks into remoteapi types. tmux calls happen outside the UI thread. Tests use an in-memory fake and httptest."},
+        {"text": "Add GET /api/v1/board", "description": "Projects (id, name, colour, parent) and components (id, name, path shown with ~, project id, open task count, running count, worst state)."},
+        {"text": "Add GET /api/v1/components/{id}/tasks", "description": "Agent tasks (Context(\"c:<id>\").AgentTasks) in openFirst order, each with status, session and activity."},
+        {"text": "Work out task status per request off the UI thread from tmuxPanes() and taskTermsFrom", "description": "waiting (open, no terminal), done (ticked, no terminal), running (in a terminal, no hook state), active (@pb_state = active), idle (@pb_state = done), attention (@pb_state = attention)."},
+        {"text": "Add GET /api/v1/status", "description": "Every running board terminal: component, session, title, task IDs, state, last activity."},
+        {"text": "Add weak ETags to GET responses and answer 304 to If-None-Match", "description": "ETag is a hash of the body."},
+        {"text": "Test the status mapping from a canned tmuxPane list", "description": "Every row of the status table."}
+      ]
+    },
+    {
+      "name": "5. Write endpoints",
+      "description": "add, edit, done and delete through DoAndWait + itemsChanged, plus toasts.",
+      "tasks": [
+        {"text": "Run each write's whole check-then-change inside fyne.DoAndWait, then call u.itemsChanged()", "description": "Saves, prunes and redraws the item pages, the drawer and the info page so open desktop views show the change at once."},
+        {"text": "Add POST /api/v1/components/{id}/tasks", "description": "{\"text\"} adds a task at the end, like contextDrawer.addItem. Blank text gives 400; text a task already has gives 409."},
+        {"text": "Add PATCH /api/v1/components/{id}/tasks/{tid}", "description": "{\"text\"?, \"done\"?}. Edits text; ticks with setDone so ClosedAt is kept right."},
+        {"text": "Add DELETE /api/v1/components/{id}/tasks/{tid}", "description": "Removes the task; its terminals are left running, as in the drawer."},
+        {"text": "Show a desktop toast for each remote add and delete"},
+        {"text": "Test each CRUD route", "description": "Success, unknown component or task gives 404, blank text gives 400, oversized body gives 413; done sets and clears ClosedAt."}
+      ]
+    },
+    {
+      "name": "6. Remote start",
+      "description": "options, startAgentDetached, start, and the terminal page picking up the detached session.",
+      "tasks": [
+        {"text": "Add GET /api/v1/agent/options?component={id}&tasks={tid,…}", "description": "Returns agent, task_text (one task's text or TasksText of several), extra_context, last subagents/review/commit choices, models (AgentModelConfig(provider)), efforts, and choice (the first task's Agent preset, else lastAgentChoice)."},
+        {"text": "Factor nextTabNumber out so it works without a termSet", "description": "The component's page may never have been opened."},
+        {"text": "Add startAgentDetached(c, title, prompt, taskID, ch) (session string, err error)", "description": "In DoAndWait: check component and tasks exist, apply the same settings bookkeeping as agentOptions.run (last subagents/review/commit choices and AgentLast), call keepAgentChoice, build argv with WithExtraContext + AgentArgvWith, pick tabSession(c.ID, nextTabNumber(tmuxSessions())). Outside the UI thread: tmux new-session -d -s <session> -c <path> -- <shellJoin(argv)> followed by tmuxTagArgs in one tmux command sequence. In fyne.Do: linkTaskTerm, refresh the component's terminal page if built, and a toast."},
+        {"text": "Add POST /api/v1/components/{id}/start", "description": "{\"task_ids\":[…], \"extras\":{…}, \"model\", \"effort\"} starts the agent and returns {\"session\",\"prompt\"}. Several tasks use one prompt from TasksText and tie the tab to all the task IDs (joinTasks)."},
+        {"text": "Always use a detached tmux session for remote starts, even when AgentInOSTerminal is set, and say so in the settings help", "description": "Never switch the desktop window to the terminal page."},
+        {"text": "Go through AgentArgvWith and shellJoin so prompt text stays one argv word"},
+        {"text": "Show a desktop toast such as \"Phone started claude on <component>\" for each remote start"},
+        {"text": "Test start with a fake tmux runner", "description": "argv built through AgentArgvWith (text starting with - goes after --), extras applied, last choices saved, multi-task prompt, session tagged with all task IDs."}
+      ]
+    },
+    {
+      "name": "7. Phone: client + connect screen",
+      "description": "The phoneapp package with the HTTP client, pairing, pinning and stored preferences.",
+      "tasks": [
+        {"text": "Create phoneapp/ (package main) with main.go, client.go and screens_*.go", "description": "fyne.io/fyne/v2 mobile driver, same version as the desktop; container.Navigation for the page stack and back button."},
+        {"text": "Write the client in client.go", "description": "base, deviceID, token (sent as Bearer <deviceID>.<token>), pinned fingerprint, http.Client with 10s timeout and pinned TLS transport (InsecureSkipVerify plus VerifyPeerCertificate comparing the leaf's hash). Methods: Ping, Pair, Board, Tasks, AddTask, EditTask, SetDone, DeleteTask, Options, Start, Status."},
+        {"text": "Run every client call off the UI thread and return through fyne.Do", "description": "Errors show as a dialog, or as a bar under the toolbar when polling fails (\"Can't reach the board: retrying…\")."},
+        {"text": "Store server address, device id, token and pinned fingerprint in app.Preferences()", "description": "Note the lack of a keystore as a known limit; revoke on the desktop is the fix for a lost phone."},
+        {"text": "Build the Connect screen", "description": "Entries for address (host:port), the phone's name (remembered) and the 6-digit code (numeric keyboard, validator). Hint: \"On the desktop, open Settings › Remote API › Pair a phone…\"."},
+        {"text": "Make Pair ping first and map failures to plain messages", "description": "\"Nothing answered at <addr>\"; 403 \"Pairing isn't open on the desktop\"; 409 \"Another phone is pairing right now\"; bad MAC \"Wrong code, or something is intercepting the connection\"; too many tries \"Pairing was stopped on the desktop; start again there\". On success save the client and go to Components."},
+        {"text": "Skip Connect on later launches", "description": "A changed certificate (refuse, warn, offer Pair again) or a 401 (\"This phone was removed from the board. Pair it again to reconnect.\") brings it back; Pair again keeps the address and name filled in."},
+        {"text": "Test that a changed fingerprint or a 401 goes back to Connect with the right message", "description": "fyne/test and a fake client."}
+      ]
+    },
+    {
+      "name": "8. Phone: components and tasks",
+      "description": "Component browsing and agent task CRUD with multi-select.",
+      "tasks": [
+        {"text": "Build the Components screen", "description": "Search entry filtering by name, path and project (plain substring match). List grouped by project in the project tree's order with the project colour as a left strip; each row has name, ~ path in small type, open task count and a status dot for the busiest task (green working, orange attention, blue done, grey running). Tapping opens Tasks; toolbar has Status and settings."},
+        {"text": "Build the Tasks screen", "description": "\"Add agent task…\" entry with an add button (Enter adds). Open tasks, then a dimmed Done section. Rows have a status icon (clock / terminal / working / warning / tick) and text clipped to three lines."},
+        {"text": "Add the row action sheet", "description": "Send to Claude, Edit, Mark done / Mark open, Delete (asks \"Really?\"), Cancel."},
+        {"text": "Add multi-select", "description": "Select in the toolbar turns on tick boxes; with some ticked, the toolbar shows Send N to Claude and Mark done."},
+        {"text": "Add a refresh button and poll every 3 s while shown and in the foreground", "description": "Use app.Lifecycle() OnEnteredForeground / OnExitedForeground and ETags."},
+        {"text": "Show a note under the list when no hook state has ever been reported", "description": "Hook states only appear if the hooks in the README are set up."}
+      ]
+    },
+    {
+      "name": "9. Phone: preflight + start",
+      "description": "The phone's copy of the desktop agent start dialog.",
+      "tasks": [
+        {"text": "Build the Preflight screen pushed on Send", "description": "Title \"Start claude – <component>\"; task text preview (low importance, wrapped); Payload accordion with the full prompt rebuilt live with remoteapi.Prompt + WithExtraContext; Additional context accordion with a multi-line entry, not remembered."},
+        {"text": "Add the Use subagents, Bug and security review, and Commit checks preset from the options"},
+        {"text": "Add a Model select and an Effort slider with label, shown only when there are two or more of each", "description": "As in agentModelPicker."},
+        {"text": "Add Cancel / Start (high importance) with Start disabled while the request runs", "description": "On success pop back to Tasks with a banner \"Started in <session>\"."},
+        {"text": "Skip the desktop keyboard hotkeys (S/B/C/X/M)", "ignored": true},
+        {"text": "Test that the payload updates as boxes are ticked and Start is disabled while the request runs"}
+      ]
+    },
+    {
+      "name": "10. Phone: status screen, polling, in-app notifications",
+      "tasks": [
+        {"text": "Build the Status screen", "description": "Every running board terminal, newest activity first: component name, task text (or tab title), state chip and \"active 2 min ago\". Tapping one opens that component's Tasks."},
+        {"text": "Poll every 3 s in the foreground"},
+        {"text": "Call fyne.CurrentApp().SendNotification when a terminal goes to attention or done between polls", "description": "Only works while the app is running."}
+      ]
+    },
+    {
+      "name": "11. Packaging + docs",
+      "tasks": [
+        {"text": "Add phoneapp/FyneApp.toml", "description": "Icon = Icon.png, Name = Projectboard, ID = io.github.penguinpowernz.projectboard.phone, Version = 0.1.0, Build = 1."},
+        {"text": "Render the projectboard.svg icon to phoneapp/Icon.png"},
+        {"text": "Add Makefile targets phone-apk and phone-run", "description": "phone-apk: cd phoneapp && fyne package -os android -release. phone-run: cd phoneapp && go run -tags mobile . Needs ANDROID_NDK_HOME and the fyne CLI matching v2.8."},
+        {"text": "Write a README section on turning on the API, pairing, the security notes and Tailscale", "description": "Recommend Tailscale/WireGuard rather than port-forwarding."},
+        {"text": "Test by hand on an Android emulator or device against a running board with Claude Code hooks", "description": "Check states move waiting → active → idle/attention and the desktop shows the new tab and toast without changing view."}
+      ]
+    },
+    {
+      "name": "Later / out of scope",
+      "description": "Things the plan leaves out of v1.",
+      "tasks": [
+        {"text": "Status push via GET /api/v1/events (Server-Sent Events)", "description": "Send {session, state} as hooks arrive from agentStateReported. v1 polls instead.", "ignored": true},
+        {"text": "Terminal output (read-only tmux capture-pane)", "ignored": true},
+        {"text": "Killing terminals", "ignored": true},
+        {"text": "Statements of work, including playing them from the phone", "ignored": true},
+        {"text": "The other context sections (notes, plain tasks, research, reminders)", "ignored": true},
+        {"text": "The wiki, daemons, and editing components or projects", "ignored": true},
+        {"text": "Push notifications while the app is closed (FCM/APNs)", "ignored": true},
+        {"text": "Sharing fuzzy.go for component search", "ignored": true},
+        {"text": "Keystore storage for the token", "description": "Fyne has no API for it.", "ignored": true}
+      ]
+    }
+  ]
+}

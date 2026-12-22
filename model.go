@@ -173,6 +173,10 @@ type Board struct {
 	// seenMu guards RemoteDevice.LastSeen/LastAddr, which the remote API
 	// updates from its own goroutines while Save marshals the board.
 	seenMu sync.Mutex
+
+	// writeMu serialises board file writes; writeSeq numbers snapshots.
+	writeMu  sync.Mutex
+	writeSeq uint64
 }
 
 func newID() string {
@@ -268,6 +272,44 @@ func (b *Board) Save() error {
 	if err != nil {
 		return err
 	}
+	b.writeMu.Lock()
+	defer b.writeMu.Unlock()
+	b.writeSeq++
+	return b.writeFile(data)
+}
+
+// SaveAsync snapshots the board now and writes it on a background goroutine,
+// so fsyncs don't stall the UI. Writes are serialised and a snapshot that a
+// newer one has overtaken is dropped. done (may be nil) gets the result.
+func (b *Board) SaveAsync(done func(error)) {
+	b.seenMu.Lock()
+	data, err := json.MarshalIndent(b, "", "  ")
+	b.seenMu.Unlock()
+	if err != nil {
+		if done != nil {
+			done(err)
+		}
+		return
+	}
+	b.writeMu.Lock()
+	b.writeSeq++
+	seq := b.writeSeq
+	b.writeMu.Unlock()
+	go func() {
+		b.writeMu.Lock()
+		defer b.writeMu.Unlock()
+		var err error
+		if seq == b.writeSeq { // else a newer snapshot will be written
+			err = b.writeFile(data)
+		}
+		if done != nil {
+			done(err)
+		}
+	}()
+}
+
+// writeFile atomically replaces the board file with data. Caller holds writeMu.
+func (b *Board) writeFile(data []byte) error {
 	// Write through symlinks: update the real target, not the link.
 	target := b.path
 	if real, err := filepath.EvalSymlinks(b.path); err == nil {

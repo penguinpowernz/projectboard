@@ -1,6 +1,6 @@
 // Command phoneapp is the Fyne mobile app that manages a component's agent
 // tasks over the board's remote HTTP API. Run on a desktop with
-// `go run -tags mobile .` or package for Android with `fyne package`.
+// `go run .` (phone-shaped window) or package for Android with `fyne package`.
 package main
 
 import (
@@ -288,6 +288,9 @@ func (u *App) startTicker() {
 func main() {
 	a := app.NewWithID("io.github.penguinpowernz.projectboard.phone")
 	w := a.NewWindow("Projectboard")
+	if !fyne.CurrentDevice().IsMobile() {
+		w.Resize(fyne.NewSize(390, 780)) // phone-shaped window for desktop runs
+	}
 	newApp(a, w).start()
 	w.ShowAndRun()
 }

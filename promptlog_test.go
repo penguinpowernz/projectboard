@@ -94,3 +94,29 @@ func TestPromptsPage(t *testing.T) {
 		t.Fatal("page still shown")
 	}
 }
+
+// launchAgent must log to the fake prompts.log set up by TestMain (beside
+// PROJECTBOARD_FILE), never to the user's real one.
+func TestLaunchAgentUsesFakeLog(t *testing.T) {
+	real, err := os.UserConfigDir()
+	if err == nil && strings.HasPrefix(promptLogPath(), filepath.Join(real, "projectboard")) {
+		t.Fatalf("prompt log %s is in the real config dir", promptLogPath())
+	}
+	a := test.NewApp()
+	defer a.Quit()
+	b := &Board{path: filepath.Join(t.TempDir(), "board.json")}
+	u := newUI(a, b)
+	t.Setenv("PROJECTBOARD_FILE", filepath.Join(t.TempDir(), "board.json"))
+	ran := false
+	u.launchAgent(&Component{Name: "c", Path: "/x"}, "do the thing", func() { ran = true }, nil)
+	if !ran {
+		t.Fatal("agent not run")
+	}
+	got, err := os.ReadFile(promptLogPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "component: c (/x)") || !strings.Contains(string(got), "do the thing") {
+		t.Fatalf("log = %q", got)
+	}
+}

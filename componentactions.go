@@ -77,6 +77,12 @@ func (u *ui) componentKeyActions(c *Component) []keyAction {
 		deb := keyAction{key: 'b', label: "Debian package info", short: "Debian", icon: theme.DownloadIcon(), run: func() { u.showDebianModal(c) }}
 		acts = append(acts[:3], append([]keyAction{deb}, acts[3:]...)...)
 	}
+	// m opens a Make sub-menu of the Makefile's targets, only for a component
+	// with a Makefile (makemenu.go).
+	if sub := u.makeActions(c); len(sub) > 0 {
+		mk := keyAction{key: 'm', label: "Make…", short: "Make…", icon: theme.MediaPlayIcon(), sub: sub}
+		acts = append(acts[:len(acts)-1], mk, acts[len(acts)-1])
+	}
 	// g shows the git status, only for a component in a git repository
 	// (gitmodal.go).
 	if isGitRepoQuick(c.Path) {

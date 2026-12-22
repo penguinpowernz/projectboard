@@ -57,10 +57,28 @@ type CouplingGraph struct {
 
 	dragNode   *cnode
 	haloTarget *cnode
+
+	// Group moves (couplingmulti.go).
+	sel        []*cnode          // selected by the marquee
+	rings      []*canvas.Circle  // highlight round each selected node
+	marq       *GraphBox         // marquee being drawn, world units
+	marqRect   *canvas.Rectangle // its on-screen rectangle
+	bgDrag     bool              // a background drag is under way
+	panning    bool              // ...and it pans
+	groupDrag  bool              // a selected node's drag is moving the group
+	rdrag      *cnode            // node pressed with the right button
+	rdragGroup []*cnode
+	rdragStart fyne.Position
+	rdragLast  fyne.Position
+	rdragMoved bool
 }
 
 func NewCouplingGraph(u *ui) *CouplingGraph {
 	g := &CouplingGraph{u: u, scale: 1}
+	g.marqRect = canvas.NewRectangle(withAlpha(color.NRGBA{R: 0x60, G: 0xa0, B: 0xff, A: 0xff}, 0x30))
+	g.marqRect.StrokeColor = color.NRGBA{R: 0x60, G: 0xa0, B: 0xff, A: 0xff}
+	g.marqRect.StrokeWidth = 1.5
+	g.marqRect.Hide()
 	g.ExtendBaseWidget(g)
 	return g
 }
@@ -71,6 +89,7 @@ func (g *CouplingGraph) Rebuild(comps []*Component) {
 	b := g.u.board
 	g.nodes, g.edges = nil, nil
 	g.dragNode, g.haloTarget = nil, nil
+	g.sel, g.rings, g.marq, g.rdrag, g.rdragGroup = nil, nil, nil, nil, nil
 	byID := map[string]*cnode{}
 
 	// Group by project so the default layout keeps projects together.
@@ -124,6 +143,15 @@ func (g *CouplingGraph) Rebuild(comps []*Component) {
 		g.u.save()
 	}
 
+	g.buildObjs()
+	if !g.userView {
+		g.fit()
+	}
+	g.Refresh()
+}
+
+// buildObjs rebuilds the draw list, bottom to top.
+func (g *CouplingGraph) buildObjs() {
 	g.objs = g.objs[:0]
 	for _, n := range g.nodes {
 		g.objs = append(g.objs, n.halo)
@@ -131,16 +159,16 @@ func (g *CouplingGraph) Rebuild(comps []*Component) {
 	for _, e := range g.edges {
 		g.objs = append(g.objs, e.line)
 	}
+	for _, r := range g.rings {
+		g.objs = append(g.objs, r)
+	}
 	for _, n := range g.nodes {
 		g.objs = append(g.objs, n.w)
 	}
 	for _, n := range g.nodes {
 		g.objs = append(g.objs, n.label)
 	}
-	if !g.userView {
-		g.fit()
-	}
-	g.Refresh()
+	g.objs = append(g.objs, g.marqRect)
 }
 
 // buildEdges makes a line for every coupling whose ends are both on the graph.
@@ -166,19 +194,7 @@ func (g *CouplingGraph) refreshEdges() {
 		byID[n.comp.ID] = n
 	}
 	g.edges = g.buildEdges(byID)
-	g.objs = g.objs[:0]
-	for _, n := range g.nodes {
-		g.objs = append(g.objs, n.halo)
-	}
-	for _, e := range g.edges {
-		g.objs = append(g.objs, e.line)
-	}
-	for _, n := range g.nodes {
-		g.objs = append(g.objs, n.w)
-	}
-	for _, n := range g.nodes {
-		g.objs = append(g.objs, n.label)
-	}
+	g.buildObjs()
 	g.Refresh()
 }
 
@@ -251,6 +267,7 @@ func (g *CouplingGraph) layoutObjects() {
 		e.line.Refresh()
 	}
 	g.layoutHalos()
+	g.layoutSelection()
 }
 
 // layoutHalos shows a drop ring round every node but the one being dragged;
@@ -281,12 +298,29 @@ func (g *CouplingGraph) layoutHalos() {
 // --- background: pan and zoom
 
 func (g *CouplingGraph) Dragged(ev *fyne.DragEvent) {
+	if !g.bgDrag {
+		g.bgDrag = true
+		g.panning = !ctrlHeld()
+		if !g.panning {
+			g.startMarquee(ev)
+		}
+	}
+	if g.marq != nil {
+		g.dragMarquee(ev)
+		return
+	}
+	if !g.panning {
+		return
+	}
 	g.userView = true
 	g.offset = g.offset.Add(ev.Dragged)
 	g.layoutObjects()
 }
 
-func (g *CouplingGraph) DragEnd() {}
+func (g *CouplingGraph) DragEnd() {
+	g.bgDrag, g.panning = false, false
+	g.endMarquee()
+}
 
 func (g *CouplingGraph) Scrolled(ev *fyne.ScrollEvent) {
 	g.userView = true
@@ -333,6 +367,13 @@ func (w *couplingNodeWidget) CreateRenderer() fyne.WidgetRenderer {
 
 func (w *couplingNodeWidget) Dragged(ev *fyne.DragEvent) {
 	g := w.g
+	if hasCnode(g.sel, w.n) {
+		g.groupDrag = true
+		moveCnodes(g.sel, ev.Dragged.DX, ev.Dragged.DY, g.scale)
+		g.layoutObjects()
+		return
+	}
+	g.clearSelection()
 	if g.dragNode != w.n {
 		w.n.fromX, w.n.fromY = w.n.x, w.n.y
 		g.dragNode = w.n
@@ -348,6 +389,11 @@ func (w *couplingNodeWidget) Dragged(ev *fyne.DragEvent) {
 // Dropped anywhere else, the node stays where it is.
 func (w *couplingNodeWidget) DragEnd() {
 	g := w.g
+	if g.groupDrag {
+		g.groupDrag = false
+		g.saveNodes(g.sel)
+		return
+	}
 	var target *cnode
 	if g.dragNode == w.n {
 		target = g.haloTarget
@@ -390,7 +436,7 @@ func (w *couplingNodeWidget) MouseIn(*desktop.MouseEvent) {
 	w.circle.StrokeWidth = 4
 	w.circle.Refresh()
 }
-func (w *couplingNodeWidget) MouseMoved(*desktop.MouseEvent) {}
+func (w *couplingNodeWidget) MouseMoved(ev *desktop.MouseEvent) { w.g.moveRightDrag(ev) }
 func (w *couplingNodeWidget) MouseOut() {
 	w.circle.StrokeWidth = 2
 	w.circle.Refresh()
@@ -399,7 +445,7 @@ func (w *couplingNodeWidget) Cursor() desktop.Cursor { return desktop.PointerCur
 
 // buildCouplingPane wraps the graph with a one-line help bar and a Fit button.
 func (u *ui) buildCouplingPane() fyne.CanvasObject {
-	help := widget.NewLabel("Service Coupling · drag a component onto another's halo to link them, onto a linked one to unlink · drag background to pan · scroll to zoom")
+	help := widget.NewLabel("Service Coupling · drag a component onto another's halo to link them, onto a linked one to unlink · drag background to pan · Ctrl/Alt+drag to select several · right-drag to move a node with its links · scroll to zoom")
 	help.Importance = widget.LowImportance
 	help.Truncation = fyne.TextTruncateEllipsis
 	fit := newIconButton("Fit", theme.ZoomFitIcon(), u.coupling.FitView)

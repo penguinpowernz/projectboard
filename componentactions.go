@@ -63,6 +63,7 @@ func (u *ui) componentKeyActions(c *Component) []keyAction {
 		{key: 'd', label: "Documents", short: "Docs", icon: theme.DocumentIcon(), run: func() { u.showDocsPage(c) }},
 		{key: 's', label: "Statements of work…", short: "SoW…", icon: theme.ContentPasteIcon(), sub: u.sowActions(c)},
 		{key: 'n', label: "Notes…", short: "Notes…", icon: theme.DocumentIcon(), sub: u.notesActions(c)},
+		{key: 'i', label: "Remedial work…", short: "Remedial", icon: theme.WarningIcon(), run: func() { u.remedialWork(c) }},
 		cmd('f', "Open folder", "Folder", theme.FolderOpenIcon(), u.board.FilesCmd(c)),
 		cmd('o', openInLabel(u.board.CustomLabel(c)), custom, theme.MediaPlayIcon(), u.board.CustomCmd(c)),
 		{key: 'e', label: "Edit…", short: "Edit", icon: theme.DocumentCreateIcon(), run: func() { u.componentDialog(c) }},

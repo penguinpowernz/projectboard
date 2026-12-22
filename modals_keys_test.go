@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/test"
 )
 
@@ -106,5 +107,21 @@ func TestActionGridCtxHotkey(t *testing.T) {
 	}
 	if f := u.win.Canvas().Focused(); f != fyne.Focusable(task.add) {
 		t.Fatalf("focus on %T, want the task add box", f)
+	}
+}
+
+func TestEscTextAreaCtrlEnterShortcut(t *testing.T) {
+	e := newEscTextArea(3)
+	n := 0
+	e.onSubmit = func() { n++ }
+	for _, k := range []fyne.KeyName{fyne.KeyReturn, fyne.KeyEnter} {
+		e.TypedShortcut(&desktop.CustomShortcut{KeyName: k, Modifier: fyne.KeyModifierShortcutDefault})
+	}
+	if n != 2 {
+		t.Fatalf("Ctrl+Enter/Ctrl+numpad Enter submitted %d times, want 2", n)
+	}
+	e.TypedShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyReturn, Modifier: fyne.KeyModifierShift})
+	if n != 2 {
+		t.Fatal("Shift+Enter submitted")
 	}
 }

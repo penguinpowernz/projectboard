@@ -309,6 +309,39 @@ func (d *glassModal) Refresh()                  { d.pane.Refresh() }
 func (d *glassModal) Resize(size fyne.Size)     { d.pane.Resize(size) }
 func (d *glassModal) MinSize() fyne.Size        { return d.pane.MinSize() }
 
+// topAnchorLayout centres its single child horizontally and places it
+// about 12% down the window, clamped so it stays fully on screen.
+type topAnchorLayout struct{}
+
+func (topAnchorLayout) Layout(objs []fyne.CanvasObject, size fyne.Size) {
+	for _, o := range objs {
+		ms := o.MinSize()
+		w := fyne.Min(ms.Width, size.Width)
+		h := fyne.Min(ms.Height, size.Height)
+		o.Resize(fyne.NewSize(w, h))
+		o.Move(fyne.NewPos((size.Width-w)/2, topAnchorY(size.Height, h)))
+	}
+}
+
+func topAnchorY(winH, h float32) float32 {
+	y := winH * 0.12
+	if y+h > winH {
+		y = winH - h
+	}
+	if y < 0 {
+		y = 0
+	}
+	return y
+}
+
+func (topAnchorLayout) MinSize(objs []fyne.CanvasObject) fyne.Size {
+	var s fyne.Size
+	for _, o := range objs {
+		s = s.Max(o.MinSize())
+	}
+	return s
+}
+
 // glassPane is the glass modal's full-window overlay: a translucent scrim
 // over the whole app, with the content centred; tapping it (off the content) calls tapped.
 type glassPane struct {
@@ -319,7 +352,7 @@ type glassPane struct {
 
 func (p *glassPane) CreateRenderer() fyne.WidgetRenderer {
 	scrim := canvas.NewRectangle(color.NRGBA{A: 140})
-	return widget.NewSimpleRenderer(container.NewStack(scrim, container.NewCenter(p.content)))
+	return widget.NewSimpleRenderer(container.NewStack(scrim, container.New(&topAnchorLayout{}, p.content)))
 }
 
 func (p *glassPane) Tapped(*fyne.PointEvent) { p.tapped() }

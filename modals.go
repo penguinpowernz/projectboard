@@ -180,6 +180,18 @@ func (e *escTextArea) TypedKey(k *fyne.KeyEvent) {
 	e.Entry.TypedKey(k)
 }
 
+// TypedShortcut handles Ctrl+Enter, which Fyne delivers as a shortcut (not a
+// key) to a focused widget that can take shortcuts.
+func (e *escTextArea) TypedShortcut(s fyne.Shortcut) {
+	if cs, ok := s.(*desktop.CustomShortcut); ok && e.onSubmit != nil &&
+		(cs.KeyName == fyne.KeyReturn || cs.KeyName == fyne.KeyEnter) &&
+		cs.Modifier == fyne.KeyModifierShortcutDefault {
+		e.onSubmit()
+		return
+	}
+	e.Entry.TypedShortcut(s)
+}
+
 // escSelect is a widget.Select on which Escape closes the topmost dialog.
 type escSelect struct {
 	widget.Select

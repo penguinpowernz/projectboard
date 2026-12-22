@@ -80,13 +80,16 @@ const (
 	themeDim       = "dim"
 	themeBlack     = "black"
 	themeSolarized = "solarized"
+	themeTerminal  = "terminal"
+	themeNord      = "nord"
+	themeDracula   = "dracula"
 )
 
 // themeNames are the stored theme values, in the order the settings show
 // them; themeLabels are their labels there.
 var (
-	themeNames  = []string{themeSystem, themeDim, themeBlack, themeSolarized}
-	themeLabels = []string{"System (stock Fyne)", "Dim", "Black", "Solarized dark"}
+	themeNames  = []string{themeSystem, themeDim, themeBlack, themeSolarized, themeTerminal, themeNord, themeDracula}
+	themeLabels = []string{"System (stock Fyne)", "Dim", "Black", "Solarized dark", "Terminal (green on black)", "Nord", "Dracula"}
 )
 
 // themePalette is a theme's colours by name.
@@ -177,6 +180,84 @@ var palettes = map[string]*themePalette{
 		theme.ColorNameWarning:             rgb(0xb5, 0x89, 0x00), // yellow
 		theme.ColorNameError:               rgb(0xdc, 0x32, 0x2f), // red
 		theme.ColorNameScrollBar:           color.NRGBA{0x93, 0xa1, 0xa1, 0x40},
+		theme.ColorNameScrollBarBackground: color.Transparent,
+		theme.ColorNameShadow:              black(0x80),
+	}},
+	// Terminal: bright green on black, like a classic phosphor screen.
+	themeTerminal: {colors: map[fyne.ThemeColorName]color.Color{
+		theme.ColorNameBackground:          rgb(0, 0, 0),
+		theme.ColorNameButton:              color.NRGBA{0x00, 0xff, 0x41, 0x14},
+		theme.ColorNameDisabledButton:      color.NRGBA{0x00, 0xff, 0x41, 0x08},
+		theme.ColorNameInputBackground:     color.NRGBA{0x00, 0xff, 0x41, 0x0c},
+		theme.ColorNameInputBorder:         rgb(0x0b, 0x5a, 0x1e),
+		theme.ColorNameHeaderBackground:    color.Transparent,
+		theme.ColorNameMenuBackground:      rgb(0x04, 0x10, 0x06),
+		theme.ColorNameOverlayBackground:   rgb(0x02, 0x0a, 0x04),
+		theme.ColorNameForeground:          rgb(0x33, 0xff, 0x66),
+		theme.ColorNamePlaceHolder:         rgb(0x1f, 0x99, 0x3d),
+		theme.ColorNameDisabled:            rgb(0x14, 0x66, 0x28),
+		theme.ColorNameSeparator:           rgb(0x0b, 0x3d, 0x16),
+		theme.ColorNameHover:               color.NRGBA{0x00, 0xff, 0x41, 0x18},
+		theme.ColorNamePressed:             color.NRGBA{0x00, 0xff, 0x41, 0x30},
+		theme.ColorNamePrimary:             rgb(0x00, 0xff, 0x41),
+		theme.ColorNameFocus:               color.NRGBA{0x00, 0xff, 0x41, 0x80},
+		theme.ColorNameSelection:           color.NRGBA{0x00, 0xff, 0x41, 0x40},
+		theme.ColorNameHyperlink:           rgb(0x7a, 0xff, 0x9c),
+		theme.ColorNameScrollBar:           color.NRGBA{0x00, 0xff, 0x41, 0x50},
+		theme.ColorNameScrollBarBackground: color.Transparent,
+		theme.ColorNameShadow:              black(0xcc),
+	}},
+	// Nord: Arctic Ice Studio's cool blue-grey palette.
+	themeNord: {colors: map[fyne.ThemeColorName]color.Color{
+		theme.ColorNameBackground:          rgb(0x2e, 0x34, 0x40), // nord0
+		theme.ColorNameButton:              rgb(0x3b, 0x42, 0x52), // nord1
+		theme.ColorNameDisabledButton:      rgb(0x34, 0x3b, 0x48),
+		theme.ColorNameInputBackground:     color.NRGBA{0x3b, 0x42, 0x52, 0xa0},
+		theme.ColorNameInputBorder:         rgb(0x4c, 0x56, 0x6a), // nord3
+		theme.ColorNameHeaderBackground:    rgb(0x3b, 0x42, 0x52),
+		theme.ColorNameMenuBackground:      rgb(0x3b, 0x42, 0x52),
+		theme.ColorNameOverlayBackground:   rgb(0x34, 0x3b, 0x48),
+		theme.ColorNameForeground:          rgb(0xd8, 0xde, 0xe9), // nord4
+		theme.ColorNamePlaceHolder:         rgb(0x81, 0x8c, 0xa3),
+		theme.ColorNameDisabled:            rgb(0x5e, 0x69, 0x7f),
+		theme.ColorNameSeparator:           rgb(0x4c, 0x56, 0x6a),
+		theme.ColorNameHover:               color.NRGBA{0xd8, 0xde, 0xe9, 0x14},
+		theme.ColorNamePressed:             color.NRGBA{0xd8, 0xde, 0xe9, 0x26},
+		theme.ColorNamePrimary:             rgb(0x88, 0xc0, 0xd0), // nord8
+		theme.ColorNameFocus:               color.NRGBA{0x88, 0xc0, 0xd0, 0x80},
+		theme.ColorNameSelection:           color.NRGBA{0x88, 0xc0, 0xd0, 0x40},
+		theme.ColorNameHyperlink:           rgb(0x81, 0xa1, 0xc1), // nord9
+		theme.ColorNameSuccess:             rgb(0xa3, 0xbe, 0x8c),
+		theme.ColorNameWarning:             rgb(0xeb, 0xcb, 0x8b),
+		theme.ColorNameError:               rgb(0xbf, 0x61, 0x6a),
+		theme.ColorNameScrollBar:           color.NRGBA{0xd8, 0xde, 0xe9, 0x40},
+		theme.ColorNameScrollBarBackground: color.Transparent,
+		theme.ColorNameShadow:              black(0x80),
+	}},
+	// Dracula: the purple-accented dark palette.
+	themeDracula: {colors: map[fyne.ThemeColorName]color.Color{
+		theme.ColorNameBackground:          rgb(0x28, 0x2a, 0x36),
+		theme.ColorNameButton:              rgb(0x44, 0x47, 0x5a), // current line
+		theme.ColorNameDisabledButton:      rgb(0x35, 0x37, 0x46),
+		theme.ColorNameInputBackground:     color.NRGBA{0x44, 0x47, 0x5a, 0x90},
+		theme.ColorNameInputBorder:         rgb(0x62, 0x72, 0xa4), // comment
+		theme.ColorNameHeaderBackground:    rgb(0x21, 0x22, 0x2c),
+		theme.ColorNameMenuBackground:      rgb(0x34, 0x36, 0x46),
+		theme.ColorNameOverlayBackground:   rgb(0x2f, 0x31, 0x3f),
+		theme.ColorNameForeground:          rgb(0xf8, 0xf8, 0xf2),
+		theme.ColorNamePlaceHolder:         rgb(0x8a, 0x95, 0xbd),
+		theme.ColorNameDisabled:            rgb(0x62, 0x72, 0xa4),
+		theme.ColorNameSeparator:           rgb(0x44, 0x47, 0x5a),
+		theme.ColorNameHover:               color.NRGBA{0xf8, 0xf8, 0xf2, 0x14},
+		theme.ColorNamePressed:             color.NRGBA{0xf8, 0xf8, 0xf2, 0x26},
+		theme.ColorNamePrimary:             rgb(0xbd, 0x93, 0xf9), // purple
+		theme.ColorNameFocus:               color.NRGBA{0xbd, 0x93, 0xf9, 0x80},
+		theme.ColorNameSelection:           color.NRGBA{0xbd, 0x93, 0xf9, 0x40},
+		theme.ColorNameHyperlink:           rgb(0x8b, 0xe9, 0xfd), // cyan
+		theme.ColorNameSuccess:             rgb(0x50, 0xfa, 0x7b),
+		theme.ColorNameWarning:             rgb(0xf1, 0xfa, 0x8c),
+		theme.ColorNameError:               rgb(0xff, 0x55, 0x55),
+		theme.ColorNameScrollBar:           color.NRGBA{0xf8, 0xf8, 0xf2, 0x40},
 		theme.ColorNameScrollBarBackground: color.Transparent,
 		theme.ColorNameShadow:              black(0x80),
 	}},

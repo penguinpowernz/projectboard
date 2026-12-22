@@ -220,7 +220,9 @@ func TestAgentPickerManagesTasks(t *testing.T) {
 	}
 
 	// e edits the selected task (the first row: "first", open ones first).
+	// Space locked the buttons again, so unlock them first.
 	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyUp})
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
 	e.TypedRune('e')
 	ed, ok := u.win.Canvas().Focused().(*escTextArea)
 	if !ok {
@@ -242,7 +244,9 @@ func TestAgentPickerManagesTasks(t *testing.T) {
 		t.Fatal("picker closed by the edit")
 	}
 
-	// d asks first: Escape cancels (without closing), d d deletes.
+	// d asks first: Escape cancels (without closing), d d deletes. The edit
+	// locked the buttons again, so unlock them.
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
 	e.TypedRune('d')
 	if len(tasks()) != 2 {
 		t.Fatal("d deleted without asking")
@@ -667,7 +671,12 @@ func TestAgentPickerButtons(t *testing.T) {
 		t.Fatalf("active: filter %q, first done %v", e.Text, tasks()[0].Done)
 	}
 
-	// Escape puts them away and typing goes on; a second Escape closes.
+	// Space locked them again; unlock, then Escape puts them away and typing
+	// goes on; a second Escape closes.
+	if !send.Disabled() {
+		t.Fatal("buttons still active after Space")
+	}
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
 	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyEscape})
 	if modals.top() == nil || !send.Disabled() {
 		t.Fatal("Escape closed the picker or left the buttons active")
@@ -702,5 +711,39 @@ func TestAgentPickerButtons(t *testing.T) {
 	}
 	if want := agentPrompt("second", remoteapi.Extras{}); string(got) != want {
 		t.Fatalf("agent got %q, want %q", got, want)
+	}
+}
+
+// TestAgentPickerRelocksAfterELSpace checks that with the picker's buttons
+// unlocked, Done (space) locks them again (so the next key types into the
+// filter), while Mark keeps them unlocked.
+func TestAgentPickerRelocksAfterELSpace(t *testing.T) {
+	a := test.NewApp()
+	defer a.Quit()
+	dir := t.TempDir()
+	b := &Board{
+		path:       filepath.Join(dir, "board.json"),
+		Components: []*Component{{ID: "c1", Name: "one", Path: dir}},
+	}
+	b.EnsureContext("c:c1").AgentTasks = []*ContextItem{{ID: "t1", Text: "first"}}
+	u := newUI(a, b)
+	u.agentTaskPicker(b.Components[0])
+	defer func() {
+		for modals.closeTop() {
+		}
+	}()
+	e, ok := u.win.Canvas().Focused().(*switcherEntry)
+	if !ok {
+		t.Fatalf("focus on %T, want the picker's filter", u.win.Canvas().Focused())
+	}
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn}) // unlock
+	e.TypedRune('m')
+	if e.Text != "" {
+		t.Fatalf("m should keep buttons unlocked, filter = %q", e.Text)
+	}
+	e.TypedRune(' ') // Done: runs, then locks
+	e.TypedRune('m') // now typing
+	if e.Text != "m" {
+		t.Fatalf("buttons still unlocked after space: filter = %q", e.Text)
 	}
 }

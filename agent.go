@@ -128,7 +128,7 @@ func (u *ui) agentTaskPickerAt(c *Component, current string) {
 					}
 				}
 			}},
-			{r: 'e', name: fyne.KeyE, label: "Edit", icon: theme.DocumentCreateIcon(), dialog: true, fn: func(i int) {
+			{r: 'e', name: fyne.KeyE, relock: true, label: "Edit", icon: theme.DocumentCreateIcon(), dialog: true, fn: func(i int) {
 				if it := task(i); it != nil {
 					u.editCtxItem(key, sec, it, func() {
 						u.itemsChanged()
@@ -141,7 +141,7 @@ func (u *ui) agentTaskPickerAt(c *Component, current string) {
 					u.removeCtxItem(key, sec, it, u.itemsChanged)
 				}
 			}},
-			{r: 'l', name: fyne.KeyL, label: "Link to shown terminal", icon: theme.ComputerIcon(), fn: func(i int) {
+			{r: 'l', name: fyne.KeyL, relock: true, label: "Link to shown terminal", icon: theme.ComputerIcon(), fn: func(i int) {
 				if it := task(i); it != nil {
 					u.tieTaskToShownTab(c, it)
 				}
@@ -153,7 +153,7 @@ func (u *ui) agentTaskPickerAt(c *Component, current string) {
 					}
 				}
 			}},
-			{r: ' ', label: "Done", icon: theme.ConfirmIcon(), fn: func(i int) {
+			{r: ' ', relock: true, label: "Done", icon: theme.ConfirmIcon(), fn: func(i int) {
 				if it := task(i); it != nil {
 					it.setDone(!it.Done)
 					u.itemsChanged()

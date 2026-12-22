@@ -160,6 +160,8 @@ type switcherKey struct {
 	// again or Enter runs fn. Escape, Backspace, any other key or moving
 	// the selection cancels.
 	confirm string
+	// relock: with buttons, lock them again (back to typing) after the key runs.
+	relock bool
 	// label and icon are the key's button, for a switcher with buttons.
 	label string
 	icon  fyne.Resource
@@ -506,6 +508,9 @@ func (u *ui) showSwitcher(s switcher) (refresh func()) {
 				setHint()
 				list.Refresh()
 			}
+		}
+		if k.relock {
+			setActive(false)
 		}
 	}
 	act := func(j int) {

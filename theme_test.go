@@ -24,7 +24,7 @@ func TestThemeNamesAndLabelsMatch(t *testing.T) {
 			t.Errorf("theme %q has no palette", n)
 		}
 	}
-	if len(themeNames) < 4 {
+	if len(themeNames) < 7 {
 		t.Errorf("want at least 3 themes besides the stock one")
 	}
 }
@@ -33,6 +33,7 @@ func TestValidTheme(t *testing.T) {
 	for in, want := range map[string]string{
 		"": themeSystem, "bogus": themeSystem, themeSystem: themeSystem,
 		themeBlack: themeBlack, themeDim: themeDim, themeSolarized: themeSolarized,
+		themeTerminal: themeTerminal, themeNord: themeNord, themeDracula: themeDracula,
 	} {
 		if got := validTheme(in); got != want {
 			t.Errorf("validTheme(%q) = %q, want %q", in, got, want)
@@ -40,6 +41,19 @@ func TestValidTheme(t *testing.T) {
 	}
 	if themeIndex("bogus") != 0 {
 		t.Errorf("unknown theme should select the stock one")
+	}
+}
+
+func TestTerminalThemeIsGreenOnBlack(t *testing.T) {
+	zt := newZoomTheme(1, themeTerminal)
+	if got := toNRGBA(zt.Color(theme.ColorNameBackground, theme.VariantLight)); got != (color.NRGBA{0, 0, 0, 0xff}) {
+		t.Errorf("terminal background = %v, want black", got)
+	}
+	for _, n := range []fyne.ThemeColorName{theme.ColorNameForeground, theme.ColorNamePrimary} {
+		c := toNRGBA(zt.Color(n, theme.VariantLight))
+		if c.G < 0xc0 || c.R > 0x40 || c.B > 0x80 {
+			t.Errorf("terminal %s = %v, want bright green", n, c)
+		}
 	}
 }
 

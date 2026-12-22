@@ -151,3 +151,15 @@ func TestCtrlGInTerminal(t *testing.T) {
 		t.Fatal("Ctrl+G in a terminal did not show the current component's actions")
 	}
 }
+
+func TestTopAnchorY(t *testing.T) {
+	if y := topAnchorY(1000, 200); y != 120 {
+		t.Fatalf("got %v want 120", y)
+	}
+	if y := topAnchorY(1000, 950); y != 50 {
+		t.Fatalf("clamp: got %v want 50", y)
+	}
+	if y := topAnchorY(500, 900); y != 0 {
+		t.Fatalf("tall: got %v want 0", y)
+	}
+}

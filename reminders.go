@@ -10,6 +10,8 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 )
 
@@ -26,6 +28,15 @@ var channelLabels = map[string]string{chanDesktop: "Desktop", chanPhone: "Phone 
 
 // reminderTimeFmt is how a due date is typed and shown.
 const reminderTimeFmt = "2006-01-02 15:04"
+
+// The halves of reminderTimeFmt, which the edit dialog picks separately.
+const (
+	reminderDateFmt  = "2006-01-02"
+	reminderClockFmt = "15:04"
+)
+
+// reminderDefaultClock is the time given to a date picked without one.
+const reminderDefaultClock = "09:00"
 
 // reminderTick is how often the scheduler looks for reminders to fire.
 const reminderTick = 20 * time.Second
@@ -276,13 +287,71 @@ func (u *ui) startReminders() {
 	}()
 }
 
+// clockEntry is the due time field: typed, or picked from half-hour steps.
+// Escape closes the topmost dialog, as in escEntry.
+type clockEntry struct {
+	widget.SelectEntry
+}
+
+func newClockEntry() *clockEntry {
+	var opts []string
+	for m := 0; m < 24*60; m += 30 {
+		opts = append(opts, fmt.Sprintf("%02d:%02d", m/60, m%60))
+	}
+	e := &clockEntry{}
+	e.Wrapping = fyne.TextWrap(fyne.TextTruncateClip) // as widget.NewSelectEntry
+	e.ExtendBaseWidget(e)
+	e.SetOptions(opts)
+	return e
+}
+
+func (e *clockEntry) TypedKey(k *fyne.KeyEvent) {
+	if k.Name == fyne.KeyEscape && modals.closeTop() {
+		return
+	}
+	e.SelectEntry.TypedKey(k)
+}
+
+// pickDate shows a calendar, opened on current's month if it is a date (else
+// this month), and calls picked with the day chosen.
+func pickDate(current string, win fyne.Window, picked func(string)) {
+	at, err := time.ParseInLocation(reminderDateFmt, strings.TrimSpace(current), time.Local)
+	if err != nil {
+		at = time.Now()
+	}
+	// Noon, because Calendar applies this time's zone offset to the day
+	// picked: from midnight a daylight saving change could give the day before.
+	at = time.Date(at.Year(), at.Month(), at.Day(), 12, 0, 0, 0, time.Local)
+	var d *dialog.CustomDialog
+	cal := widget.NewCalendar(at, func(day time.Time) {
+		d.Hide()
+		picked(day.Format(reminderDateFmt))
+	})
+	d = newCustomDialog("Due date", "Cancel", cal, win)
+	d.Resize(fyne.NewSize(360, 0)) // room for the weekday names
+	modals.show(d)
+}
+
 // reminderFields are the extra dialog fields for editing a reminder, and a
 // function that validates and applies them to it.
-func reminderFields(it *ContextItem) ([]*widget.FormItem, func() bool) {
-	due := widget.NewEntry()
-	due.SetPlaceHolder(reminderTimeFmt + " (blank for none)")
+func reminderFields(it *ContextItem, win fyne.Window) ([]*widget.FormItem, func() bool) {
+	date := newEscEntry()
+	clock := newClockEntry()
+	// Set before any text: once the entry is rendered it ignores a new one.
+	date.ActionItem = newIconButton("", theme.CalendarIcon(), func() {
+		pickDate(date.Text, win, func(day string) {
+			date.SetText(day)
+			if strings.TrimSpace(clock.Text) == "" {
+				clock.SetText(reminderDefaultClock)
+			}
+		})
+	})
+	date.ActionItem.(*kbButton).Importance = widget.LowImportance
+	date.SetPlaceHolder("YYYY-MM-DD (blank for none)")
+	clock.SetPlaceHolder("HH:MM")
 	if d, ok := it.dueTime(); ok {
-		due.SetText(d.Format(reminderTimeFmt))
+		date.SetText(d.Format(reminderDateFmt))
+		clock.SetText(d.Format(reminderClockFmt))
 	}
 	offs := widget.NewEntry()
 	offs.SetPlaceHolder("1d, 8h, 10m")
@@ -300,22 +369,45 @@ func reminderFields(it *ContextItem) ([]*widget.FormItem, func() bool) {
 		boxes = append(boxes, ck)
 	}
 	items := []*widget.FormItem{
-		widget.NewFormItem("Due", due),
+		widget.NewFormItem("Due date", date),
+		widget.NewFormItem("Due time", clock),
 		widget.NewFormItem("Remind before", offs),
 		widget.NewFormItem("Channels", container.NewHBox(boxes...)),
 	}
-	due.Validator = func(t string) error {
+	date.Validator = func(t string) error {
 		if strings.TrimSpace(t) == "" {
 			return nil
 		}
-		_, err := time.ParseInLocation(reminderTimeFmt, strings.TrimSpace(t), time.Local)
-		return err
+		if _, err := time.Parse(reminderDateFmt, strings.TrimSpace(t)); err != nil {
+			return fmt.Errorf("use YYYY-MM-DD")
+		}
+		return nil
+	}
+	clock.Validator = func(t string) error {
+		if strings.TrimSpace(t) == "" {
+			if strings.TrimSpace(date.Text) == "" {
+				return nil
+			}
+			return fmt.Errorf("time required")
+		}
+		if _, err := time.Parse(reminderClockFmt, strings.TrimSpace(t)); err != nil {
+			return fmt.Errorf("use HH:MM (24 hour)")
+		}
+		return nil
+	}
+	// Whether a time is needed depends on the date. A time chosen with no
+	// date means today, rather than being dropped on save.
+	date.OnChanged = func(string) { _ = clock.Validate() }
+	clock.OnChanged = func(t string) {
+		if strings.TrimSpace(t) != "" && strings.TrimSpace(date.Text) == "" {
+			date.SetText(time.Now().Format(reminderDateFmt))
+		}
 	}
 	offs.Validator = func(t string) error { _, err := parseOffsets(t); return err }
 	apply := func() bool {
 		var dueUnix int64
-		if t := strings.TrimSpace(due.Text); t != "" {
-			d, err := time.ParseInLocation(reminderTimeFmt, t, time.Local)
+		if day := strings.TrimSpace(date.Text); day != "" { // no date: no due
+			d, err := time.ParseInLocation(reminderTimeFmt, day+" "+strings.TrimSpace(clock.Text), time.Local)
 			if err != nil {
 				return false
 			}

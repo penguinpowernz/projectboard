@@ -34,6 +34,7 @@ func TestValidTheme(t *testing.T) {
 		"": themeSystem, "bogus": themeSystem, themeSystem: themeSystem,
 		themeBlack: themeBlack, themeDim: themeDim, themeSolarized: themeSolarized,
 		themeTerminal: themeTerminal, themeNord: themeNord, themeDracula: themeDracula,
+		themeOldTerminal: themeOldTerminal,
 	} {
 		if got := validTheme(in); got != want {
 			t.Errorf("validTheme(%q) = %q, want %q", in, got, want)
@@ -54,6 +55,28 @@ func TestTerminalThemeIsGreenOnBlack(t *testing.T) {
 		if c.G < 0xc0 || c.R > 0x40 || c.B > 0x80 {
 			t.Errorf("terminal %s = %v, want bright green", n, c)
 		}
+	}
+}
+
+func TestOldTerminalThemeIsAmberOnBlack(t *testing.T) {
+	zt := newZoomTheme(1, themeOldTerminal)
+	if got := toNRGBA(zt.Color(theme.ColorNameBackground, theme.VariantLight)); got != (color.NRGBA{0, 0, 0, 0xff}) {
+		t.Errorf("old terminal background = %v, want black", got)
+	}
+	for _, n := range []fyne.ThemeColorName{theme.ColorNameForeground, theme.ColorNamePrimary} {
+		c := toNRGBA(zt.Color(n, theme.VariantLight))
+		if c.R < 0xc0 || c.G < 0x80 || c.G > 0xd0 || c.B > 0x40 {
+			t.Errorf("old terminal %s = %v, want amber", n, c)
+		}
+	}
+	// Nothing, including what falls back to the stock theme by default, is green.
+	for n := range paletteFor(themeTerminal).colors {
+		if c := toNRGBA(zt.Color(n, theme.VariantLight)); c.G > c.R {
+			t.Errorf("old terminal %s = %v, greener than red", n, c)
+		}
+	}
+	if c := toNRGBA(zt.Color(theme.ColorNameSuccess, theme.VariantLight)); c.G > c.R {
+		t.Errorf("old terminal success = %v, want amber", c)
 	}
 }
 

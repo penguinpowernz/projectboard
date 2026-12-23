@@ -490,7 +490,7 @@ func (u *ui) editCtxItem(key string, s *ctxSection, it *ContextItem, changed fun
 	applyExtra := func() bool { return true }
 	if s.id == "reminders" {
 		var extra []*widget.FormItem
-		extra, applyExtra = reminderFields(it)
+		extra, applyExtra = reminderFields(it, u.win)
 		fields = append(fields, extra...)
 	}
 	dlg = newFormDialog("Edit "+s.noun, "Save", "Cancel", fields, func(ok bool) {

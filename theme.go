@@ -75,21 +75,22 @@ func (t *zoomTheme) Size(n fyne.ThemeSizeName) float32 {
 // App colour themes. themeSystem is Fyne's stock theme, light or dark as the
 // OS says; the others are always dark.
 const (
-	themePref      = "theme"
-	themeSystem    = "system"
-	themeDim       = "dim"
-	themeBlack     = "black"
-	themeSolarized = "solarized"
-	themeTerminal  = "terminal"
-	themeNord      = "nord"
-	themeDracula   = "dracula"
+	themePref        = "theme"
+	themeSystem      = "system"
+	themeDim         = "dim"
+	themeBlack       = "black"
+	themeSolarized   = "solarized"
+	themeTerminal    = "terminal"
+	themeOldTerminal = "oldterminal"
+	themeNord        = "nord"
+	themeDracula     = "dracula"
 )
 
 // themeNames are the stored theme values, in the order the settings show
 // them; themeLabels are their labels there.
 var (
-	themeNames  = []string{themeSystem, themeDim, themeBlack, themeSolarized, themeTerminal, themeNord, themeDracula}
-	themeLabels = []string{"System (stock Fyne)", "Dim", "Black", "Solarized dark", "Terminal (green on black)", "Nord", "Dracula"}
+	themeNames  = []string{themeSystem, themeDim, themeBlack, themeSolarized, themeTerminal, themeOldTerminal, themeNord, themeDracula}
+	themeLabels = []string{"System (stock Fyne)", "Dim", "Black", "Solarized dark", "Terminal (green on black)", "Old Terminal (amber on black)", "Nord", "Dracula"}
 )
 
 // themePalette is a theme's colours by name.
@@ -204,6 +205,35 @@ var palettes = map[string]*themePalette{
 		theme.ColorNameSelection:           color.NRGBA{0x00, 0xff, 0x41, 0x40},
 		theme.ColorNameHyperlink:           rgb(0x7a, 0xff, 0x9c),
 		theme.ColorNameScrollBar:           color.NRGBA{0x00, 0xff, 0x41, 0x50},
+		theme.ColorNameScrollBarBackground: color.Transparent,
+		theme.ColorNameShadow:              black(0xcc),
+	}},
+	// Old Terminal: Terminal in the amber of old CRT monitors. Success and
+	// warning are set too, so the stock green doesn't show; the disabled
+	// button is opaque because the embedded terminal writes reverse-video
+	// text in it.
+	themeOldTerminal: {colors: map[fyne.ThemeColorName]color.Color{
+		theme.ColorNameBackground:          rgb(0, 0, 0),
+		theme.ColorNameButton:              color.NRGBA{0xff, 0xb0, 0x00, 0x14},
+		theme.ColorNameDisabledButton:      rgb(0x0c, 0x08, 0x00),
+		theme.ColorNameInputBackground:     color.NRGBA{0xff, 0xb0, 0x00, 0x0c},
+		theme.ColorNameInputBorder:         rgb(0x5a, 0x3e, 0x00),
+		theme.ColorNameHeaderBackground:    color.Transparent,
+		theme.ColorNameMenuBackground:      rgb(0x10, 0x0b, 0x00),
+		theme.ColorNameOverlayBackground:   rgb(0x0a, 0x07, 0x00),
+		theme.ColorNameForeground:          rgb(0xff, 0xb0, 0x00),
+		theme.ColorNamePlaceHolder:         rgb(0x99, 0x6a, 0x00),
+		theme.ColorNameDisabled:            rgb(0x66, 0x46, 0x00),
+		theme.ColorNameSeparator:           rgb(0x3d, 0x2a, 0x00),
+		theme.ColorNameHover:               color.NRGBA{0xff, 0xb0, 0x00, 0x18},
+		theme.ColorNamePressed:             color.NRGBA{0xff, 0xb0, 0x00, 0x30},
+		theme.ColorNamePrimary:             rgb(0xff, 0xb0, 0x00),
+		theme.ColorNameFocus:               color.NRGBA{0xff, 0xb0, 0x00, 0x80},
+		theme.ColorNameSelection:           color.NRGBA{0xff, 0xb0, 0x00, 0x40},
+		theme.ColorNameHyperlink:           rgb(0xff, 0xcc, 0x55),
+		theme.ColorNameSuccess:             rgb(0xff, 0xe2, 0xa8), // pale amber
+		theme.ColorNameWarning:             rgb(0xff, 0xee, 0x32), // yellow
+		theme.ColorNameScrollBar:           color.NRGBA{0xff, 0xb0, 0x00, 0x50},
 		theme.ColorNameScrollBarBackground: color.Transparent,
 		theme.ColorNameShadow:              black(0xcc),
 	}},

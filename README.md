@@ -1,7 +1,188 @@
 # projectboard
 
-A Fyne desktop board of project components. Run `projectboard` to start it, or
-`projectboard --toggle` (bind it to a key) to show or hide the running window.
+A Fyne desktop board of project components (folders on disk). Organise them
+into projects, jump to their terminals, editors and documents, keep notes and
+tasks against them, and hand those tasks to a coding agent.
+
+Run `projectboard` to start it, or `projectboard --toggle` (bind it to a key)
+to show or hide the running window. Only one instance runs at a time; closing
+to the system tray keeps it available. `--hidden` starts in the tray and `-v`
+prints the commit the binary was built from.
+
+## Features
+
+### Organising
+
+- **Projects and components.** A component is a folder; projects (and
+  sub-projects) group them. Drag folders in from a file manager to add them.
+- **Views.** Projects, Cards, Graph, Service Coupling (which components talk to
+  each other) and Folders, plus pages listing tasks, agent tasks, research
+  tasks, reminders, statements of work, running terminals, Debian packages and
+  the prompts log.
+- **Graph.** Drag nodes around, draw named boxes (Shift+drag), multi-select
+  (Ctrl+drag or Alt+drag), and show each component's git branch.
+- **Context drawer.** A wiki, notes, tasks, agent tasks, research tasks and
+  reminders for each project or component.
+
+### Working on a component
+
+- Embedded terminals in tabs, backed by tmux so they survive a restart, or an
+  OS terminal, file manager or custom command (such as your editor).
+- Environment variables per component.
+- README and markdown/PDF document viewers.
+- Git status, Makefile targets, built binaries, background daemons (with logs,
+  ports, memory and CPU) and Debian package info.
+
+### Agents
+
+- Send agent tasks, one or several, to the agent (e.g. Claude Code) with a
+  choice of model, effort, subagents, review and commit.
+- Research tasks, and "remedial work" passes over a component (bugs, security,
+  dead code).
+- Statements of work: phased task lists run one task after another.
+- See whether each agent is working, done or needs you (Claude Code hooks).
+- A phone app for managing agent tasks away from the desk.
+
+## Building
+
+Needs Go (see `go.mod` for the version), a C compiler and the
+[Fyne prerequisites](https://docs.fyne.io/started/). Terminals need `tmux`.
+
+```
+make build     # ./projectboard
+make install   # build and copy to ~/bin
+make deb       # Debian package (needs ian)
+```
+
+## Keystrokes
+
+> **These are liable to change.** The app is under active development and key
+> bindings are still being moved around. The hints shown on screen are the
+> most up-to-date guide.
+
+`Ctrl` is `Cmd` on macOS. `Esc` closes the topmost dialog, or goes back.
+
+### Anywhere on the board
+
+| Keys | Action |
+|------|--------|
+| `Ctrl+N` | New component (new project on the Projects view) |
+| `Ctrl+P` | Find or open a component |
+| `Ctrl+K` | Switch project |
+| `Ctrl+Space` | Find a node (Graph view) |
+| `Ctrl+Shift+P` | Go to a view, change theme, toggle prompt guard, restart |
+| `Ctrl+Shift+G` | Go to the Graph view |
+| `Ctrl+G` | Actions for the current (last selected) component |
+| `Ctrl+R` | Research tasks for the component in hand |
+| `Ctrl+T` | Running terminals (on a component page: unlock its actions) |
+| `Ctrl+Shift+L` | Running terminals |
+| `Ctrl+\` | Show or hide the sidebar |
+| `Ctrl+/` | Show or hide the context drawer |
+
+`Ctrl+G`, `Ctrl+Shift+G`, `Ctrl+Shift+L` and `Ctrl+Shift+P` also work from
+inside an embedded terminal.
+
+### Component actions
+
+On the graph's action bar, the `Ctrl+G` menu and (after `Ctrl+T`) the component
+page. Some appear only when they apply to the component.
+
+| Key | Action |
+|-----|--------|
+| `P` | Show README (`P` again opens the component page) |
+| `T` | Terminal: `T` embedded, `O` OS terminal, `E` environment variables |
+| `A` | Start the agent on a task |
+| `D` | Documents |
+| `S` | Statements of work: `N` create, `L` list, `O` import file, `I` import, `P` AI prompt, `1`–`3` recent |
+| `N` | Notes: `N` new, `L` list |
+| `I` | Remedial work |
+| `F` | Open folder |
+| `O` | Open in editor / custom command |
+| `E` | Edit component |
+| `C` | Copy path |
+| `R` | Remove (asks to confirm) |
+| `B` | Debian package info |
+| `M` | Make targets |
+| `G` | Git status |
+
+In the `Ctrl+G` menu, `1`–`9` go to the listed running terminals.
+
+A project node on the graph has: `S` show only this project, `P` project page,
+`N` new sub-project, `E` edit, `D` delete.
+
+### Adding context
+
+With the context drawer, an action bar or a component page focused:
+
+| Key | Adds a |
+|-----|--------|
+| `W` | note |
+| `K` | task |
+| `A` | agent task (where actions are showing, `A` starts the agent instead) |
+| `X` | research task |
+| `M` | reminder (where actions are showing, `M` is Make) |
+
+### Graph view
+
+| Keys | Action |
+|------|--------|
+| `Space` | Show key hints; type a node's hint to select it |
+| `B` | With nothing selected, draw a box with the next drag |
+| `Ctrl+B` | Show or hide git branches |
+
+### Terminal page
+
+| Keys | Action |
+|------|--------|
+| `Ctrl+PgUp` / `Ctrl+PgDn` | Previous / next tab |
+| `Ctrl+Shift+←` / `→` (or `PgUp` / `PgDn`) | Previous / next tab |
+| `Ctrl+Shift+T` | New tab |
+| `Ctrl+Shift+W` | Close tab |
+| `Ctrl+Shift+B` | Leave the terminal (then the keys below work) |
+| `←` / `→`, `PgUp` / `PgDn` | Switch tab |
+| `N` | New tab |
+| `X` | Kill the tab's terminal (press again or `Enter` to confirm) |
+| `A` | Agent tasks |
+| `B` | Back |
+| `Tab` | Focus the terminal |
+
+### Lists and pickers
+
+Type to filter, `↑`/`↓` to move, `Enter` to choose, `Esc` to close.
+
+| Where | Keys |
+|-------|------|
+| Project switcher | `Tab` shows all projects |
+| Running terminals | `X` kill, `B` new terminal in its folder (`Ctrl+X` / `Ctrl+B` while filtering) |
+| Agent task picker | `Enter` for the task's buttons, then `Enter` to start; `M` mark, `E` edit, `D` delete, `L` link to shown terminal, `X` kill terminals, `Space` done. `Ctrl` + the letter works while typing |
+
+### Agent start and remedial work dialogs
+
+| Keys | Action |
+|------|--------|
+| `Enter` | Start |
+| `M` / `Shift+M` | Next / previous model |
+| `←` / `→`, `-` / `+` | Lower / raise effort |
+| `C` | Toggle commit |
+| `X` | Toggle additional context |
+| `S`, `B` | Agent start: toggle subagents, review |
+| `B`, `S`, `D`, `F` | Remedial work: toggle bugs, security, dead code, fix |
+
+### Documents, README and text entry
+
+| Keys | Action |
+|------|--------|
+| `↑` / `↓` | Documents: previous / next document. README: scroll |
+| `Shift+↑` / `Shift+↓` | Documents: zoom in / out |
+| `J` / `K` | Documents: scroll down / up |
+| `PgUp` / `PgDn`, `Home`, `End`, `Space` | Scroll |
+| `F` | Documents: star |
+| `O` / `D` | Documents: open / show in file manager |
+| `Ctrl+Enter` | Save a task being edited |
+| `Ctrl+N` | Save an edited statement of work task |
+
+On the Folders view, `Enter` opens the actions for the current folder and
+`Backspace` or `↑` goes up.
 
 ## Claude Code hooks
 
@@ -83,11 +264,11 @@ devices can then reach it.
 ### Building
 
 ```
-make phone-run   # phone-shaped window on the desktop, for quick checks
-make phone-apk   # Android release APK
+make runapk      # phone-shaped window on the desktop, for quick checks
+make apk         # Android release APK
 ```
 
-`phone-apk` needs `ANDROID_NDK_HOME` set and the `fyne` CLI matching Fyne v2.8
+`make apk` needs the Android NDK (the path is set in the `Makefile`) and the `fyne` CLI matching Fyne v2.8
 (`go install fyne.io/tools/cmd/fyne@latest`). iOS needs a Mac.
 
 ## Statement of work
@@ -100,6 +281,8 @@ page) for a sub-menu:
 - `N` **Create** asks for a name and opens the new, empty SoW.
 - `L` **List** shows all of them, most recently used first: press one (or its
   number) to open it, or the bin button to delete it.
+- `O` **Import from file…** and `I` **Import…** make a new one from JSON, and
+  `P` shows an example AI prompt.
 - `1`, `2` and `3` open the three most recently used, named on their buttons.
 
 In a SoW, its name can be changed at the top, and **Delete…** removes it.
